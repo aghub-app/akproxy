@@ -54,6 +54,12 @@ macOS 应用应复制到可写安装目录，不要直接从只读 DMG 运行更
 
 该 403 是**团队级**的：App 专用密码与 App Store Connect API Key 会得到完全相同的答复，换认证方式不能绕过（2026-10-18 实测）。出现该错误时不要换凭据，先确认账号持有人的协议状态：App Store Connect 的「商务」→「协议、税务和银行业务」里对应行的当前状态，以及自己的角色（「用户和访问」中显示 Account Holder 还是 Admin/Developer）。只有 Account Holder 能接受团队协议。
 
+同时被拒的还有整个 App Store Connect API（`/v1/agreements`、`/v1/users` 等返回同一个 `FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED`），所以这条错误不能用「换个接口试试」绕过。
+
+会员资格是否过期可以先用证书排除，不必去查账单：Apple 会把 Developer ID 证书的 `notAfter` 截断到会员资格到期日，用 `openssl x509 -inform DER -in developerID_application.cer -noout -dates` 读出到期日；若它仍在未来，会员就是有效的，问题一定出在协议而不是续费。akproxy 证书为 2026-09-22 签发、2027-02-01 到期，即按此截断而来。
+
+Apple 侧迟迟不生效时，用 `notarytool history` 的 Correlation Key（`xcrun notarytool submit ... --verbose` 会打印）开 Apple Developer Support 工单，比反复重跑工作流有效。
+
 ## 本地 macOS 更新测试
 
 `go test -race ./internal/updates ./internal/ci` 覆盖真实官方 provider/更新器的版本过滤、资产选择、缺失/错误校验和、损坏 ZIP、HTTP 错误及下载后等待重启。`go test ./...` 覆盖其余后端；`wails3 task build` 覆盖绑定、前端和桌面构建。CI YAML 使用 `actionlint .github/workflows/macos-dmg.yml` 检查。
