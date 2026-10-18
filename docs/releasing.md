@@ -50,6 +50,8 @@ macOS 应用应复制到可写安装目录，不要直接从只读 DMG 运行更
 
 `xcrun notarytool` 返回 `HTTP status code: 403` 且包含 `A required agreement is missing or has expired` 时，问题在 Apple 账户而不在签名材料：该团队没有生效中的协议，通常是 Apple 更新开发者计划许可协议后需要重新接受。账号持有人需登录 [App Store Connect](https://appstoreconnect.apple.com) 的「商务」→「协议、税务和银行业务」接受待签署协议（`developer.apple.com/account` 上的协议横幅同样可进入），并确认开发者计划会员资格仍在有效期内。协议生效后重跑发布工作流即可，不需要更换证书或 App 专用密码。
 
+接受记录可在 [Apple Developer 账户](https://developer.apple.com/account) 的协议页核对，那里会显示该协议的签发日期与接受日期。**接受后团队标记不会立即清除**：2026-10-14 的《Apple Developer Program 许可协议》修订要求重新接受，账号持有人 2026-10-18 接受当天，`notarytool` 与 App Store Connect API 仍返回该 403。同一版本 0.3.0 在 2026-09-28（修订之前）公证成功，可用这个日期对照判断是协议更新而不是材料损坏。等待期间不要改动凭据，只需重复探测或重跑工作流。
+
 `scripts/release-macos.sh` 在导入钥匙串和编译之前用 `notarytool history` 探测这组公证凭据，命中该 403 时立即退出并给出上述提示，避免等完整构建后才失败。其他探测失败只警告并继续，仍以真正的提交结果为准。
 
 该 403 是**团队级**的：App 专用密码与 App Store Connect API Key 会得到完全相同的答复，换认证方式不能绕过（2026-10-18 实测）。出现该错误时不要换凭据，先确认账号持有人的协议状态：App Store Connect 的「商务」→「协议、税务和银行业务」里对应行的当前状态，以及自己的角色（「用户和访问」中显示 Account Holder 还是 Admin/Developer）。只有 Account Holder 能接受团队协议。
