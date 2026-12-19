@@ -51,7 +51,7 @@ func (r *Runtime) login(loginProvider string, target *reauthTarget) error {
 		return fmt.Errorf("已经有一个登录在进行")
 	}
 	timeout := 6 * time.Minute
-	if loginProvider == "meta" {
+	if loginProvider == "meta" || loginProvider == "copilot" {
 		timeout = 15 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -115,8 +115,8 @@ func (r *Runtime) loginWithSDK(ctx context.Context, provider string, target *rea
 	}
 	if target != nil {
 		store = sameAccountStore{Store: store, target: *target, authDir: r.paths.Auth}
-	} else if provider == "meta" {
-		store = metaCancelStore{Store: store}
+	} else if provider == "meta" || provider == "copilot" {
+		store = cancelCheckStore{Store: store}
 	}
 	manager := auth.NewManager(store, newAuthenticators(r.emit)...)
 	record, _, err := manager.Login(ctx, provider, cfg, &auth.LoginOptions{})
@@ -174,6 +174,16 @@ var loginProviders = map[string]string{
 	"kimi-ai": "kimi-ai",
 	"devin":   "devin",
 	"meta":    "meta",
+	"copilot": "copilot",
+}
+
+type cancelCheckStore struct{ coreauth.Store }
+
+func (s cancelCheckStore) Save(ctx context.Context, record *coreauth.Auth) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return s.Store.Save(ctx, record)
 }
 
 func newAuthenticators(emit func(string, any)) []auth.Authenticator {
@@ -186,5 +196,6 @@ func newAuthenticators(emit func(string, any)) []auth.Authenticator {
 		auth.NewXAIAuthenticator(),
 		auth.NewDevinAuthenticator(),
 		metaAuthenticator{emit: emit},
+		copilotAuthenticator{emit: emit},
 	}
 }

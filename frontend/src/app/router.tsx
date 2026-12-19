@@ -34,6 +34,11 @@ function MetaRoute() {
   return <NativeProviderPage provider="meta" loginLabel={t("添加 Meta 账号")} />;
 }
 
+function CopilotRoute() {
+  const { t } = usePresentation();
+  return <NativeProviderPage provider="copilot" loginLabel={t("添加 GitHub Copilot 账号")} />;
+}
+
 export const router = createHashRouter([
   {
     path: "/",
@@ -49,6 +54,7 @@ export const router = createHashRouter([
       { path: "kimi", element: <KimiPage /> },
       { path: "devin", element: <DevinPage /> },
       { path: "meta", element: <MetaRoute /> },
+      { path: "copilot", element: <CopilotRoute /> },
       { path: "openai", element: <Navigate to="/" replace /> },
       { path: "yaml", element: <Navigate to="/settings" replace /> },
     ],

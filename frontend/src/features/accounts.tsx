@@ -42,6 +42,11 @@ const windowLabel: Record<UsageWindow["kind"], string> = {
 
 const sessionLimitProviders = new Set(["codex", "claude", "xai", "devin", "antigravity", "kimi", "kimi-ai", "kimi.ai", "meta"]);
 
+const deviceLoginConfig: Record<string, { event: string; title: string }> = {
+  meta: { event: "login:meta-code", title: "授权 Meta 账号" },
+  copilot: { event: "login:copilot-code", title: "授权 GitHub Copilot 账号" },
+};
+
 type UsageOptions = Pick<AppPrefs, "usagePercentMode" | "usageResetMode" | "usageShowExtra" | "usageShowResets" | "usageAlwaysShowPacing">;
 
 const defaultUsageOptions: UsageOptions = {
@@ -171,26 +176,27 @@ export const AccountsPanel: FC<{
   const { t, locale } = usePresentation();
   const client = useQueryClient();
   const [pendingDelete, setPendingDelete] = useState<Account | null>(null);
-  const [metaCode, setMetaCode] = useState<{ code: string; url: string } | null>(null);
-  const [metaCopied, setMetaCopied] = useState<boolean | null>(null);
-  const metaLoginRef = useRef(false);
+  const [deviceCode, setDeviceCode] = useState<{ code: string; url: string } | null>(null);
+  const [deviceCopied, setDeviceCopied] = useState<boolean | null>(null);
+  const deviceLoginRef = useRef(false);
+  const deviceLogin = deviceLoginConfig[page];
 
   useEffect(() => () => {
-    if (metaLoginRef.current) void api.cancelLogin();
+    if (deviceLoginRef.current) void api.cancelLogin();
   }, []);
 
   useEffect(() => {
-    if (page !== "meta") return;
-    return Events.On("login:meta-code", (event) => {
+    if (!deviceLogin) return;
+    return Events.On(deviceLogin.event, (event) => {
       const code = event.data as { code: string; url: string };
-      setMetaCode(code);
-      setMetaCopied(null);
+      setDeviceCode(code);
+      setDeviceCopied(null);
       void Clipboard.SetText(code.code).then(
-        () => { setMetaCopied(true); toastManager.add({ title: t("验证码已复制"), type: "success" }); },
-        () => { setMetaCopied(false); toastManager.add({ title: t("自动复制失败，请手动复制"), type: "error" }); },
+        () => { setDeviceCopied(true); toastManager.add({ title: t("验证码已复制"), type: "success" }); },
+        () => { setDeviceCopied(false); toastManager.add({ title: t("自动复制失败，请手动复制"), type: "error" }); },
       );
     });
-  }, [page, t]);
+  }, [deviceLogin, t]);
   const status = useQuery({ queryKey: ["status"], queryFn: api.status, refetchInterval: 2000 });
   const loginActive = status.data?.loginActive ?? false;
   const prefs = useQuery({ queryKey: ["update-prefs"], queryFn: api.updatePrefStatus });
@@ -237,34 +243,34 @@ export const AccountsPanel: FC<{
   });
 
   async function login(id: string) {
-    if (page === "meta") metaLoginRef.current = true;
+    if (deviceLogin) deviceLoginRef.current = true;
     try {
       await api.login(id);
-      setMetaCode(null);
+      setDeviceCode(null);
       await client.refetchQueries({ queryKey: ["accounts", page] });
       await client.refetchQueries({ queryKey: ["account-usage", page] });
       toastManager.add({ title: t("登录完成"), type: "success" });
     } catch (error) {
-      setMetaCode(null);
+      setDeviceCode(null);
       toastManager.add({ title: errorText(error), type: "error" });
     } finally {
-      metaLoginRef.current = false;
+      deviceLoginRef.current = false;
     }
   }
 
   async function reauthorize(id: string) {
-    if (page === "meta") metaLoginRef.current = true;
+    if (deviceLogin) deviceLoginRef.current = true;
     try {
       await api.reauthorizeAccount(id);
-      setMetaCode(null);
+      setDeviceCode(null);
       await client.refetchQueries({ queryKey: ["accounts", page] });
       await client.refetchQueries({ queryKey: ["account-usage", page] });
       toastManager.add({ title: t("重新授权完成"), type: "success" });
     } catch (error) {
-      setMetaCode(null);
+      setDeviceCode(null);
       toastManager.add({ title: errorText(error, locale), type: "error" });
     } finally {
-      metaLoginRef.current = false;
+      deviceLoginRef.current = false;
     }
   }
 
@@ -314,34 +320,34 @@ export const AccountsPanel: FC<{
     </>
   );
 
-  const metaDialog = (
-      <Dialog open={metaCode !== null} onOpenChange={(open) => {
-        if (!open && metaCode) {
-          setMetaCode(null);
+  const deviceDialog = (
+      <Dialog open={deviceCode !== null} onOpenChange={(open) => {
+        if (!open && deviceCode) {
+          setDeviceCode(null);
           void api.cancelLogin().catch((error: unknown) => toastManager.add({ title: errorText(error), type: "error" }));
         }
       }}>
         <DialogPopup>
           <DialogHeader>
-            <DialogTitle>{t("授权 Meta 账号")}</DialogTitle>
-            <DialogDescription>{metaCopied === true
+            <DialogTitle>{t(deviceLogin?.title ?? "")}</DialogTitle>
+            <DialogDescription>{deviceCopied === true
               ? t("验证码已复制。打开浏览器后，如需输入验证码，可直接粘贴。")
-              : metaCopied === false ? t("自动复制失败，请手动复制") : t("正在复制验证码…")}</DialogDescription>
+              : deviceCopied === false ? t("自动复制失败，请手动复制") : t("正在复制验证码…")}</DialogDescription>
           </DialogHeader>
           <div className="px-6 pb-6">
-            <code className="block rounded-lg border bg-muted px-4 py-3 text-center text-xl tracking-widest select-all">{metaCode?.code}</code>
+            <code className="block rounded-lg border bg-muted px-4 py-3 text-center text-xl tracking-widest select-all">{deviceCode?.code}</code>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => {
-              if (!metaCode) return;
-              void Clipboard.SetText(metaCode.code).then(
-                () => { setMetaCopied(true); toastManager.add({ title: t("验证码已复制"), type: "success" }); },
+              if (!deviceCode) return;
+              void Clipboard.SetText(deviceCode.code).then(
+                () => { setDeviceCopied(true); toastManager.add({ title: t("验证码已复制"), type: "success" }); },
                 () => toastManager.add({ title: t("复制失败"), type: "error" }),
               );
             }}>{t("复制验证码")}</Button>
-            <a href={metaCode?.url ?? "#"} className={buttonVariants({ variant: "default" })} onClick={(event) => {
+            <a href={deviceCode?.url ?? "#"} className={buttonVariants({ variant: "default" })} onClick={(event) => {
               event.preventDefault();
-              if (metaCode) void Browser.OpenURL(metaCode.url).catch((error: unknown) => toastManager.add({ title: errorText(error), type: "error" }));
+              if (deviceCode) void Browser.OpenURL(deviceCode.url).catch((error: unknown) => toastManager.add({ title: errorText(error), type: "error" }));
             }}>{t("打开浏览器")}</a>
           </DialogFooter>
         </DialogPopup>
@@ -360,7 +366,7 @@ export const AccountsPanel: FC<{
     return <p className="text-muted-foreground text-sm">{t("正在读取账号…")}</p>;
   }
   if (accounts.data.length === 0) {
-    return <><ProviderEmpty page={page}>{actions}</ProviderEmpty>{metaDialog}</>;
+    return <><ProviderEmpty page={page}>{actions}</ProviderEmpty>{deviceDialog}</>;
   }
 
   return (
@@ -425,7 +431,7 @@ export const AccountsPanel: FC<{
           ))}
         </ul>
       {filledExtra}
-      {metaDialog}
+      {deviceDialog}
       <AlertDialog
         open={pendingDelete !== null}
         onOpenChange={(open) => {

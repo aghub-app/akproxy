@@ -516,7 +516,7 @@ const ServiceForm: FC<{ initial: ServiceSettings }> = ({ initial }) => {
 };
 
 export const NativeProviderPage: FC<{
-  provider: "codex" | "grok" | "claude" | "gemini" | "meta";
+  provider: "codex" | "grok" | "claude" | "gemini" | "meta" | "copilot";
   loginLabel: string;
 }> = ({ provider, loginLabel }) => {
   return <AccountsPanel page={provider} logins={[{ id: provider, label: loginLabel }]} />;

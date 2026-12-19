@@ -141,13 +141,14 @@ func (r *Runtime) DeleteAccount(id string) error {
 }
 
 var accountProviders = map[string]map[string]bool{
-	"codex":  {"codex": true},
-	"grok":   {"xai": true},
-	"claude": {"claude": true},
-	"gemini": {"antigravity": true},
-	"kimi":   {"kimi": true, "kimi-ai": true, "kimi.ai": true},
-	"devin":  {"devin": true},
-	"meta":   {"meta": true},
+	"codex":   {"codex": true},
+	"grok":    {"xai": true},
+	"claude":  {"claude": true},
+	"gemini":  {"antigravity": true},
+	"kimi":    {"kimi": true, "kimi-ai": true, "kimi.ai": true},
+	"devin":   {"devin": true},
+	"meta":    {"meta": true},
+	"copilot": {"copilot": true},
 }
 
 func accountLabel(record *coreauth.Auth) string {
@@ -157,6 +158,9 @@ func accountLabel(record *coreauth.Auth) string {
 	if record.Metadata != nil {
 		if email, ok := record.Metadata["email"].(string); ok && strings.TrimSpace(email) != "" {
 			return email
+		}
+		if username, ok := record.Metadata["username"].(string); ok && strings.TrimSpace(username) != "" {
+			return username
 		}
 	}
 	if strings.TrimSpace(record.Label) != "" {
