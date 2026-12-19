@@ -149,6 +149,8 @@ func TestInjectedAuthManagerKeepsConfiguredRouting(t *testing.T) {
 	}
 	cfg := &config.Config{}
 	cfg.Routing.SessionAffinity = true
+	cfg.Routing.SessionAffinityRebindOn = coreauth.SessionAffinityRebindOnQuota
+	cfg.Routing.SessionAffinityRebindOnModels = []string{"claude-*"}
 	if _, ok := authSelector(cfg).(*coreauth.SessionAffinitySelector); !ok {
 		t.Fatal("session affinity was dropped")
 	}
