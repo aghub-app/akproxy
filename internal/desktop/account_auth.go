@@ -93,9 +93,18 @@ func authSelector(cfg *config.Config) coreauth.Selector {
 	if cfg.Routing.SessionAffinitySubagents != nil {
 		subagents = *cfg.Routing.SessionAffinitySubagents
 	}
+	rebindOn := coreauth.SessionAffinityRebindOnAny
+	switch strings.ToLower(strings.TrimSpace(cfg.Routing.SessionAffinityRebindOn)) {
+	case coreauth.SessionAffinityRebindOnQuota:
+		rebindOn = coreauth.SessionAffinityRebindOnQuota
+	case coreauth.SessionAffinityRebindOnNever:
+		rebindOn = coreauth.SessionAffinityRebindOnNever
+	}
 	return coreauth.NewSessionAffinitySelectorWithConfig(coreauth.SessionAffinityConfig{
 		Fallback:         selector,
 		TTL:              ttl,
 		SubagentAffinity: &subagents,
+		RebindOn:         rebindOn,
+		RebindOnModels:   coreauth.NormalizeSessionAffinityRebindOnModels(cfg.Routing.SessionAffinityRebindOnModels),
 	})
 }
