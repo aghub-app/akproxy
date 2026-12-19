@@ -51,15 +51,6 @@ type metaAuthenticator struct {
 
 type metaStorage struct{ metadata map[string]any }
 
-type metaCancelStore struct{ coreauth.Store }
-
-func (s metaCancelStore) Save(ctx context.Context, record *coreauth.Auth) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	return s.Store.Save(ctx, record)
-}
-
 func (s *metaStorage) SetMetadata(metadata map[string]any) { s.metadata = metadata }
 
 func (s *metaStorage) SaveTokenToFile(path string) error {
