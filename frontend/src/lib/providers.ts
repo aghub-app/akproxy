@@ -6,7 +6,17 @@ import GithubCopilotMono from "@lobehub/icons/es/GithubCopilot/components/Mono";
 import GrokMono from "@lobehub/icons/es/Grok/components/Mono";
 import KimiMono from "@lobehub/icons/es/Kimi/components/Mono";
 import MetaAIColor from "@lobehub/icons/es/MetaAI/components/Color";
-import type { FC } from "react";
+import { CodeBlockIcon, PlugsConnectedIcon, TerminalWindowIcon } from "@phosphor-icons/react";
+import { createElement, type FC } from "react";
+
+const OpenCodeGoIcon: FC<{ size?: number }> = ({ size }) =>
+  createElement(TerminalWindowIcon, { size, weight: "duotone" });
+
+const CommandCodeIcon: FC<{ size?: number }> = ({ size }) =>
+  createElement(CodeBlockIcon, { size, weight: "duotone" });
+
+const CustomAPIIcon: FC<{ size?: number }> = ({ size }) =>
+  createElement(PlugsConnectedIcon, { size, weight: "duotone" });
 
 export const providerPages: { to: string; label: string; icon: FC<{ size?: number }> }[] = [
   { to: "/codex", label: "Codex", icon: CodexColor },
@@ -17,4 +27,7 @@ export const providerPages: { to: string; label: string; icon: FC<{ size?: numbe
   { to: "/devin", label: "Devin", icon: DevinColor },
   { to: "/meta", label: "Meta", icon: MetaAIColor },
   { to: "/copilot", label: "GitHub Copilot", icon: GithubCopilotMono },
+  { to: "/opencode-go", label: "OpenCode Go", icon: OpenCodeGoIcon },
+  { to: "/commandcode", label: "Command Code Goat", icon: CommandCodeIcon },
+  { to: "/custom", label: "自定义", icon: CustomAPIIcon },
 ];

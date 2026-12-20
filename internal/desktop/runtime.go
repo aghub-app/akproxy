@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,11 @@ type Runtime struct {
 	loginCancel context.CancelFunc
 	runLogin    func(ctx context.Context, provider string, target *reauthTarget) (*coreauth.Auth, error)
 
+	sourcesMu     sync.Mutex
+	catalog       *ModelsCatalog
+	httpClient    *http.Client
+	validateKeyFn func(ctx context.Context, page, apiKey string, catalog CatalogProvider) error
+
 	emit func(event string, data any)
 }
 
@@ -46,7 +53,9 @@ func NewRuntime(emit func(event string, data any)) (*Runtime, error) {
 	if emit == nil {
 		emit = func(string, any) {}
 	}
-	r := &Runtime{paths: paths, emit: emit}
+	catalog := NewModelsCatalog(filepath.Join(paths.Root, modelsCatalogCacheFilename))
+	catalog.Start()
+	r := &Runtime{paths: paths, catalog: catalog, emit: emit}
 	r.runLogin = r.loginWithSDK
 	return r, nil
 }
@@ -207,6 +216,9 @@ func (r *Runtime) Restart() error {
 
 // Shutdown stops the service when the window closes.
 func (r *Runtime) Shutdown() {
+	if r.catalog != nil {
+		r.catalog.Stop()
+	}
 	r.CancelLogin()
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()

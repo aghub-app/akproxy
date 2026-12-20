@@ -299,6 +299,43 @@ const english: Record<string, string> = {
   "无法移除 akproxy 命令": "Could not remove the akproxy command",
   "无法写入终端 PATH": "Could not update the terminal PATH",
   "找不到用户目录": "Could not find the user directory",
+  "添加 OpenCode Go 账号": "Add OpenCode Go account",
+  "添加 Command Code Goat 账号": "Add Command Code Goat account",
+  "添加自定义 API": "Add custom API",
+  "添加账号": "Add account",
+  "打开 OpenCode Console": "Open OpenCode Console",
+  "打开 Command Code Studio": "Open Command Code Studio",
+  "打开 OpenCode Console 并登录账号，确认已开通 OpenCode Go 订阅。": "Open OpenCode Console, sign in, and make sure OpenCode Go is active.",
+  "进入控制台「API Keys」页面，点击创建一把新的 API Key。": "Go to API Keys in the console and create a new API key.",
+  "复制生成的 Key，粘贴到下方输入框并提交校验。": "Copy the generated key, paste it below, and submit to verify.",
+  "打开 Command Code Studio 并登录账号，确认已订阅 GOAT 或更高套餐。": "Open Command Code Studio, sign in, and make sure you have a GOAT or higher plan.",
+  "进入「Settings / API Keys」页面，创建一把新的 API Key。": "Go to Settings / API Keys and create a new API key.",
+  "输入 API Key 与 Base URL，应用会自动并发探测 OpenAI 与 Anthropic 兼容接口并注册模型。": "Enter your API key and Base URL. akproxy will concurrently probe OpenAI and Anthropic endpoints and register discovered models.",
+  "按以下步骤获取 API Key，提交后会自动校验并同步 models.dev 最新模型。": "Follow the steps below to get an API key. Submitting validates the key and syncs models from models.dev.",
+  "探测并添加": "Probe & add",
+  "校验并添加": "Verify & add",
+  "添加成功，已同步 {count} 个模型": "Added with {count} models synced",
+  "模型已更新（{count} 个）": "Models updated ({count})",
+  "{count} 个模型": "{count} models",
+  "重新探测模型": "Re-probe models",
+  "删除这个来源？": "Delete this source?",
+  "{account} 会从配置中移除。正在运行的服务也不再使用它。": "{account} will be removed from the configuration. The running service will stop using it.",
+  "API Key 不能为空": "API key cannot be empty",
+  "Base URL 不能为空": "Base URL cannot be empty",
+  "Base URL 格式无效": "Invalid Base URL format",
+  "Base URL 仅支持 http 或 https": "Base URL must use http or https",
+  "Base URL 缺少主机名": "Base URL is missing a hostname",
+  "未探测到可用模型，请检查 Base URL 与 API Key": "No available models were detected. Check the Base URL and API key.",
+  "无法连接到目标地址，请检查 Base URL 与网络": "Could not connect to the target URL. Check the Base URL and network.",
+  "该自定义 API 已添加": "This custom API has already been added",
+  "该账号已添加": "This account has already been added",
+  "不支持的上游类型": "Unsupported provider type",
+  "没有指定来源": "No source was specified",
+  "来源不存在": "Source not found",
+  "缺少可用 API Key": "Missing usable API key",
+  "额度数据格式无法识别": "Unrecognized quota response format",
+  "校验 OpenCode Go API Key 失败，请检查密钥与网络": "Failed to verify OpenCode Go API key. Check your key and network.",
+  "校验 Command Code Goat API Key 失败，请检查密钥与网络": "Failed to verify Command Code Goat API key. Check your key and network.",
 };
 
 export function translate(source: string, locale: Locale, values?: Record<string, string | number>): string {
@@ -313,6 +350,8 @@ export function localizeErrorMessage(message: string, locale: Locale): string {
   if (modelHTTP) return `Model list request failed (HTTP ${modelHTTP[1]})`;
   const quotaHTTP = /^额度接口返回 (\d+)$/.exec(message);
   if (quotaHTTP) return `Quota API returned ${quotaHTTP[1]}`;
+  const authHTTP = /^API Key 无效或无权限（HTTP (\d+)）$/.exec(message);
+  if (authHTTP) return `Invalid API key or insufficient permissions (HTTP ${authHTTP[1]})`;
   const interval = /^间隔要填 1 到 (\d+) 之间的小时数$/.exec(message);
   if (interval) return `Interval must be between 1 and ${interval[1]} hours`;
   const separator = message.indexOf(": ");

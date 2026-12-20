@@ -49,6 +49,7 @@ function SideLink({ item }: { item: typeof settingsPage }) {
 
 const actionLabel = { start: "启动", stop: "停止", restart: "重启" } as const;
 const usagePages = ["codex", "grok", "claude", "gemini", "kimi", "devin", "meta"] as const;
+const apiUsagePages = ["opencode-go", "commandcode"] as const;
 
 export const AppLayout: FC = () => {
   const { t, locale } = usePresentation();
@@ -67,6 +68,23 @@ export const AppLayout: FC = () => {
     queryKey: ["account-usage", page],
     queryFn: () => api.accountUsage(page),
     enabled: usagePrefs.data?.prefs.usageEnabled === true && (accountLists[index].data?.length ?? 0) > 0,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
+  })) });
+  const apiSourceLists = useQueries({ queries: apiUsagePages.map((page) => ({
+    queryKey: ["api-sources", page],
+    queryFn: () => api.apiSources(page),
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
+  })) });
+  useQueries({ queries: apiUsagePages.map((page, index) => ({
+    queryKey: ["account-usage", page],
+    queryFn: () => api.accountUsage(page),
+    enabled: usagePrefs.data?.prefs.usageEnabled === true && (apiSourceLists[index].data?.length ?? 0) > 0,
     staleTime: 60_000,
     refetchInterval: 60_000,
     refetchIntervalInBackground: true,

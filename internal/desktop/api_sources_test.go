@@ -1,0 +1,263 @@
+package desktop
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
+)
+
+func newTestRuntimeWithCatalog(t *testing.T, catalogSrv *httptest.Server) *Runtime {
+	t.Helper()
+	root := t.TempDir()
+	paths := Paths{
+		Root:   root,
+		Config: filepath.Join(root, "config.yaml"),
+		Auth:   filepath.Join(root, "auths"),
+	}
+	if err := Ensure(paths); err != nil {
+		t.Fatalf("Ensure failed: %v", err)
+	}
+	cat := NewModelsCatalog(filepath.Join(root, modelsCatalogCacheFilename))
+	if catalogSrv != nil {
+		cat.sourceURL = catalogSrv.URL
+		cat.client = catalogSrv.Client()
+	}
+	return &Runtime{
+		paths:   paths,
+		catalog: cat,
+		emit:    func(string, any) {},
+	}
+}
+
+func TestAPISourcesLifecycleAndConfigPreservation(t *testing.T) {
+	catalogSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(sampleModelsDevJSON))
+	}))
+	defer catalogSrv.Close()
+
+	customSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer sk-custom-secret-123456" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"deepseek-r1"},{"id":"qwen-max"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer customSrv.Close()
+
+	rt := newTestRuntimeWithCatalog(t, catalogSrv)
+	rt.httpClient = customSrv.Client()
+	rt.validateKeyFn = func(ctx context.Context, page, apiKey string, catalog CatalogProvider) error {
+		if strings.HasPrefix(apiKey, "bad-") {
+			return http.ErrAbortHandler
+		}
+		return nil
+	}
+
+	// Pre-populate a manual OpenAI-compatible entry in config.yaml to verify preservation.
+	if err := rt.edit(func(cfg *config.Config) error {
+		cfg.OpenAICompatibility = append(cfg.OpenAICompatibility, config.OpenAICompatibility{
+			Name:          "manual-user-provider",
+			BaseURL:       "https://manual.example.com/v1",
+			APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "sk-manual"}},
+			Models:        []config.OpenAICompatibilityModel{{Name: "m1", Alias: "m1"}},
+		})
+		return nil
+	}); err != nil {
+		t.Fatalf("seed manual config failed: %v", err)
+	}
+
+	// 1. Add custom source.
+	customDTO, err := rt.AddCustomSource("sk-custom-secret-123456", customSrv.URL)
+	if err != nil {
+		t.Fatalf("AddCustomSource failed: %v", err)
+	}
+	if customDTO.Protocol != protocolOpenAI || customDTO.ModelCount != 2 {
+		t.Fatalf("unexpected custom DTO: %+v", customDTO)
+	}
+	if strings.Contains(customDTO.KeyMask, "secret") || strings.Contains(customDTO.Label, "secret") {
+		t.Fatalf("plaintext key leaked in DTO: %+v", customDTO)
+	}
+
+	// 2. Add OpenCode Go (multi-protocol: OpenAI + Anthropic + Gemini).
+	ocDTO, err := rt.AddCatalogSource(pageOpenCodeGo, "oc_live_1234567890abcd")
+	if err != nil {
+		t.Fatalf("AddCatalogSource(opencode-go) failed: %v", err)
+	}
+	if ocDTO.Protocol != protocolMulti || ocDTO.ModelCount != 3 {
+		t.Fatalf("unexpected opencode-go DTO: %+v", ocDTO)
+	}
+
+	// 3. Add Command Code Goat (multi-protocol: OpenAI + Anthropic).
+	ccDTO, err := rt.AddCatalogSource(pageCommandCode, "cmd_live_9876543210wxyz")
+	if err != nil {
+		t.Fatalf("AddCatalogSource(commandcode) failed: %v", err)
+	}
+	if ccDTO.Protocol != protocolMulti || ccDTO.ModelCount != 2 {
+		t.Fatalf("unexpected commandcode DTO: %+v", ccDTO)
+	}
+
+	// 4. Verify Home() reports credentials and SaveService preserves all entries.
+	home, err := rt.Home()
+	if err != nil || !home.HasCredentials {
+		t.Fatalf("expected Home().HasCredentials=true, got %+v, err=%v", home, err)
+	}
+	svc, err := rt.ServiceSettings()
+	if err != nil {
+		t.Fatalf("ServiceSettings failed: %v", err)
+	}
+	svc.Debug = true
+	if err := rt.SaveService(svc); err != nil {
+		t.Fatalf("SaveService failed: %v", err)
+	}
+
+	cfg, err := loadConfig(rt.paths.Config)
+	if err != nil {
+		t.Fatalf("loadConfig failed: %v", err)
+	}
+	// Expect manual + custom + opencode-go + commandcode = 4 OpenAI entries, 2 Claude entries, 1 Gemini entry.
+	if len(cfg.OpenAICompatibility) != 4 {
+		t.Fatalf("expected 4 OpenAICompatibility entries, got %d", len(cfg.OpenAICompatibility))
+	}
+	if len(cfg.ClaudeKey) != 2 {
+		t.Fatalf("expected 2 ClaudeKey entries, got %d", len(cfg.ClaudeKey))
+	}
+	if len(cfg.GeminiKey) != 1 {
+		t.Fatalf("expected 1 GeminiKey entry, got %d", len(cfg.GeminiKey))
+	}
+
+	// 5. Delete all 3 managed sources; manual entry must survive.
+	for _, id := range []string{customDTO.ID, ocDTO.ID, ccDTO.ID} {
+		if err := rt.DeleteAPISource(id); err != nil {
+			t.Fatalf("DeleteAPISource(%s) failed: %v", id, err)
+		}
+	}
+	cfgAfter, err := loadConfig(rt.paths.Config)
+	if err != nil {
+		t.Fatalf("loadConfig after delete failed: %v", err)
+	}
+	if len(cfgAfter.OpenAICompatibility) != 1 || cfgAfter.OpenAICompatibility[0].Name != "manual-user-provider" {
+		t.Fatalf("expected manual entry preserved, got %+v", cfgAfter.OpenAICompatibility)
+	}
+	if len(cfgAfter.ClaudeKey) != 0 || len(cfgAfter.GeminiKey) != 0 {
+		t.Fatalf("expected managed Claude/Gemini entries removed, got claude=%d gemini=%d", len(cfgAfter.ClaudeKey), len(cfgAfter.GeminiKey))
+	}
+}
+
+func TestOpenCodeGoAndCommandCodeUsageParsingAndIsolation(t *testing.T) {
+	// Test OpenCode Go parsing (including missing windows -> no fake zeros).
+	ocUsage, err := parseOpenCodeGoUsage([]byte(`{
+		"usage": {
+			"rolling": { "status": "ok", "percent": 15, "resetsAt": "2026-12-20T15:00:00Z" },
+			"weekly": { "status": "ok", "percent": 42, "resetsAt": "2026-12-21T00:00:00Z" }
+		}
+	}`))
+	if err != nil {
+		t.Fatalf("parseOpenCodeGoUsage failed: %v", err)
+	}
+	if ocUsage.Plan != "Go" || len(ocUsage.Windows) != 2 {
+		t.Fatalf("unexpected OpenCode Go usage: %+v", ocUsage)
+	}
+	if ocUsage.Windows[0].Kind != "5h" || ocUsage.Windows[0].Used != 15 {
+		t.Fatalf("unexpected 5h window: %+v", ocUsage.Windows[0])
+	}
+	if ocUsage.Windows[1].Kind != "weekly" || ocUsage.Windows[1].Used != 42 {
+		t.Fatalf("unexpected weekly window: %+v", ocUsage.Windows[1])
+	}
+
+	// Empty object -> 0 windows, no fake zero window.
+	ocEmpty, err := parseOpenCodeGoUsage([]byte(`{"usage":{}}`))
+	if err != nil {
+		t.Fatalf("parseOpenCodeGoUsage empty failed: %v", err)
+	}
+	if len(ocEmpty.Windows) != 0 {
+		t.Fatalf("expected 0 windows for empty response, got %+v", ocEmpty.Windows)
+	}
+
+	// Test Command Code Goat credits + subscriptions parsing + per-account failure isolation.
+	var sawUA string
+	usageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawUA = r.Header.Get("User-Agent")
+		if r.Header.Get("Authorization") == "Bearer cmd_fail_key" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		switch r.URL.Path {
+		case "/alpha/billing/credits":
+			_, _ = w.Write([]byte(`{
+				"credits": { "monthlyCredits": 0, "purchasedCredits": 12.5, "freeCredits": 0 },
+				"windowLimits": {
+					"limited": true,
+					"fiveHour": { "used": 7, "cap": 14, "exceeded": false, "resetAt": 1797724800 },
+					"weekly": { "used": 35, "cap": 100, "exceeded": false, "resetAt": 1798243200 }
+				}
+			}`))
+		case "/alpha/billing/subscriptions":
+			_, _ = w.Write([]byte(`{"subscriptions":[{"planId":"individual-goat","status":"active"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer usageSrv.Close()
+
+	prevCredits := commandCodeCreditsURL
+	prevSubs := commandCodeSubscriptionsURL
+	commandCodeCreditsURL = usageSrv.URL + "/alpha/billing/credits"
+	commandCodeSubscriptionsURL = usageSrv.URL + "/alpha/billing/subscriptions"
+	defer func() {
+		commandCodeCreditsURL = prevCredits
+		commandCodeSubscriptionsURL = prevSubs
+	}()
+
+	catalogSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(sampleModelsDevJSON))
+	}))
+	defer catalogSrv.Close()
+
+	rt := newTestRuntimeWithCatalog(t, catalogSrv)
+	rt.validateKeyFn = func(ctx context.Context, page, apiKey string, catalog CatalogProvider) error { return nil }
+
+	okSrc, err := rt.AddCatalogSource(pageCommandCode, "cmd_ok_key_123456")
+	if err != nil {
+		t.Fatalf("add ok source failed: %v", err)
+	}
+	failSrc, err := rt.AddCatalogSource(pageCommandCode, "cmd_fail_key")
+	if err != nil {
+		t.Fatalf("add fail source failed: %v", err)
+	}
+
+	items, err := rt.AccountUsage(pageCommandCode)
+	if err != nil {
+		t.Fatalf("AccountUsage(commandcode) should not fail whole page: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 usage items, got %d", len(items))
+	}
+	if sawUA != "cli" {
+		t.Fatalf("expected User-Agent 'cli', got %q", sawUA)
+	}
+
+	byID := map[string]AccountUsage{}
+	for _, it := range items {
+		byID[it.ID] = it
+	}
+	okUsage := byID[okSrc.ID]
+	if okUsage.Error != "" || okUsage.Plan != "GOAT" || len(okUsage.Windows) != 2 {
+		t.Fatalf("unexpected ok usage: %+v", okUsage)
+	}
+	if okUsage.Windows[0].Kind != "5h" || okUsage.Windows[0].Used != 50 {
+		t.Fatalf("unexpected 5h window: %+v", okUsage.Windows[0])
+	}
+	if okUsage.Extra == nil || okUsage.Extra.Amount != 12.5 || okUsage.Extra.Currency != "credits" {
+		t.Fatalf("unexpected extra credits: %+v", okUsage.Extra)
+	}
+
+	failUsage := byID[failSrc.ID]
+	if failUsage.Error == "" {
+		t.Fatalf("expected error on failed account, got none: %+v", failUsage)
+	}
+}

@@ -221,6 +221,46 @@ func (a *App) DeleteAccount(id string) error {
 	return a.desktop.DeleteAccount(id)
 }
 
+// APISources lists masked API-key upstream records for opencode-go, commandcode, or custom.
+func (a *App) APISources(page string) ([]desktop.APISource, error) {
+	if err := a.ready(); err != nil {
+		return nil, err
+	}
+	return a.desktop.APISources(page)
+}
+
+// AddCustomSource probes and registers a custom OpenAI/Anthropic-compatible upstream.
+func (a *App) AddCustomSource(apiKey, baseURL string) (desktop.APISource, error) {
+	if err := a.ready(); err != nil {
+		return desktop.APISource{}, err
+	}
+	return a.desktop.AddCustomSource(apiKey, baseURL)
+}
+
+// AddCatalogSource validates an API key and registers a models.dev catalog upstream.
+func (a *App) AddCatalogSource(page, apiKey string) (desktop.APISource, error) {
+	if err := a.ready(); err != nil {
+		return desktop.APISource{}, err
+	}
+	return a.desktop.AddCatalogSource(page, apiKey)
+}
+
+// RefreshAPISource re-syncs models from models.dev or re-probes a custom upstream.
+func (a *App) RefreshAPISource(id string) (desktop.APISource, error) {
+	if err := a.ready(); err != nil {
+		return desktop.APISource{}, err
+	}
+	return a.desktop.RefreshAPISource(id)
+}
+
+// DeleteAPISource deletes a managed API-key upstream and removes its config entries.
+func (a *App) DeleteAPISource(id string) error {
+	if err := a.ready(); err != nil {
+		return err
+	}
+	return a.desktop.DeleteAPISource(id)
+}
+
 // Home returns the setup state and client-facing connection details.
 func (a *App) Home() (desktop.HomeSnapshot, error) {
 	if err := a.ready(); err != nil {
