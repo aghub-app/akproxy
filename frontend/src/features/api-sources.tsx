@@ -68,17 +68,6 @@ const catalogGuides: Record<"opencode-go" | "commandcode", CatalogGuide> = {
   },
 };
 
-function protocolLabel(protocol: string): string {
-  switch (protocol) {
-    case "anthropic":
-      return "Anthropic";
-    case "multi":
-      return "OpenAI + Anthropic";
-    default:
-      return "OpenAI";
-  }
-}
-
 export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
   const { t, locale } = usePresentation();
   const client = useQueryClient();
@@ -241,7 +230,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
             <DialogTitle>{isCustom ? t("添加自定义 API") : t(guide?.title ?? "添加账号")}</DialogTitle>
             <DialogDescription>
               {isCustom
-                ? t("输入 API Key 与 Base URL，应用会自动并发探测 OpenAI 与 Anthropic 兼容接口并注册模型。")
+                ? t("akproxy 会自动探测模型及其能力")
                 : t("按以下步骤获取 API Key，提交后会自动校验并同步 models.dev 最新模型。")}
             </DialogDescription>
           </DialogHeader>
@@ -388,7 +377,6 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                   </CardAction>
                 </CardHeader>
                 <div className="flex flex-wrap items-center gap-1.5 px-4 pb-4 text-xs text-muted-foreground">
-                  {isCustom ? <Badge>{protocolLabel(source.protocol)}</Badge> : null}
                   <Badge>{t("{count} 个模型", { count: source.modelCount })}</Badge>
                   {isCustom && source.keyMask ? (
                     <span className="truncate font-mono">{maskAccountLabel(source.keyMask, livestream)}</span>
