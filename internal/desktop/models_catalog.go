@@ -24,12 +24,14 @@ const (
 	catalogProviderOpenCodeGo  = "opencode-go"
 	catalogProviderCommandCode = "commandcode"
 	catalogProviderOpenAI      = "openai"
+	catalogProviderAnthropic   = "anthropic"
 )
 
 var trackedCatalogProviders = []string{
 	catalogProviderOpenCodeGo,
 	catalogProviderCommandCode,
 	catalogProviderOpenAI,
+	catalogProviderAnthropic,
 }
 
 // CatalogModel is one normalized model entry from models.dev.
@@ -41,6 +43,7 @@ type CatalogModel struct {
 	ContextLimit     int      `json:"contextLimit,omitempty"`
 	OutputLimit      int      `json:"outputLimit,omitempty"`
 	Reasoning        bool     `json:"reasoning,omitempty"`
+	Status           string   `json:"status,omitempty"`
 	InputModalities  []string `json:"inputModalities,omitempty"`
 	OutputModalities []string `json:"outputModalities,omitempty"`
 }
@@ -311,6 +314,7 @@ type rawModelsDevProvider struct {
 type rawModelsDevModel struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
+	Status     string `json:"status"`
 	Reasoning  bool   `json:"reasoning"`
 	Modalities struct {
 		Input  []string `json:"input"`
@@ -359,9 +363,10 @@ func parseModelsDevCatalog(data []byte) (map[string]CatalogProvider, error) {
 				Name:            name,
 				API:             strings.TrimSpace(rm.Provider.API),
 				NPM:             strings.TrimSpace(rm.Provider.NPM),
-				ContextLimit:    rm.Limit.Context,
-				OutputLimit:     rm.Limit.Output,
+				ContextLimit:     rm.Limit.Context,
+				OutputLimit:      rm.Limit.Output,
 				Reasoning:        rm.Reasoning,
+				Status:           strings.ToLower(strings.TrimSpace(rm.Status)),
 				InputModalities:  slices.Clone(rm.Modalities.Input),
 				OutputModalities: slices.Clone(rm.Modalities.Output),
 			})
