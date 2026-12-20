@@ -45,6 +45,7 @@ Frontend install and scripts use pnpm. `Taskfile.yml` and `build/config.yml` def
 - Domain types and invariants belong in library code when the project grows past a single entry file.
 - Errors should be typed where boundaries matter; avoid stringly-typed failure modes for contracts covered by the spec.
 - Tests protect invariants and acceptance criteria from PRDs/spec, not implementation trivia.
+- Provider brand logos in the sidebar and home cards must come from `@lobehub/icons` (preferring `Color`, falling back to `Mono`); only non-brand navigation items (e.g. Home, Settings, Custom) use `@phosphor-icons/react`.
 
 # Note
 
