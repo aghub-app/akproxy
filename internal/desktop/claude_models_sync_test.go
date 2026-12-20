@@ -21,38 +21,27 @@ func TestIsEligibleClaudeSupplementalModel(t *testing.T) {
 		want  bool
 	}{
 		{name: "claude-haiku-4-5", model: CatalogModel{ID: "claude-haiku-4-5", Reasoning: true, OutputModalities: []string{"text"}}, want: true},
-		{name: "claude-sonnet-4-6", model: CatalogModel{ID: "claude-sonnet-4-6", Reasoning: true}, want: true},
-		{name: "claude-opus-4-7", model: CatalogModel{ID: "claude-opus-4-7", Reasoning: true}, want: true},
-		{name: "claude-opus-5", model: CatalogModel{ID: "claude-opus-5", Reasoning: true}, want: true},
-		{name: "claude-sonnet-5-5", model: CatalogModel{ID: "claude-sonnet-5-5", Reasoning: true}, want: true},
-		{name: "claude-fable-5-2", model: CatalogModel{ID: "claude-fable-5-2", Reasoning: true}, want: true},
 		{name: "claude-opus-6", model: CatalogModel{ID: "claude-opus-6", Reasoning: true}, want: true},
-		{name: "claude-sonnet-6-1 dated", model: CatalogModel{ID: "claude-sonnet-6-1-20270101", Reasoning: true}, want: true},
-		{name: "claude-4-5-sonnet numeric first", model: CatalogModel{ID: "claude-4-5-sonnet", Reasoning: true}, want: true},
-		{name: "claude-opus-4.6 dotted", model: CatalogModel{ID: "claude-opus-4.6", Reasoning: true}, want: true},
-		{name: "claude-haiku-4-5 non-reasoning", model: CatalogModel{ID: "claude-haiku-4-5", Reasoning: false}, want: true},
-		{name: "claude codename reasoning", model: CatalogModel{ID: "claude-aurora-preview", Reasoning: true}, want: true},
+		{name: "claude non-reasoning codename", model: CatalogModel{ID: "claude-aurora-chat", Reasoning: false}, want: true},
+		{name: "future arbitrary non-claude naming without reasoning", model: CatalogModel{ID: "mythos-chat", Reasoning: false, OutputModalities: []string{"text"}}, want: true},
+		{name: "future arbitrary naming with empty modalities", model: CatalogModel{ID: "anthropic-next", Reasoning: false}, want: true},
 
 		{name: "empty id", model: CatalogModel{ID: "   "}, want: false},
-		{name: "non-claude id", model: CatalogModel{ID: "anthropic-embed-1", Reasoning: true}, want: false},
 		{name: "deprecated status", model: CatalogModel{ID: "claude-opus-4-5", Status: "deprecated", Reasoning: true}, want: false},
-		{name: "deprecated uppercase status", model: CatalogModel{ID: "claude-opus-4-5-20251101", Status: "DEPRECATED", Reasoning: true}, want: false},
-		{name: "claude-instant-1", model: CatalogModel{ID: "claude-instant-1"}, want: false},
-		{name: "claude-instant-1.2", model: CatalogModel{ID: "claude-instant-1.2"}, want: false},
-		{name: "claude-1.3", model: CatalogModel{ID: "claude-1.3"}, want: false},
-		{name: "claude-2", model: CatalogModel{ID: "claude-2"}, want: false},
-		{name: "claude-2.0", model: CatalogModel{ID: "claude-2.0"}, want: false},
-		{name: "claude-2.1", model: CatalogModel{ID: "claude-2.1"}, want: false},
-		{name: "claude-3-opus", model: CatalogModel{ID: "claude-3-opus-20240229"}, want: false},
-		{name: "claude-3-sonnet", model: CatalogModel{ID: "claude-3-sonnet-20240229"}, want: false},
-		{name: "claude-3-haiku", model: CatalogModel{ID: "claude-3-haiku-20240307"}, want: false},
-		{name: "claude-3-5-sonnet", model: CatalogModel{ID: "claude-3-5-sonnet-20241022"}, want: false},
-		{name: "claude-3-5-haiku", model: CatalogModel{ID: "claude-3-5-haiku-20241022"}, want: false},
-		{name: "claude-3-7-sonnet", model: CatalogModel{ID: "claude-3-7-sonnet-20250219", Reasoning: true}, want: false},
-		{name: "claude-opus-3", model: CatalogModel{ID: "claude-opus-3"}, want: false},
-		{name: "claude codename non-reasoning", model: CatalogModel{ID: "claude-aurora-chat", Reasoning: false}, want: false},
-		{name: "non-text output modality", model: CatalogModel{ID: "claude-opus-6-image", Reasoning: true, OutputModalities: []string{"image"}}, want: false},
+		{name: "deprecated uppercase status", model: CatalogModel{ID: "mythos-chat", Status: "DEPRECATED", Reasoning: false}, want: false},
+		{name: "non-text output modality", model: CatalogModel{ID: "mythos-paint", Reasoning: true, OutputModalities: []string{"image"}}, want: false},
 		{name: "embedding keyword", model: CatalogModel{ID: "claude-embedding-5", Reasoning: true}, want: false},
+		{name: "embed keyword", model: CatalogModel{ID: "anthropic-embed-1", Reasoning: true}, want: false},
+		{name: "whisper keyword", model: CatalogModel{ID: "anthropic-whisper-1"}, want: false},
+		{name: "tts keyword", model: CatalogModel{ID: "anthropic-tts-1"}, want: false},
+		{name: "transcribe keyword", model: CatalogModel{ID: "anthropic-transcribe-1"}, want: false},
+		{name: "realtime keyword", model: CatalogModel{ID: "claude-realtime-preview"}, want: false},
+		{name: "audio keyword", model: CatalogModel{ID: "claude-audio-preview"}, want: false},
+		{name: "image keyword", model: CatalogModel{ID: "claude-image-gen"}, want: false},
+		{name: "dall-e keyword", model: CatalogModel{ID: "dall-e-compat"}, want: false},
+		{name: "dalle keyword", model: CatalogModel{ID: "dalle-compat"}, want: false},
+		{name: "sora keyword", model: CatalogModel{ID: "sora-compat"}, want: false},
+		{name: "video keyword", model: CatalogModel{ID: "claude-video-1"}, want: false},
 		{name: "moderation keyword", model: CatalogModel{ID: "claude-moderation-5", Reasoning: true}, want: false},
 	}
 
@@ -164,6 +153,13 @@ func TestClaudeModelsSyncPreservesBuiltInAndSupplementsNew(t *testing.T) {
         "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
         "limit": { "context": 200000, "output": 64000 }
       },
+      "mythos-chat": {
+        "id": "mythos-chat",
+        "name": "Mythos Chat",
+        "reasoning": false,
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 256000, "output": 32000 }
+      },
       "claude-opus-4-5": {
         "id": "claude-opus-4-5",
         "name": "Claude Opus 4.5 (deprecated)",
@@ -171,9 +167,12 @@ func TestClaudeModelsSyncPreservesBuiltInAndSupplementsNew(t *testing.T) {
         "reasoning": true,
         "limit": { "context": 200000, "output": 64000 }
       },
-      "claude-2.1": { "id": "claude-2.1", "name": "Claude 2.1" },
-      "claude-instant-1.2": { "id": "claude-instant-1.2", "name": "Claude Instant 1.2" },
-      "claude-3-opus-20240229": { "id": "claude-3-opus-20240229", "name": "Claude 3 Opus" }
+      "anthropic-embed-1": { "id": "anthropic-embed-1", "name": "Anthropic Embed 1" },
+      "mythos-paint": {
+        "id": "mythos-paint",
+        "name": "Mythos Paint",
+        "modalities": { "input": ["text"], "output": ["image"] }
+      }
     }
   }
 }`
@@ -210,8 +209,10 @@ func TestClaudeModelsSyncPreservesBuiltInAndSupplementsNew(t *testing.T) {
 	reg.RegisterClient(geminiClientID, "gemini", []*cliproxy.ModelInfo{{ID: "gemini-2.5-pro", Object: "model", OwnedBy: "google", Type: "gemini"}})
 
 	waitForCondition(t, 2*time.Second, func() bool {
-		return reg.ClientSupportsModel(claudeClientID, "claude-opus-6") && reg.ClientSupportsModel(claudeClientID, "claude-haiku-4-5")
-	}, "expected supplemental models claude-opus-6 and claude-haiku-4-5 to be registered on claude client")
+		return reg.ClientSupportsModel(claudeClientID, "claude-opus-6") &&
+			reg.ClientSupportsModel(claudeClientID, "claude-haiku-4-5") &&
+			reg.ClientSupportsModel(claudeClientID, "mythos-chat")
+	}, "expected supplemental models claude-opus-6, claude-haiku-4-5, and mythos-chat to be registered on claude client")
 
 	// Verify CPA built-in model metadata was strictly preserved.
 	var gotSonnet, gotOpus6 *cliproxy.ModelInfo
@@ -241,7 +242,7 @@ func TestClaudeModelsSyncPreservesBuiltInAndSupplementsNew(t *testing.T) {
 	}
 
 	// Verify excluded/deprecated models were NOT registered.
-	for _, excluded := range []string{"claude-opus-4-5", "claude-2.1", "claude-instant-1.2", "claude-3-opus-20240229"} {
+	for _, excluded := range []string{"claude-opus-4-5", "anthropic-embed-1", "mythos-paint"} {
 		if reg.ClientSupportsModel(claudeClientID, excluded) {
 			t.Fatalf("excluded model %q should not be registered on claude client", excluded)
 		}

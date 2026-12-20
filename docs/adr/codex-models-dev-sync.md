@@ -23,19 +23,16 @@ akproxy 内嵌 `CLIProxyAPI/v8`（CPA）作为本地代理运行时。当 OpenAI
      - 调用 `RegisterClientIfEpochCurrent` 写回注册表前释放内部锁，并通过每个客户端的 `writing` 状态与 `appliedEpoch` 识别自身写回触发的 `OnModelsRegistered` 回调，避免无限递归与同步回调死锁。
      - 若 CPA 发生热重载或内置目录更新导致 `clientEpoch` 推进，同步器会自动更新该客户端的 `baseModels` 快照并基于最新 `models.dev` 缓存重新补注册。
 
-3. **Codex 候选模型过滤与元数据映射（`internal/desktop/codex_models_sync.go`）**
-   - 仅补充适合 Codex 对话/推理的新代际 OpenAI 模型：
-     - 排除非文本输出模型（`outputModalities` 非空且不含 `text`）。
-     - 排除非对话/非 Codex 专用模型关键字：`embedding`、`embed`、`whisper`、`tts`、`transcribe`、`realtime`、`audio`、`image`、`dall-e`、`dalle`、`sora`、`video`、`moderation`、`davinci`、`babbage`、`curie`、`ada`、`instruct`、`search`、`computer-use`。
-     - 仅收录新代际模型族：`gpt-<major>`（`major >= 5`，过滤老旧 `gpt-3.5` / `gpt-4*`）、`codex*` / `*-codex`、`o<digit>` 推理系列（如 `o1`、`o3`、`o4-mini`），以及带 `reasoning: true` 的非数字代号 `gpt-*` 模型。
-   - 将 `models.dev` 的 `limit.context` / `limit.output` 映射至 `ContextLength`、`InputTokenLimit`、`MaxCompletionTokens`、`OutputTokenLimit`，将 `modalities.input` / `modalities.output` 规范化映射至 `SupportedInputModalities` / `SupportedOutputModalities`，并在 `reasoning == true` 时附加标准推理等级 `["low", "medium", "high"]`。
+3. **统一纯元数据候选模型过滤（`internal/desktop/models_dev_sync.go`）**
+   - Codex 与 Claude 共享 `isEligibleSupplementalChatModel`，基于 `models.dev` 元数据通用放行活跃文本对话模型，不依赖硬编码前缀/版本号白名单或老模型黑名单，避免未来 OpenAI / Anthropic 推出新命名系列时被误过滤：
+     - 排除空 ID 及 `status == "deprecated"`（忽略大小写）的已废弃条目。
+     - 若 `outputModalities` 非空，则要求包含 `"text"`。
+     - 仅保留最小非对话模态兜底关键词排除：`embedding`、`embed`、`whisper`、`tts`、`transcribe`、`realtime`、`audio`、`image`、`dall-e`、`dalle`、`sora`、`video`、`moderation`。
+     - 其余活跃文本模型（含未来新命名、无版本号或 `reasoning: false` 的模型）一律放行。
 
-4. **Claude 候选模型过滤与元数据映射（`internal/desktop/claude_models_sync.go`）**
-   - 仅补充适合原生 Claude 对话/推理的新代际 Anthropic 模型：
-     - 排除 `status == "deprecated"` 的已废弃条目（如 `models.dev` 标注废弃的历史版本或别名）。
-     - 排除非文本输出模型（`outputModalities` 非空且不含 `text`）与非对话专用关键字（`embedding`、`embed`、`whisper`、`tts`、`transcribe`、`realtime`、`audio`、`image`、`video`、`moderation`）。
-     - 仅收录 `claude-` 前缀且主版本 `>= 4` 的新代际模型（如 `claude-haiku-4-5`、`claude-sonnet-4-6`、`claude-opus-4-7`、`claude-opus-5`、`claude-sonnet-5-5`、`claude-opus-6` 等），以及带 `reasoning: true` 的非数字代号 `claude-*` 模型；过滤历史淘汰模型（`claude-instant*`、`claude-1*`、`claude-2*`、`claude-3*`）。
-   - 将 `OwnedBy` 设为 `"anthropic"`、`Type` 设为 `"claude"`，将 `limit.context` / `limit.output` 与 `modalities.input` / `modalities.output` 规范化映射到 `ModelInfo`，并在 `reasoning == true` 时附加 Claude 自适应推理配置（`zero_allowed: true`、`dynamic_allowed: true`、`levels: ["low", "medium", "high", "max"]`）。
+4. **Provider 专属元数据映射（`internal/desktop/codex_models_sync.go`、`internal/desktop/claude_models_sync.go`）**
+   - **Codex**：将 `OwnedBy` 与 `Type` 设为 `"openai"`，将 `models.dev` 的 `limit.context` / `limit.output` 映射至 `ContextLength`、`InputTokenLimit`、`MaxCompletionTokens`、`OutputTokenLimit`，将 `modalities.input` / `modalities.output` 规范化映射至 `SupportedInputModalities` / `SupportedOutputModalities`，并在 `reasoning == true` 时附加标准推理等级 `["low", "medium", "high"]`。
+   - **Claude**：将 `OwnedBy` 设为 `"anthropic"`、`Type` 设为 `"claude"`，将 `limit.context` / `limit.output` 与 `modalities.input` / `modalities.output` 规范化映射到 `ModelInfo`，并在 `reasoning == true` 时附加 Claude 自适应推理配置（`zero_allowed: true`、`dynamic_allowed: true`、`levels: ["low", "medium", "high", "max"]`）。
 
 ## 备选与后果
 
