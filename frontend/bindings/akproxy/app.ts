@@ -19,6 +19,13 @@ import * as desktop$0 from "./internal/desktop/models.js";
 import * as $models from "./models.js";
 
 /**
+ * APISources lists masked API-key upstream records for opencode-go, commandcode, or custom.
+ */
+export function APISources(page: string): $CancellablePromise<desktop$0.APISource[] | null> {
+    return $Call.ByID(2793753435, page);
+}
+
+/**
  * AccountUsage reads session-limit windows for one sidebar page.
  */
 export function AccountUsage(page: string): $CancellablePromise<desktop$0.AccountUsage[] | null> {
@@ -30,6 +37,20 @@ export function AccountUsage(page: string): $CancellablePromise<desktop$0.Accoun
  */
 export function Accounts(page: string): $CancellablePromise<desktop$0.Account[] | null> {
     return $Call.ByID(686820165, page);
+}
+
+/**
+ * AddCatalogSource validates an API key and registers a models.dev catalog upstream.
+ */
+export function AddCatalogSource(page: string, apiKey: string): $CancellablePromise<desktop$0.APISource> {
+    return $Call.ByID(531996998, page, apiKey);
+}
+
+/**
+ * AddCustomSource probes and registers a custom OpenAI/Anthropic-compatible upstream.
+ */
+export function AddCustomSource(apiKey: string, baseURL: string): $CancellablePromise<desktop$0.APISource> {
+    return $Call.ByID(456657906, apiKey, baseURL);
 }
 
 /**
@@ -59,6 +80,13 @@ export function CancelLogin(): $CancellablePromise<void> {
 
 export function CheckUpdates(): $CancellablePromise<void> {
     return $Call.ByID(2263355335);
+}
+
+/**
+ * DeleteAPISource deletes a managed API-key upstream and removes its config entries.
+ */
+export function DeleteAPISource(id: string): $CancellablePromise<void> {
+    return $Call.ByID(66725995, id);
 }
 
 /**
@@ -116,6 +144,13 @@ export function ProviderKeys(provider: string): $CancellablePromise<desktop$0.Ke
  */
 export function ReauthorizeAccount(id: string): $CancellablePromise<void> {
     return $Call.ByID(985618630, id);
+}
+
+/**
+ * RefreshAPISource re-syncs models from models.dev or re-probes a custom upstream.
+ */
+export function RefreshAPISource(id: string): $CancellablePromise<desktop$0.APISource> {
+    return $Call.ByID(1165812689, id);
 }
 
 /**

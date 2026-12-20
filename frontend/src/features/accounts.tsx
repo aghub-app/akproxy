@@ -47,9 +47,9 @@ const deviceLoginConfig: Record<string, { event: string; title: string }> = {
   copilot: { event: "login:copilot-code", title: "授权 GitHub Copilot 账号" },
 };
 
-type UsageOptions = Pick<AppPrefs, "usagePercentMode" | "usageResetMode" | "usageShowExtra" | "usageShowResets" | "usageAlwaysShowPacing">;
+export type UsageOptions = Pick<AppPrefs, "usagePercentMode" | "usageResetMode" | "usageShowExtra" | "usageShowResets" | "usageAlwaysShowPacing">;
 
-const defaultUsageOptions: UsageOptions = {
+export const defaultUsageOptions: UsageOptions = {
   usagePercentMode: "left",
   usageResetMode: "countdown",
   usageShowExtra: true,
@@ -93,7 +93,7 @@ function extraLabel(extra: NonNullable<AccountUsage["extra"]>, locale: Locale) {
   return translate(extra.kind === "used" ? "{amount} 已用" : "{amount} 余额", locale, { amount });
 }
 
-const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boolean; options: UsageOptions }> = ({
+export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boolean; options: UsageOptions }> = ({
   usage,
   loading,
   failed,
@@ -162,7 +162,7 @@ const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boolean; o
   );
 };
 
-const Badge: FC<{ children: ReactNode }> = ({ children }) => (
+export const Badge: FC<{ children: ReactNode }> = ({ children }) => (
   <span className="shrink-0 whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground text-xs leading-none">
     {children}
   </span>

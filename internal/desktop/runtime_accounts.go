@@ -73,10 +73,13 @@ func (r *Runtime) Accounts(page string) ([]Account, error) {
 	return out, nil
 }
 
-// AccountUsage reads session-limit windows for the logins on one sidebar page.
+// AccountUsage reads session-limit windows for the logins or API-key catalog sources on one sidebar page.
 // Providers without a vendor usage endpoint are omitted. A failed read stays on
 // that account and does not fail the rest.
 func (r *Runtime) AccountUsage(page string) ([]AccountUsage, error) {
+	if page == pageOpenCodeGo || page == pageCommandCode {
+		return r.apiSourceUsage(page)
+	}
 	records, err := r.accountsForPage(page)
 	if err != nil {
 		return nil, err
@@ -106,6 +109,49 @@ func (r *Runtime) AccountUsage(page string) ([]AccountUsage, error) {
 			}
 			out[i] = item
 		}(i, record)
+	}
+	wg.Wait()
+	return out, nil
+}
+
+func (r *Runtime) apiSourceUsage(page string) ([]AccountUsage, error) {
+	r.sourcesMu.Lock()
+	records, err := r.loadSourcesLocked()
+	r.sourcesMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	jobs := make([]apiSourceRecord, 0)
+	for _, rec := range records {
+		if rec.Page == page {
+			jobs = append(jobs, rec)
+		}
+	}
+	out := make([]AccountUsage, len(jobs))
+	var wg sync.WaitGroup
+	for i, rec := range jobs {
+		wg.Add(1)
+		go func(i int, rec apiSourceRecord) {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), limitsTimeout)
+			defer cancel()
+			var item AccountUsage
+			var err error
+			switch page {
+			case pageOpenCodeGo:
+				item, err = fetchOpenCodeGoLimits(ctx, rec.APIKey)
+			case pageCommandCode:
+				item, err = fetchCommandCodeLimits(ctx, rec.APIKey)
+			}
+			if item.Windows == nil {
+				item.Windows = []UsageWindow{}
+			}
+			item.ID = rec.ID
+			if err != nil {
+				item.Error = err.Error()
+			}
+			out[i] = item
+		}(i, rec)
 	}
 	wg.Wait()
 	return out, nil

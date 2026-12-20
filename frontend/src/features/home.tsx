@@ -182,7 +182,7 @@ export const HomePage: FC = () => {
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
         {providerPages.map(({ to, label, icon: Icon }) => (
           <Card key={to} render={<Link to={to} />} className="items-center gap-3 p-4 transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
-            <Icon size={32} /><span className="text-sm font-medium">{label}</span>
+            <Icon size={32} /><span className="text-sm font-medium">{t(label)}</span>
           </Card>
         ))}
       </div>

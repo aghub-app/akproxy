@@ -2,7 +2,7 @@
 
 ## 问题
 
-编程工具要调用 Codex、Grok、Claude、Gemini、Kimi、Devin、Meta、GitHub Copilot。这些账号和参数现在散落在 CLIProxyAPI 的配置里。本应用把「改配置」和「启动本机 HTTP 服务」放进同一个窗口。
+编程工具要调用 Codex、Grok、Claude、Gemini、Kimi、Devin、Meta、GitHub Copilot、OpenCode Go、Command Code Goat 以及自定义 OpenAI/Anthropic 兼容源。这些账号和参数现在散落在 CLIProxyAPI 的配置里。本应用把「改配置」和「启动本机 HTTP 服务」放进同一个窗口。
 
 ## 用户
 
@@ -48,7 +48,10 @@
 7. Devin
 8. Meta
 9. GitHub Copilot
-10. 设置，固定在侧边栏底部
+10. OpenCode Go
+11. Command Code Goat
+12. 自定义
+13. 设置，固定在侧边栏底部
 
 打开应用时落在 `/`「首页」，行为见 `home.md`。
 
@@ -107,7 +110,7 @@ Gemini 的浏览器登录是 Antigravity 这条登录，不是单独的 AI Studi
 
 Kimi 有两个浏览器登录：kimi.com 和 kimi.ai。
 
-这些页面只有浏览器登录和账号列表，没有上游 API key 表单。已有的上游 API key 留在配置文件里。没有自定义 OpenAI 页面。配置文件里已经存在的 OpenAI 兼容项留在文件里，保存其他页面时不删除。
+这些页面只有浏览器登录和账号列表，没有上游 API key 表单。已有的上游 API key 留在配置文件里。OpenCode Go、Command Code Goat 和自定义 API 页行为见 `api-key-sources.md`。配置文件里已经存在的其他 OpenAI 兼容项或 API key 留在文件里，保存其他页面时不删除。
 
 ## 写入
 
@@ -133,7 +136,7 @@ Kimi 有两个浏览器登录：kimi.com 和 kimi.ai。
 
 ## 验收
 
-1. 侧边栏依次为「首页」、Codex、Grok、Claude、Gemini、Kimi、Devin、Meta、GitHub Copilot。「设置」固定在侧边栏底部。没有 YAML 页，没有自定义 OpenAI 页。
+1. 侧边栏依次为「首页」、Codex、Grok、Claude、Gemini、Kimi、Devin、Meta、GitHub Copilot、OpenCode Go、Command Code Goat、自定义。「设置」固定在侧边栏底部。没有 YAML 页。
 2. 导航栏右侧只有一个按钮。未运行时是「启动」，运行且监听未变时是「停止」，已写入监听与当前绑定不同时是「重启」，下一行写明当前地址和重启后的地址。
 3. 设置里的改动在可以写入时立即写入。没有保存按钮，切换侧边栏不拦截。
 4. 写入客户端密钥、出站代理或路由后，正在运行的服务使用新配置，按钮不变成「重启」。

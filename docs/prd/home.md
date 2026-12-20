@@ -2,7 +2,7 @@
 
 ## 目标与流程
 
-用户打开应用进入 `/`，侧边栏最上方为「首页」。没有上游凭据时，展示 Codex、Grok、Claude、Gemini、Kimi、Devin、Meta、GitHub Copilot 八张图标与名称卡片，点击进入对应页面。
+用户打开应用进入 `/`，侧边栏最上方为「首页」。没有上游凭据时，展示 Codex、Grok、Claude、Gemini、Kimi、Devin、Meta、GitHub Copilot、OpenCode Go、Command Code Goat、自定义十一张图标与名称卡片，点击进入对应页面。
 
 当前存在至少一个上游登录账号或非空上游 API key（含配置文件中的原生 key，以及已经写在配置文件里的 OpenAI 兼容项），且服务正在运行时，用分段在「接入」和「测试」之间切换，默认是「接入」。客户端密钥不计为上游凭据。删除全部上游凭据后恢复卡片，不显示分段。已有上游凭据但服务未运行时，不显示标题、分段和任何接入或测试内容，只显示居中空状态。
 

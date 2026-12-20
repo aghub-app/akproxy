@@ -1,0 +1,44 @@
+# `models.dev` 目录缓存与 API Key 上游源管理架构
+
+状态：已接受（2026-12-20）
+
+## 背景
+
+akproxy 新增 OpenCode Go、Command Code Goat 与自定义（OpenAI / Anthropic 兼容）三个基于 API Key 的上游源。`CLIProxyAPI/v8` 的 `config.yaml` 仅保存原始 `openai-compatibility`、`claude-api-key` 和 `gemini-api-key` 条目，没有应用级卡片 ID、来源页面分类或刷新时间戳；同时 OpenCode Go 与 Command Code Goat 的模型列表及多协议端点（OpenAI / Anthropic / Google）由 `https://models.dev/api.json` 持续更新。
+
+## 决定
+
+1. **`models.dev` 精简缓存与日常同步（`internal/desktop/models_catalog.go`）**
+   - 从 `https://models.dev/api.json` 仅抽取受管目录（`opencode-go`、`commandcode`）的端点、模型 ID、显示名、上下文/输出上限、推理标志、输入模态及单模型协议覆盖，原子写入应用数据目录的 `models-dev-cache.json`（`0600`），避免落盘数 MB 的无关提供商数据。
+   - `Runtime` 启动时加载本地缓存；若缓存缺失或超过 12 小时，在后台异步拉取更新，并每 12 小时定期同步；`Shutdown()` 时取消后台同步循环。网络异常时静默保留现有缓存，永不阻断启动与代理服务。
+   - 添加或刷新目录上游时先按需尝试拉取最新 `models.dev`；拉取失败且本地已有缓存时自动回退缓存。
+
+2. **受管 API Key 源索引与 `config.yaml` 同步（`internal/desktop/api_sources.go`）**
+   - 在应用数据目录维护 `sources.json`（`0600`），记录每个受管卡片的 `ID`、`Page`、`APIKey`、`BaseURL`、`Protocol`、`Models`、`UpdatedAt` 以及其在 `config.yaml` 中对应的受管条目标识。
+   - 渲染层仅通过 `APISource` DTO 获取脱敏后的 `KeyMask`、`Label`、`BaseURL`、`Protocol`、`ModelCount` 与 `UpdatedAt`，明文 `APIKey` 永不离开 Go 后端。
+   - 每次新增、刷新模型或删除时，先在 `r.edit(...)` 锁内精确替换该 `ID` 名下的 `config.yaml` 条目并保存触发 `CLIProxyAPI` 热重载，再原子更新 `sources.json`。用户手工写入 `config.yaml` 的其他 `openai-compatibility` / `claude-api-key` / `gemini-api-key` 条目完全保留，不被误删。
+   - 遵循 `CLIProxyAPI/v8` 执行器路径约定：
+     - `OpenAICompatibility.BaseURL` 保留 `/v1`（执行器直接拼接 `/chat/completions`）。
+     - `ClaudeKey.BaseURL` 剥离末尾 `/v1`（`ClaudeExecutor` 固定拼接 `/v1/messages?beta=true`），模型标记 `is-compat: true`。
+     - `GeminiKey.BaseURL` 剥离末尾 `/v1beta`（`GeminiExecutor` 固定拼接 `/v1beta/models/...`）。
+
+3. **自定义源防呆解析与并发探测（`internal/desktop/custom_probe.go`）**
+   - `NormalizeCustomBaseURL` 自动去除空白、补全协议（`localhost`/`127.0.0.1`/`0.0.0.0`/`[::1]`/`*.local` 用 `http://`，其余用 `https://`）、剥离查询参数/片段/末尾 `/` 及误粘的 `/chat/completions`、`/completions`、`/responses`、`/messages`、`/messages/count_tokens`、`/models`、`/embeddings` 后缀。
+   - `ProbeCustomEndpoint` 在统一超时上下文下并发发起 OpenAI（`Authorization: Bearer`，探测 `/v1/models` 与直连 `/models`）与 Anthropic（`x-api-key` + `anthropic-version: 2023-06-01`，探测 `/v1/models`）探测。两者均成功时默认优先 OpenAI；若用户输入明确包含 `/messages` 后缀则优先 Anthropic。返回 0 个模型或全部失败时直接拒绝添加并返回可读错误。
+
+4. **额度查询接入现有 `AccountUsage` 体系（`internal/desktop/opencode_go_limits.go`、`internal/desktop/commandcode_limits.go`）**
+   - `Runtime.AccountUsage(page)` 扩展支持 `opencode-go` 与 `commandcode`，按 `sources.json` 中该页的每个卡片并发拉取各自额度，单卡失败仅写入该卡 `Error` 字段，不失败整页。
+   - OpenCode Go 请求 `GET https://opencode.ai/zen/go/v1/usage`（404 时回退 `https://opencode.ai/inference/go/v1/usage`），解析 `rolling`（5h）、`weekly`、`monthly` 窗口百分比与 `resetsAt`。
+   - Command Code Goat 携带 `Authorization: Bearer <key>` 与 `User-Agent: cli`（避免 Cloudflare 拦截默认客户端 UA），并发请求 `GET https://api.commandcode.ai/alpha/billing/credits`（解析 `windowLimits.fiveHour`、`windowLimits.weekly` 与明确返回的额外积分余额）及 `GET https://api.commandcode.ai/alpha/billing/subscriptions`（尽力读取套餐名，失败仅省略套餐名）。
+   - 渲染层在 `AppLayout` 后台轮询与 `APISourcesPanel` 中复用同一套 `usageEnabled` 开关、`UsageOptions` 偏好与 `UsageBars` 组件。
+
+## 备选与后果
+
+- **把卡片元数据塞进 `config.yaml` 注释或非标准字段**：`CLIProxyAPI` 的 YAML 解析器会忽略或丢弃未知字段，无法可靠保存 `Page`、`ID` 与 `UpdatedAt`；使用独立 `sources.json` 同时以 `config.yaml` 作为代理运行时事实来源更清晰稳健。
+- **串行探测 OpenAI 与 Anthropic**：当上游只支持 Anthropic 或超时较慢时会成倍增加等待时间；并发探测将等待时间压缩到单次 RTT。
+- **不缓存 `models.dev` 而每次在线拉取**：离线或 `models.dev` 抖动时会导致无法查看或添加目录上游；本地缓存加后台定期更新兼顾实时性与离线韧性。
+
+## 验证
+
+- 单元测试覆盖：`models.dev` 拉取/落盘/刷新/失败回退缓存、Base URL 极致防呆解析、OpenAI/Anthropic 并发探测（含纯 OpenAI、纯 Anthropic、双协议、空模型拒绝、鉴权失败）、OpenCode Go 与 Command Code Goat 额度解析（含缺失字段不产生假零与单卡失败隔离），以及增删改与 `SaveService`/`SaveKimi` 互不覆盖。
+- 运行 `go build ./...`、`go vet ./...`、`go test -count=1 ./...` 与 `pnpm --dir frontend run build` 全量验证。

@@ -28,6 +28,17 @@ export type Account = {
   needsReauthorization: boolean;
 };
 
+export type APISource = {
+  id: string;
+  page: string;
+  label: string;
+  keyMask: string;
+  baseUrl: string;
+  protocol: string;
+  modelCount: number;
+  updatedAt: string;
+};
+
 export type UsageWindow = {
   kind: string;
   used: number;
@@ -101,6 +112,11 @@ export const api = {
   },
   accountUsage: async (page: string) => (await app.AccountUsage(page)) ?? [],
   deleteAccount: (id: string) => app.DeleteAccount(id),
+  apiSources: async (page: string) => (await app.APISources(page)) ?? [],
+  addCustomSource: (apiKey: string, baseUrl: string) => app.AddCustomSource(apiKey, baseUrl),
+  addCatalogSource: (page: string, apiKey: string) => app.AddCatalogSource(page, apiKey),
+  refreshAPISource: (id: string) => app.RefreshAPISource(id),
+  deleteAPISource: (id: string) => app.DeleteAPISource(id),
   buildInfo: () => app.BuildInfo(),
   checkUpdates: () => app.CheckUpdates(),
   applyUpdate: () => app.ApplyUpdate(),

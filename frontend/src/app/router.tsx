@@ -1,4 +1,5 @@
 import { createHashRouter, Navigate } from "react-router";
+import { APISourcesPanel } from "@/features/api-sources";
 import {
   DevinPage,
   KimiPage,
@@ -55,7 +56,10 @@ export const router = createHashRouter([
       { path: "devin", element: <DevinPage /> },
       { path: "meta", element: <MetaRoute /> },
       { path: "copilot", element: <CopilotRoute /> },
-      { path: "openai", element: <Navigate to="/" replace /> },
+      { path: "opencode-go", element: <APISourcesPanel page="opencode-go" /> },
+      { path: "commandcode", element: <APISourcesPanel page="commandcode" /> },
+      { path: "custom", element: <APISourcesPanel page="custom" /> },
+      { path: "openai", element: <Navigate to="/custom" replace /> },
       { path: "yaml", element: <Navigate to="/settings" replace /> },
     ],
   },
