@@ -388,7 +388,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                   </CardAction>
                 </CardHeader>
                 <div className="flex flex-wrap items-center gap-1.5 px-4 pb-4 text-xs text-muted-foreground">
-                  <Badge>{protocolLabel(source.protocol)}</Badge>
+                  {isCustom ? <Badge>{protocolLabel(source.protocol)}</Badge> : null}
                   <Badge>{t("{count} 个模型", { count: source.modelCount })}</Badge>
                   {isCustom && source.keyMask ? (
                     <span className="truncate font-mono">{maskAccountLabel(source.keyMask, livestream)}</span>
