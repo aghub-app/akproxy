@@ -23,23 +23,26 @@ const (
 
 	catalogProviderOpenCodeGo  = "opencode-go"
 	catalogProviderCommandCode = "commandcode"
+	catalogProviderOpenAI      = "openai"
 )
 
 var trackedCatalogProviders = []string{
 	catalogProviderOpenCodeGo,
 	catalogProviderCommandCode,
+	catalogProviderOpenAI,
 }
 
 // CatalogModel is one normalized model entry from models.dev.
 type CatalogModel struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	API             string   `json:"api,omitempty"`
-	NPM             string   `json:"npm,omitempty"`
-	ContextLimit    int      `json:"contextLimit,omitempty"`
-	OutputLimit     int      `json:"outputLimit,omitempty"`
-	Reasoning       bool     `json:"reasoning,omitempty"`
-	InputModalities []string `json:"inputModalities,omitempty"`
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	API              string   `json:"api,omitempty"`
+	NPM              string   `json:"npm,omitempty"`
+	ContextLimit     int      `json:"contextLimit,omitempty"`
+	OutputLimit      int      `json:"outputLimit,omitempty"`
+	Reasoning        bool     `json:"reasoning,omitempty"`
+	InputModalities  []string `json:"inputModalities,omitempty"`
+	OutputModalities []string `json:"outputModalities,omitempty"`
 }
 
 // CatalogProvider is one normalized provider directory from models.dev.
@@ -66,11 +69,12 @@ type ModelsCatalog struct {
 	ttl       time.Duration
 	now       func() time.Time
 
-	mu      sync.RWMutex
-	cache   ModelsCatalogCache
-	loaded  bool
-	stopCh  chan struct{}
-	stopOne sync.Once
+	mu        sync.RWMutex
+	cache     ModelsCatalogCache
+	loaded    bool
+	onRefresh []func(ModelsCatalogCache)
+	stopCh    chan struct{}
+	stopOne   sync.Once
 }
 
 // NewModelsCatalog initializes a catalog manager backed by cachePath.
@@ -85,11 +89,27 @@ func NewModelsCatalog(cachePath string) *ModelsCatalog {
 	}
 }
 
+// OnRefresh registers a callback invoked after Refresh successfully updates the catalog cache.
+func (c *ModelsCatalog) OnRefresh(fn func(ModelsCatalogCache)) {
+	if fn == nil {
+		return
+	}
+	c.mu.Lock()
+	c.onRefresh = append(c.onRefresh, fn)
+	c.mu.Unlock()
+}
+
+// CachedProvider loads the on-disk cache if needed and returns the cached provider without network I/O.
+func (c *ModelsCatalog) CachedProvider(providerID string) (CatalogProvider, bool) {
+	c.loadFromDisk()
+	return c.cachedProvider(providerID)
+}
+
 // Start loads any local cache immediately and launches a non-blocking periodic sync loop.
 func (c *ModelsCatalog) Start() {
 	c.loadFromDisk()
 	go func() {
-		if c.isStale() {
+		if c.isStale() || c.missingTrackedProviders() {
 			ctx, cancel := context.WithTimeout(context.Background(), modelsCatalogFetchTimeout)
 			_, _ = c.Refresh(ctx)
 			cancel()
@@ -137,6 +157,17 @@ func (c *ModelsCatalog) isStale() bool {
 		ttl = modelsCatalogRefreshInterval
 	}
 	return c.now().Sub(fetchedAt) >= ttl
+}
+
+func (c *ModelsCatalog) missingTrackedProviders() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, providerID := range trackedCatalogProviders {
+		if p, ok := c.cache.Providers[providerID]; !ok || len(p.Models) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Provider returns a provider catalog, refreshing on demand when requested or when no cache exists.
@@ -215,7 +246,11 @@ func (c *ModelsCatalog) Refresh(ctx context.Context) (ModelsCatalogCache, error)
 	c.mu.Lock()
 	c.cache = next
 	c.loaded = true
+	listeners := slices.Clone(c.onRefresh)
 	c.mu.Unlock()
+	for _, fn := range listeners {
+		fn(next)
+	}
 	return next, nil
 }
 
@@ -278,7 +313,8 @@ type rawModelsDevModel struct {
 	Name       string `json:"name"`
 	Reasoning  bool   `json:"reasoning"`
 	Modalities struct {
-		Input []string `json:"input"`
+		Input  []string `json:"input"`
+		Output []string `json:"output"`
 	} `json:"modalities"`
 	Limit struct {
 		Context int `json:"context"`
@@ -325,8 +361,9 @@ func parseModelsDevCatalog(data []byte) (map[string]CatalogProvider, error) {
 				NPM:             strings.TrimSpace(rm.Provider.NPM),
 				ContextLimit:    rm.Limit.Context,
 				OutputLimit:     rm.Limit.Output,
-				Reasoning:       rm.Reasoning,
-				InputModalities: slices.Clone(rm.Modalities.Input),
+				Reasoning:        rm.Reasoning,
+				InputModalities:  slices.Clone(rm.Modalities.Input),
+				OutputModalities: slices.Clone(rm.Modalities.Output),
 			})
 		}
 		slices.SortFunc(models, func(a, b CatalogModel) int {
