@@ -35,7 +35,7 @@ type Runtime struct {
 
 	sourcesMu     sync.Mutex
 	catalog       *ModelsCatalog
-	codexSync     *codexModelsSync
+	modelsSync    *modelsDevSync
 	httpClient    *http.Client
 	validateKeyFn func(ctx context.Context, page, apiKey string, catalog CatalogProvider) error
 
@@ -55,13 +55,13 @@ func NewRuntime(emit func(event string, data any)) (*Runtime, error) {
 		emit = func(string, any) {}
 	}
 	catalog := NewModelsCatalog(filepath.Join(paths.Root, modelsCatalogCacheFilename))
-	codexSync := newCodexModelsSync(cliproxy.GlobalModelRegistry(), catalog)
+	modelsSync := newModelsDevSync(cliproxy.GlobalModelRegistry(), catalog)
 	catalog.OnRefresh(func(ModelsCatalogCache) {
-		codexSync.SyncAll()
+		modelsSync.SyncAll()
 	})
-	cliproxy.SetGlobalModelRegistryHook(codexSync)
+	cliproxy.SetGlobalModelRegistryHook(modelsSync)
 	catalog.Start()
-	r := &Runtime{paths: paths, catalog: catalog, codexSync: codexSync, emit: emit}
+	r := &Runtime{paths: paths, catalog: catalog, modelsSync: modelsSync, emit: emit}
 	r.runLogin = r.loginWithSDK
 	return r, nil
 }
@@ -225,7 +225,7 @@ func (r *Runtime) Shutdown() {
 	if r.catalog != nil {
 		r.catalog.Stop()
 	}
-	if r.codexSync != nil {
+	if r.modelsSync != nil {
 		cliproxy.SetGlobalModelRegistryHook(nil)
 	}
 	r.CancelLogin()

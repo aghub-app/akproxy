@@ -323,6 +323,17 @@ func (r *syncHookRegistry) ClientRegistrationEpoch(clientID string) uint64 {
 	return r.epochs[clientID]
 }
 
+func (r *syncHookRegistry) UnregisterClient(clientID string) {
+	r.mu.Lock()
+	delete(r.models, clientID)
+	delete(r.epochs, clientID)
+	hook := r.hook
+	r.mu.Unlock()
+	if hook != nil {
+		hook.OnModelsUnregistered(context.Background(), "", clientID)
+	}
+}
+
 func TestCodexModelsSyncHookAntiReentrancyAndNoDeadlock(t *testing.T) {
 	cat := NewModelsCatalog(filepath.Join(t.TempDir(), modelsCatalogCacheFilename))
 	cat.mu.Lock()
