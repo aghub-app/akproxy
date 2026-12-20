@@ -22,36 +22,31 @@ func TestIsEligibleCodexSupplementalModel(t *testing.T) {
 		want  bool
 	}{
 		{name: "gpt-5.4 reasoning", model: CatalogModel{ID: "gpt-5.4", Reasoning: true, OutputModalities: []string{"text"}}, want: true},
-		{name: "gpt-5.3-codex", model: CatalogModel{ID: "gpt-5.3-codex", Reasoning: true}, want: true},
-		{name: "gpt-6.3-astra", model: CatalogModel{ID: "gpt-6.3-astra", Reasoning: true, InputModalities: []string{"text", "image", "audio"}, OutputModalities: []string{"text"}}, want: true},
-		{name: "gpt-7-preview", model: CatalogModel{ID: "gpt-7-preview", Reasoning: true}, want: true},
-		{name: "gpt-10", model: CatalogModel{ID: "gpt-10", Reasoning: true}, want: true},
+		{name: "gpt-6.3-astra multimodal text output", model: CatalogModel{ID: "gpt-6.3-astra", Reasoning: true, InputModalities: []string{"text", "image", "audio"}, OutputModalities: []string{"text"}}, want: true},
 		{name: "codex-mini-latest", model: CatalogModel{ID: "codex-mini-latest", Reasoning: true}, want: true},
-		{name: "o1", model: CatalogModel{ID: "o1", Reasoning: true}, want: true},
-		{name: "o3-mini", model: CatalogModel{ID: "o3-mini", Reasoning: true}, want: true},
 		{name: "o4-mini-high", model: CatalogModel{ID: "o4-mini-high", Reasoning: true}, want: true},
-		{name: "gpt codename reasoning", model: CatalogModel{ID: "gpt-daybreak-blue-latest", Reasoning: true}, want: true},
+		{name: "non-reasoning codename active", model: CatalogModel{ID: "gpt-daybreak-chat", Reasoning: false}, want: true},
+		{name: "future arbitrary naming without version or reasoning", model: CatalogModel{ID: "horizon-chat", Reasoning: false, OutputModalities: []string{"text"}}, want: true},
+		{name: "future non-gpt naming with empty modalities", model: CatalogModel{ID: "nova-preview", Reasoning: false}, want: true},
 
 		{name: "empty id", model: CatalogModel{ID: "   "}, want: false},
-		{name: "gpt codename non-reasoning", model: CatalogModel{ID: "gpt-daybreak-chat", Reasoning: false}, want: false},
-		{name: "legacy gpt-3.5", model: CatalogModel{ID: "gpt-3.5-turbo"}, want: false},
-		{name: "legacy gpt-3.5-instruct", model: CatalogModel{ID: "gpt-3.5-turbo-instruct"}, want: false},
-		{name: "older gpt-4o", model: CatalogModel{ID: "gpt-4o"}, want: false},
-		{name: "older gpt-4.1", model: CatalogModel{ID: "gpt-4.1"}, want: false},
-		{name: "embedding large", model: CatalogModel{ID: "text-embedding-3-large"}, want: false},
-		{name: "embedding ada", model: CatalogModel{ID: "text-embedding-ada-002"}, want: false},
-		{name: "whisper", model: CatalogModel{ID: "whisper-1"}, want: false},
-		{name: "tts", model: CatalogModel{ID: "tts-1-hd"}, want: false},
-		{name: "image model by id", model: CatalogModel{ID: "gpt-image-2", OutputModalities: []string{"image"}}, want: false},
-		{name: "image model by output modality", model: CatalogModel{ID: "gpt-7-paint", Reasoning: true, OutputModalities: []string{"image"}}, want: false},
-		{name: "dall-e", model: CatalogModel{ID: "dall-e-3"}, want: false},
-		{name: "moderation", model: CatalogModel{ID: "omni-moderation-latest"}, want: false},
-		{name: "realtime", model: CatalogModel{ID: "gpt-5-realtime-preview", Reasoning: true}, want: false},
-		{name: "audio dedicated", model: CatalogModel{ID: "gpt-5-audio-preview", Reasoning: true}, want: false},
-		{name: "transcribe", model: CatalogModel{ID: "gpt-5-transcribe", Reasoning: true}, want: false},
-		{name: "sora video", model: CatalogModel{ID: "sora-2"}, want: false},
-		{name: "computer-use", model: CatalogModel{ID: "computer-use-preview"}, want: false},
-		{name: "search preview", model: CatalogModel{ID: "gpt-5-search-preview", Reasoning: true}, want: false},
+		{name: "deprecated status", model: CatalogModel{ID: "gpt-5.4", Status: "deprecated", Reasoning: true}, want: false},
+		{name: "deprecated uppercase status", model: CatalogModel{ID: "horizon-chat", Status: "DEPRECATED", Reasoning: false}, want: false},
+		{name: "non-text output modality image", model: CatalogModel{ID: "horizon-paint", Reasoning: true, OutputModalities: []string{"image"}}, want: false},
+		{name: "non-text output modality audio", model: CatalogModel{ID: "horizon-voice", Reasoning: true, OutputModalities: []string{"audio"}}, want: false},
+		{name: "embedding keyword", model: CatalogModel{ID: "text-embedding-3-large"}, want: false},
+		{name: "embed keyword", model: CatalogModel{ID: "openai-embed-v2"}, want: false},
+		{name: "whisper keyword", model: CatalogModel{ID: "whisper-1"}, want: false},
+		{name: "tts keyword", model: CatalogModel{ID: "tts-1-hd"}, want: false},
+		{name: "transcribe keyword", model: CatalogModel{ID: "gpt-5-transcribe", Reasoning: true}, want: false},
+		{name: "realtime keyword", model: CatalogModel{ID: "gpt-5-realtime-preview", Reasoning: true}, want: false},
+		{name: "audio keyword", model: CatalogModel{ID: "gpt-5-audio-preview", Reasoning: true}, want: false},
+		{name: "image keyword", model: CatalogModel{ID: "gpt-image-2", OutputModalities: []string{"image"}}, want: false},
+		{name: "dall-e keyword", model: CatalogModel{ID: "dall-e-3"}, want: false},
+		{name: "dalle keyword", model: CatalogModel{ID: "dalle-next"}, want: false},
+		{name: "sora keyword", model: CatalogModel{ID: "sora-2"}, want: false},
+		{name: "video keyword", model: CatalogModel{ID: "openai-video-1"}, want: false},
+		{name: "moderation keyword", model: CatalogModel{ID: "omni-moderation-latest"}, want: false},
 	}
 
 	for _, tc := range tests {
@@ -157,6 +152,20 @@ func TestCodexModelsSyncPreservesBuiltInAndSupplementsNew(t *testing.T) {
         "modalities": { "input": ["text", "image"], "output": ["text"] },
         "limit": { "context": 200000, "output": 100000 }
       },
+      "horizon-chat": {
+        "id": "horizon-chat",
+        "name": "Horizon Chat",
+        "reasoning": false,
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 256000, "output": 32000 }
+      },
+      "gpt-5-deprecated": {
+        "id": "gpt-5-deprecated",
+        "name": "GPT-5 Deprecated",
+        "status": "deprecated",
+        "reasoning": true,
+        "modalities": { "input": ["text"], "output": ["text"] }
+      },
       "text-embedding-3-large": {
         "id": "text-embedding-3-large",
         "name": "Text Embedding 3 Large",
@@ -169,8 +178,7 @@ func TestCodexModelsSyncPreservesBuiltInAndSupplementsNew(t *testing.T) {
       },
       "whisper-1": { "id": "whisper-1", "name": "Whisper" },
       "tts-1": { "id": "tts-1", "name": "TTS" },
-      "omni-moderation-latest": { "id": "omni-moderation-latest", "name": "Moderation" },
-      "gpt-3.5-turbo": { "id": "gpt-3.5-turbo", "name": "GPT 3.5 Turbo" }
+      "omni-moderation-latest": { "id": "omni-moderation-latest", "name": "Moderation" }
     }
   }
 }`
@@ -207,8 +215,10 @@ func TestCodexModelsSyncPreservesBuiltInAndSupplementsNew(t *testing.T) {
 	reg.RegisterClient(claudeClientID, "claude", []*cliproxy.ModelInfo{{ID: "claude-opus-5-5", Object: "model", OwnedBy: "anthropic", Type: "claude"}})
 
 	waitForCondition(t, 2*time.Second, func() bool {
-		return reg.ClientSupportsModel(codexClientID, "gpt-7-preview") && reg.ClientSupportsModel(codexClientID, "o4-mini")
-	}, "expected supplemental models gpt-7-preview and o4-mini to be registered on codex client")
+		return reg.ClientSupportsModel(codexClientID, "gpt-7-preview") &&
+			reg.ClientSupportsModel(codexClientID, "o4-mini") &&
+			reg.ClientSupportsModel(codexClientID, "horizon-chat")
+	}, "expected supplemental models gpt-7-preview, o4-mini, and horizon-chat to be registered on codex client")
 
 	// Verify CPA built-in model metadata was strictly preserved.
 	var gotAstra, gotGPT7 *cliproxy.ModelInfo
@@ -237,8 +247,8 @@ func TestCodexModelsSyncPreservesBuiltInAndSupplementsNew(t *testing.T) {
 		t.Fatalf("unexpected supplemental gpt-7-preview thinking: %+v", gotGPT7.Thinking)
 	}
 
-	// Verify excluded models were NOT registered.
-	for _, excluded := range []string{"text-embedding-3-large", "gpt-image-2", "whisper-1", "tts-1", "omni-moderation-latest", "gpt-3.5-turbo"} {
+	// Verify excluded/deprecated models were NOT registered.
+	for _, excluded := range []string{"gpt-5-deprecated", "text-embedding-3-large", "gpt-image-2", "whisper-1", "tts-1", "omni-moderation-latest"} {
 		if reg.ClientSupportsModel(codexClientID, excluded) {
 			t.Fatalf("excluded model %q should not be registered on codex client", excluded)
 		}

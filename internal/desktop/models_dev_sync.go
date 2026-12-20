@@ -276,6 +276,44 @@ func buildMergedSupplementalModels(baseModels []*cliproxy.ModelInfo, catalog Cat
 	return merged, true
 }
 
+var nonChatModelKeywords = []string{
+	"embedding",
+	"embed",
+	"whisper",
+	"tts",
+	"transcribe",
+	"realtime",
+	"audio",
+	"image",
+	"dall-e",
+	"dalle",
+	"sora",
+	"video",
+	"moderation",
+}
+
+// isEligibleSupplementalChatModel decides whether a models.dev catalog entry is
+// an active text-output chat model suitable for supplementing a provider client
+// without relying on hardcoded model-name or version whitelists.
+func isEligibleSupplementalChatModel(m CatalogModel) bool {
+	id := strings.ToLower(strings.TrimSpace(m.ID))
+	if id == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(m.Status), "deprecated") {
+		return false
+	}
+	if len(m.OutputModalities) > 0 && !containsStringFold(m.OutputModalities, "text") {
+		return false
+	}
+	for _, kw := range nonChatModelKeywords {
+		if strings.Contains(id, kw) {
+			return false
+		}
+	}
+	return true
+}
+
 func normalizeModalities(modalities []string) []string {
 	out := make([]string, 0, len(modalities))
 	for _, raw := range modalities {
