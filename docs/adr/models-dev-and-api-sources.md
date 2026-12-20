@@ -9,7 +9,7 @@ akproxy 新增 OpenCode Go、Command Code Goat 与自定义（OpenAI / Anthropic
 ## 决定
 
 1. **`models.dev` 精简缓存与日常同步（`internal/desktop/models_catalog.go`）**
-   - 从 `https://models.dev/api.json` 仅抽取受管目录（`opencode-go`、`commandcode`）的端点、模型 ID、显示名、上下文/输出上限、推理标志、输入模态及单模型协议覆盖，原子写入应用数据目录的 `models-dev-cache.json`（`0600`），避免落盘数 MB 的无关提供商数据。
+   - 从 `https://models.dev/api.json` 仅抽取受管目录（`opencode-go`、`commandcode`、`openai`）的端点、模型 ID、显示名、上下文/输出上限、推理标志、输入/输出模态及单模型协议覆盖，原子写入应用数据目录的 `models-dev-cache.json`（`0600`），避免落盘数 MB 的无关提供商数据。
    - `Runtime` 启动时加载本地缓存；若缓存缺失或超过 12 小时，在后台异步拉取更新，并每 12 小时定期同步；`Shutdown()` 时取消后台同步循环。网络异常时静默保留现有缓存，永不阻断启动与代理服务。
    - 添加或刷新目录上游时先按需尝试拉取最新 `models.dev`；拉取失败且本地已有缓存时自动回退缓存。
 
