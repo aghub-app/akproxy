@@ -310,7 +310,7 @@ const english: Record<string, string> = {
   "复制生成的 Key，粘贴到下方输入框并提交校验。": "Copy the generated key, paste it below, and submit to verify.",
   "打开 Command Code Studio 并登录账号，确认已订阅 GOAT 或更高套餐。": "Open Command Code Studio, sign in, and make sure you have a GOAT or higher plan.",
   "进入「Settings / API Keys」页面，创建一把新的 API Key。": "Go to Settings / API Keys and create a new API key.",
-  "输入 API Key 与 Base URL，应用会自动并发探测 OpenAI 与 Anthropic 兼容接口并注册模型。": "Enter your API key and Base URL. akproxy will concurrently probe OpenAI and Anthropic endpoints and register discovered models.",
+  "akproxy 会自动探测模型及其能力": "akproxy automatically detects models and their capabilities.",
   "按以下步骤获取 API Key，提交后会自动校验并同步 models.dev 最新模型。": "Follow the steps below to get an API key. Submitting validates the key and syncs models from models.dev.",
   "探测并添加": "Probe & add",
   "校验并添加": "Verify & add",
