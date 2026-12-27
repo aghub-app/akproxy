@@ -5,11 +5,13 @@ import {
   CaretRightIcon,
   CubeIcon,
   MagnifyingGlassIcon,
+  DotsThreeIcon,
+  PushPinIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
 import { Browser } from "@wailsio/runtime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FC, type FormEvent, useMemo, useState } from "react";
+import { type FC, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -19,7 +21,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
@@ -34,16 +36,22 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { toastManager } from "@/components/ui/toast";
 import { Badge, defaultUsageOptions, UsageBars } from "@/features/accounts";
-import { ProviderEmpty } from "@/features/provider-empty";
+import { useNavigate, useSearchParams } from "react-router";
+import { useDirectory } from "@/app/directory";
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
+import { ReadError, SubscriptionHeader, SubscriptionIndex } from "@/features/subscriptions";
+import { SourceIcon } from "@/features/source-icon";
+import { matchesSource, sourceGroup } from "@/lib/navigation";
+import type { KeySubscription } from "@/lib/providers";
 import { api, errorText, type APISource, type ProviderTemplate } from "@/lib/desktop";
 import { maskAccountLabel } from "@/lib/livestream";
 import { usePresentation } from "@/presentation";
 
-export type APISourcePageKind = "opencode-go" | "commandcode" | "custom";
+type APISourcePageKind = KeySubscription | "custom";
 
 type CatalogGuide = {
   title: string;
-  addButton: string;
   consoleLabel: string;
   consoleURL: string;
   keyPlaceholder: string;
@@ -53,7 +61,6 @@ type CatalogGuide = {
 const catalogGuides: Record<"opencode-go" | "commandcode", CatalogGuide> = {
   "opencode-go": {
     title: "添加 OpenCode Go 账号",
-    addButton: "添加 OpenCode Go 账号",
     consoleLabel: "打开 OpenCode Console",
     consoleURL: "https://opencode.ai/console",
     keyPlaceholder: "oc_sk_...",
@@ -65,7 +72,6 @@ const catalogGuides: Record<"opencode-go" | "commandcode", CatalogGuide> = {
   },
   commandcode: {
     title: "添加 Command Code Goat 账号",
-    addButton: "添加 Command Code Goat 账号",
     consoleLabel: "打开 Command Code API keys",
     consoleURL: "https://commandcode.ai/settings/keys",
     keyPlaceholder: "CMD_API_KEY",
@@ -95,7 +101,7 @@ const TemplateLogo: FC<{ templateId: string; name: string; size?: "sm" | "md" }>
   size = "md",
 }) => {
   const [failed, setFailed] = useState(false);
-  const boxClass = size === "sm" ? "size-5 rounded" : "size-8 rounded-lg border bg-background/80";
+  const boxClass = size === "sm" ? "size-5 rounded" : "size-8 rounded-lg bg-background/80";
   const imgClass = size === "sm" ? "size-4" : "size-4.5";
 
   if (failed) {
@@ -104,7 +110,7 @@ const TemplateLogo: FC<{ templateId: string; name: string; size?: "sm" | "md" }>
         className={`flex shrink-0 items-center justify-center text-muted-foreground ${boxClass}`}
         aria-hidden="true"
       >
-        <CubeIcon className={imgClass} weight="duotone" />
+        <SourceIcon templateId={templateId} size={size === "sm" ? 16 : 20} />
       </span>
     );
   }
@@ -129,6 +135,11 @@ const TemplateLogo: FC<{ templateId: string; name: string; size?: "sm" | "md" }>
 export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
   const { t, locale } = usePresentation();
   const client = useQueryClient();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const { sources, pins, toggle, saving, prefs } = useDirectory();
+  const rows = sources.data?.[page];
+  const [search, setSearch] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
   const [templateQuery, setTemplateQuery] = useState("");
@@ -139,28 +150,39 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
   const [baseURL, setBaseURL] = useState("");
   const [formError, setFormError] = useState("");
   const [pendingDelete, setPendingDelete] = useState<APISource | null>(null);
-  const [refreshingID, setRefreshingID] = useState<string | null>(null);
+  const addedId = useRef<string | null>(null);
 
   const isCustom = page === "custom";
   const supportsUsage = page === "opencode-go" || page === "commandcode";
   const guide = !isCustom ? catalogGuides[page] : null;
 
-  const prefs = useQuery({ queryKey: ["update-prefs"], queryFn: api.updatePrefStatus });
   const usageEnabled = prefs.data?.prefs.usageEnabled ?? false;
-  const livestream = prefs.data?.prefs.livestream === true;
+  const livestream = prefs.data?.prefs.livestream ?? true;
   const usageOptions = prefs.data?.prefs ?? defaultUsageOptions;
 
-  const sources = useQuery({
-    queryKey: ["api-sources", page],
-    queryFn: () => api.apiSources(page),
-    staleTime: 60_000,
-    refetchOnMount: false,
-  });
+  const pinned = isCustom ? rows?.find((item) =>
+    item.id === params.get("source") && pins.includes(item.id)) : undefined;
+  const group = sourceGroup(rows ?? [], pinned);
+  const searchable = isCustom && group.length > 6;
+  const visible = searchable ? group.filter((item) => matchesSource(item, search)) : group;
+  useEffect(() => {
+    if (isCustom && params.has("source") && sources.isSuccess && prefs.isSuccess && !pinned) {
+      void navigate("/custom", { replace: true });
+    }
+  }, [isCustom, navigate, params, sources.isSuccess, prefs.isSuccess, pinned]);
+  const first = !isCustom && rows?.length === 0;
+  const closeAdd = () => {
+    setDialogOpen(false);
+    setApiKey("");
+    setBaseURL("");
+    setFormError("");
+    if (first) void navigate("/subscriptions", { replace: true });
+  };
 
   const templates = useQuery({
     queryKey: ["provider-templates"],
     queryFn: () => api.providerTemplates(false),
-    enabled: isCustom && templateDialogOpen,
+    enabled: isCustom && (templateDialogOpen || !!pinned?.templateId),
     staleTime: 5 * 60_000,
   });
 
@@ -178,7 +200,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
     );
   }, [templates.data, templateQuery]);
 
-  const hasSources = (sources.data?.length ?? 0) > 0;
+  const hasSources = (rows?.length ?? 0) > 0;
   const usage = useQuery({
     queryKey: ["account-usage", page],
     queryFn: () => api.accountUsage(page),
@@ -186,7 +208,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
     staleTime: 60_000,
     refetchOnMount: false,
   });
-  const usageByID = new Map((usage.data ?? []).map((item) => [item.id, item]));
+  const usageByID = new Map((usageEnabled ? usage.data ?? [] : []).map((item) => [item.id, item]));
 
   const refreshUsage = useMutation({
     mutationFn: () => api.accountUsage(page),
@@ -204,14 +226,15 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
       return api.addCatalogSource(page, apiKey);
     },
     onSuccess: async (created) => {
+      addedId.current = created.id;
       setDialogOpen(false);
       setApiKey("");
       setBaseURL("");
       setFormError("");
-      await client.refetchQueries({ queryKey: ["api-sources", page] });
-      if (supportsUsage) {
-        await client.refetchQueries({ queryKey: ["account-usage", page] });
-      }
+      setSearch("");
+      if (pinned) void navigate("/custom", { replace: true });
+      await client.refetchQueries({ queryKey: ["api-sources"] });
+      if (supportsUsage) void client.invalidateQueries({ queryKey: ["account-usage", page] });
       await client.invalidateQueries({ queryKey: ["home"] });
       await client.invalidateQueries({ queryKey: ["status"] });
       toastManager.add({
@@ -234,12 +257,15 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
       return api.addTemplateSource(selectedTemplate.id, templateAPIKey);
     },
     onSuccess: async (created) => {
+      addedId.current = created.id;
       setTemplateDialogOpen(false);
       setSelectedTemplate(null);
       setTemplateQuery("");
       setTemplateAPIKey("");
       setTemplateError("");
-      await client.refetchQueries({ queryKey: ["api-sources", page] });
+      setSearch("");
+      if (pinned) void navigate("/custom", { replace: true });
+      await client.refetchQueries({ queryKey: ["api-sources"] });
       await client.invalidateQueries({ queryKey: ["home"] });
       await client.invalidateQueries({ queryKey: ["status"] });
       toastManager.add({
@@ -256,11 +282,9 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
 
   const refreshModels = useMutation({
     mutationFn: (id: string) => api.refreshAPISource(id),
-    onMutate: (id) => {
-      setRefreshingID(id);
-    },
     onSuccess: async (updated) => {
-      await client.refetchQueries({ queryKey: ["api-sources", page] });
+      await client.refetchQueries({ queryKey: ["api-sources"] });
+      void client.invalidateQueries({ queryKey: ["home", "models"] });
       toastManager.add({
         title: t("模型已更新（{count} 个）", { count: updated.modelCount }),
         type: "success",
@@ -269,19 +293,16 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
     onError: (error) => {
       toastManager.add({ title: errorText(error, locale), type: "error" });
     },
-    onSettled: () => {
-      setRefreshingID(null);
-    },
   });
 
   const removeSource = useMutation({
     mutationFn: (id: string) => api.deleteAPISource(id),
-    onSuccess: async () => {
+    onSuccess: async (_, id) => {
       setPendingDelete(null);
-      await client.invalidateQueries({ queryKey: ["api-sources", page] });
-      if (supportsUsage) {
-        await client.invalidateQueries({ queryKey: ["account-usage", page] });
-      }
+      if (supportsUsage && rows?.length === 1) void navigate("/subscriptions", { replace: true });
+      if (pinned?.id === id) void navigate("/custom", { replace: true });
+      await client.invalidateQueries({ queryKey: ["api-sources"] });
+      if (supportsUsage) void client.invalidateQueries({ queryKey: ["account-usage", page] });
       await client.invalidateQueries({ queryKey: ["home"] });
       await client.invalidateQueries({ queryKey: ["status"] });
     },
@@ -298,8 +319,8 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
   }
 
   function openTemplateDialog() {
-    setTemplateQuery("");
-    setSelectedTemplate(null);
+    setTemplateQuery(pinned?.templateId ?? "");
+    setSelectedTemplate(templates.data?.find((item) => item.id === pinned?.templateId) ?? null);
     setTemplateAPIKey("");
     setTemplateError("");
     setTemplateDialogOpen(true);
@@ -317,32 +338,19 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
     addTemplateSource.mutate();
   }
 
-  const addLabel = isCustom ? t("手动添加") : t(guide?.addButton ?? "添加账号");
-
-  const emptyActions = isCustom ? (
-    <div className="flex flex-col items-center gap-2">
-      <Button className="min-w-36" onClick={openTemplateDialog}>
-        {t("从模板添加")}
-      </Button>
-      <Button className="min-w-36" variant="outline" onClick={openAddDialog}>
-        {t("手动添加")}
-      </Button>
-    </div>
-  ) : (
-    <Button onClick={openAddDialog}>{addLabel}</Button>
-  );
-
   const actions = (
     <>
       {isCustom ? (
-        <>
-          <Button onClick={openTemplateDialog}>{t("从模板添加")}</Button>
-          <Button variant="outline" onClick={openAddDialog}>
-            {t("手动添加")}
-          </Button>
-        </>
+        pinned?.templateId ? (
+          <Button onClick={openTemplateDialog}>{t("添加 {name} 密钥", { name: pinned.label })}</Button>
+        ) : (
+          <>
+            <Button onClick={openTemplateDialog}>{t("从模板添加")}</Button>
+            <Button variant="outline" onClick={openAddDialog}>{t("手动添加")}</Button>
+          </>
+        )
       ) : (
-        <Button onClick={openAddDialog}>{addLabel}</Button>
+        <Button onClick={openAddDialog}>{t("添加账号")}</Button>
       )}
       {supportsUsage && prefs.isError && hasSources ? (
         <Button variant="outline" onClick={() => void prefs.refetch()}>
@@ -368,6 +376,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
       onOpenChange={(open) => {
         if (!open && !addTemplateSource.isPending) {
           setTemplateDialogOpen(false);
+          setTemplateAPIKey("");
           setTemplateError("");
         }
       }}
@@ -393,13 +402,13 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                   autoFocus
                   type="text"
                   autoComplete="off"
-                  className="ps-7"
+                  className="ps-6"
                   placeholder={t("搜索提供商名称、ID 或域名…")}
                   value={templateQuery}
                   onChange={(event) => setTemplateQuery(event.target.value)}
                 />
               </div>
-              <div className="h-72 overflow-hidden rounded-lg border bg-muted/20">
+              <div className="h-72 overflow-hidden rounded-lg bg-muted/20">
                 {templates.isLoading && !templates.data ? (
                   <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
                     {t("正在加载提供商模板…")}
@@ -454,7 +463,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                 )}
               </div>
             </div>
-            <DialogFooter>
+            <DialogFooter className="border-0">
               <Button
                 type="button"
                 variant="outline"
@@ -481,7 +490,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
               </DialogDescription>
             </DialogHeader>
             <div className="flex flex-col gap-4 px-6 pb-6">
-              <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
+              <div className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-foreground">Base URL</span>
                   <Badge>{t("{count} 个模型", { count: selectedTemplate.modelCount })}</Badge>
@@ -525,7 +534,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                 </p>
               ) : null}
             </div>
-            <DialogFooter className="sm:justify-between">
+            <DialogFooter className="border-0 sm:justify-between">
               <Button
                 type="button"
                 variant="outline"
@@ -564,27 +573,26 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
 
   const addDialog = (
     <Dialog
-      open={dialogOpen}
+      open={dialogOpen || first}
       onOpenChange={(open) => {
         if (!open && !addSource.isPending) {
-          setDialogOpen(false);
-          setFormError("");
+          closeAdd();
         }
       }}
     >
       <DialogPopup>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>{isCustom ? t("添加自定义 API") : t(guide?.title ?? "添加账号")}</DialogTitle>
+            <DialogTitle>{isCustom ? t("手动添加") : t(guide?.title ?? "添加账号")}</DialogTitle>
             <DialogDescription>
               {isCustom
                 ? t("akproxy 会自动探测模型及其能力")
-                : t("按以下步骤获取 API Key，提交后会自动校验并同步 models.dev 最新模型。")}
+                : t("使用订阅附带的 API Key，添加后即可使用。")}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4 px-6 pb-6">
             {guide ? (
-              <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
+              <div className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
                 <ol className="list-decimal space-y-1.5 pl-4">
                   {guide.steps.map((step) => (
                     <li key={step}>{t(step)}</li>
@@ -637,12 +645,12 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
               </p>
             ) : null}
           </div>
-          <DialogFooter>
+          <DialogFooter className="border-0">
             <Button
               type="button"
               variant="outline"
               disabled={addSource.isPending}
-              onClick={() => setDialogOpen(false)}
+              onClick={closeAdd}
             >
               {t("取消")}
             </Button>
@@ -659,23 +667,23 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
     </Dialog>
   );
 
-  if (sources.isError && !sources.data) {
-    return (
-      <div role="alert" className="flex flex-col items-start gap-3">
-        <p>{errorText(sources.error, locale)}</p>
-        <Button variant="outline" onClick={() => void sources.refetch()}>
-          {t("重试")}
-        </Button>
-      </div>
-    );
+  if (sources.isError && !rows?.length) {
+    return <ReadError error={sources.error} retry={() => void sources.refetch()} />;
   }
-  if (!sources.data) {
-    return <p className="text-muted-foreground text-sm">{t("正在读取账号…")}</p>;
+  if (!rows) {
+    return <p className="text-muted-foreground text-sm">{t(isCustom ? "正在读取 API 来源…" : "正在读取账号…")}</p>;
   }
-  if (sources.data.length === 0) {
+  if (first) return <><SubscriptionIndex />{addDialog}</>;
+  if (rows.length === 0) {
     return (
       <>
-        <ProviderEmpty page={page}>{emptyActions}</ProviderEmpty>
+        <Empty className="-translate-y-8">
+          <EmptyHeader>
+            <EmptyMedia><CubeIcon size={40} weight="duotone" /></EmptyMedia>
+            <EmptyTitle>{t("API 来源")}</EmptyTitle>
+          </EmptyHeader>
+          <div className="flex min-w-36 flex-col gap-2">{actions}</div>
+        </Empty>
         {templateDialog}
         {addDialog}
       </>
@@ -683,28 +691,49 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
   }
 
   return (
-    <section className="flex flex-col gap-3">
-      <div className="flex flex-wrap gap-2">{actions}</div>
+    <section className="flex flex-col">
+      {isCustom ? (
+        <div className="sticky top-0 z-10 -mt-6 flex items-center gap-2 bg-background pt-6 pb-3">
+          {actions}
+          {searchable && (
+            <div className="relative ml-auto w-64">
+              <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input type="search" autoComplete="off" className="ps-6" value={search}
+                aria-label={t("搜索名称、域名或密钥尾号")} placeholder={t("搜索名称、域名或密钥尾号")}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  event.target.closest('[data-slot="scroll-area-viewport"]')?.scrollTo(0, 0);
+                }} />
+            </div>
+          )}
+        </div>
+      ) : <SubscriptionHeader page={page}>{actions}</SubscriptionHeader>}
+      {sources.isError && <ReadError error={sources.error} retry={() => void sources.refetch()} />}
+      {visible.length === 0 && (
+        <div className="flex flex-col items-center gap-3 py-16 text-sm text-muted-foreground" role="status">
+          {t("没有匹配的结果")}
+          <Button variant="outline" size="sm" onClick={() => setSearch("")}>{t("清除搜索")}</Button>
+        </div>
+      )}
       <ul className="grid grid-cols-2 items-start gap-3">
-        {sources.data.map((source) => {
+        {visible.map((source) => {
+          const isPinned = pins.includes(source.id);
           const plan = usageByID.get(source.id)?.plan;
-          const isRefreshing = refreshingID === source.id;
+          const isRefreshing = refreshModels.isPending && refreshModels.variables === source.id;
           const isManualCustom = isCustom && !source.templateId;
           const titleText = maskAccountLabel(source.label || source.keyMask, livestream);
           return (
-            <li className="min-w-0" key={source.id}>
-              <Card className="h-full">
-                <CardHeader className="p-4">
-                  <CardTitle className="flex min-w-0 items-center gap-2 text-base leading-snug">
-                    {source.templateId ? (
-                      <TemplateLogo
-                        key={source.templateId}
-                        templateId={source.templateId}
-                        name={source.label}
-                        size="sm"
-                      />
-                    ) : null}
-                    <span className="min-w-0 flex-1 truncate">{titleText}</span>
+            <li className="min-w-0" key={source.id} ref={(item) => {
+              if (item && addedId.current === source.id) {
+                item.scrollIntoView({ block: "nearest" });
+                addedId.current = null;
+              }
+            }}>
+              <Card className="border-0 bg-muted/60 shadow-none before:hidden">
+                <CardHeader className="p-4 pb-2">
+                  <CardTitle className="flex min-w-0 items-center gap-2 self-center text-[15px] leading-snug">
+                    {isCustom && <SourceIcon size={20} templateId={source.templateId} />}
+                    <span className={isCustom ? "min-w-0 truncate" : "min-w-0 truncate font-mono"}>{titleText}</span>
                     {plan ? <Badge>{t(plan)}</Badge> : null}
                   </CardTitle>
                   <CardAction className="flex items-center gap-1">
@@ -714,7 +743,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                       size="icon-sm"
                       aria-label={isManualCustom ? t("重新探测模型") : t("刷新模型")}
                       title={isManualCustom ? t("重新探测模型") : t("刷新模型")}
-                      disabled={isRefreshing}
+                      disabled={refreshModels.isPending}
                       onClick={() => refreshModels.mutate(source.id)}
                     >
                       <ArrowsClockwiseIcon
@@ -722,16 +751,22 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                         className={isRefreshing ? "animate-spin" : undefined}
                       />
                     </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("删除")}
-                      title={t("删除")}
-                      onClick={() => setPendingDelete(source)}
-                    >
-                      <TrashIcon weight="duotone" />
-                    </Button>
+                    <Menu>
+                      <MenuTrigger aria-label={t("更多")} className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
+                        <DotsThreeIcon weight="bold" />
+                      </MenuTrigger>
+                      <MenuPopup align="end">
+                        {isCustom && (
+                          <MenuItem disabled={saving} onClick={() => toggle(source.id)}>
+                            <PushPinIcon weight={isPinned ? "fill" : "duotone"} />
+                            {t(isPinned ? "取消固定" : "固定到侧栏")}
+                          </MenuItem>
+                        )}
+                        <MenuItem variant="destructive" onClick={() => setPendingDelete(source)}>
+                          <TrashIcon weight="duotone" />{t("删除")}
+                        </MenuItem>
+                      </MenuPopup>
+                    </Menu>
                   </CardAction>
                 </CardHeader>
                 <div className="flex flex-wrap items-center gap-1.5 px-4 pb-4 text-xs text-muted-foreground">
@@ -769,13 +804,13 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
             <AlertDialogDescription>
               {t("{account} 会从配置中移除。正在运行的服务也不再使用它。", {
                 account: maskAccountLabel(
-                  pendingDelete?.label || pendingDelete?.keyMask || "",
+                  isCustom && pendingDelete ? `${pendingDelete.label} · ${pendingDelete.keyMask}` : pendingDelete?.keyMask ?? "",
                   livestream,
                 ),
               })}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="border-0">
             <AlertDialogClose render={<Button variant="outline" />}>{t("取消")}</AlertDialogClose>
             <Button
               variant="destructive"

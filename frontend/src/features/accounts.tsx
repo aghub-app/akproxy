@@ -18,7 +18,10 @@ import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPopup, Dia
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
 import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/progress";
 import { toastManager } from "@/components/ui/toast";
-import { ProviderEmpty } from "@/features/provider-empty";
+import { useNavigate } from "react-router";
+import { useDirectory } from "@/app/directory";
+import { ReadError, SubscriptionHeader, SubscriptionIndex } from "@/features/subscriptions";
+import { subscriptions, type KeySubscription, type SubscriptionID } from "@/lib/providers";
 import { windowPace } from "@/features/usage-pace";
 import { api, errorText, type Account, type AccountUsage, type AppPrefs, type UsageWindow } from "@/lib/desktop";
 import { localizeErrorMessage, translate, type Locale } from "@/lib/i18n";
@@ -168,13 +171,17 @@ export const Badge: FC<{ children: ReactNode }> = ({ children }) => (
   </span>
 );
 
-export const AccountsPanel: FC<{
-  page: string;
-  logins: { id: string; label: string }[];
-  filledExtra?: ReactNode;
-}> = ({ page, logins, filledExtra }) => {
+export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> }> = ({ page }) => {
   const { t, locale } = usePresentation();
   const client = useQueryClient();
+  const navigate = useNavigate();
+  const { accounts, prefs, running } = useDirectory();
+  const rows = accounts.data?.[page];
+  const { label, icon: Icon } = subscriptions.find((service) => service.id === page)!;
+  const logins = page === "kimi"
+    ? [{ id: "kimi", label: t("添加中文站账号") }, { id: "kimi-ai", label: t("添加国际站账号") }]
+    : [{ id: page, label: t("添加账号") }];
+  const [signingIn, setSigningIn] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Account | null>(null);
   const [deviceCode, setDeviceCode] = useState<{ code: string; url: string } | null>(null);
   const [deviceCopied, setDeviceCopied] = useState<boolean | null>(null);
@@ -188,6 +195,7 @@ export const AccountsPanel: FC<{
   useEffect(() => {
     if (!deviceLogin) return;
     return Events.On(deviceLogin.event, (event) => {
+      if (!deviceLoginRef.current) return;
       const code = event.data as { code: string; url: string };
       setDeviceCode(code);
       setDeviceCopied(null);
@@ -198,23 +206,15 @@ export const AccountsPanel: FC<{
     });
   }, [deviceLogin, t]);
   const status = useQuery({ queryKey: ["status"], queryFn: api.status, refetchInterval: 2000 });
-  const loginActive = status.data?.loginActive ?? false;
-  const prefs = useQuery({ queryKey: ["update-prefs"], queryFn: api.updatePrefStatus });
+  const loginActive = signingIn || status.data?.loginActive === true;
   const usageEnabled = prefs.data?.prefs.usageEnabled ?? false;
-  const livestream = prefs.data?.prefs.livestream === true;
+  const livestream = prefs.data?.prefs.livestream ?? true;
   const usageOptions = prefs.data?.prefs ?? defaultUsageOptions;
-  const accounts = useQuery({
-    queryKey: ["accounts", page],
-    queryFn: ({ signal }) => api.accounts(page, signal),
-    staleTime: 60_000,
-    refetchOnMount: false,
-    refetchInterval: status.data?.running ? 5000 : false,
-  });
   const previousAccountIds = useRef<Set<string> | null>(null);
   const enteringAccountIds = useRef(new Set<string>());
   const { reduced, transition: accountTransition } = useUIMotion(0.2);
-  if (accounts.data) {
-    const currentIds = new Set(accounts.data.map((account) => account.id));
+  if (rows) {
+    const currentIds = new Set(rows.map((account) => account.id));
     if (previousAccountIds.current) {
       for (const id of currentIds) {
         if (!previousAccountIds.current.has(id)) enteringAccountIds.current.add(id);
@@ -222,7 +222,7 @@ export const AccountsPanel: FC<{
     }
     previousAccountIds.current = currentIds;
   }
-  const hasSessionLimit = (accounts.data ?? []).some((account) =>
+  const hasSessionLimit = (rows ?? []).some((account) =>
     sessionLimitProviders.has(account.provider),
   );
   const usage = useQuery({
@@ -232,7 +232,7 @@ export const AccountsPanel: FC<{
     staleTime: 60_000,
     refetchOnMount: false,
   });
-  const usageByID = new Map((usage.data ?? []).map((item) => [item.id, item]));
+  const usageByID = new Map((usageEnabled ? usage.data ?? [] : []).map((item) => [item.id, item]));
 
   const refresh = useMutation({
     mutationFn: () => api.accountUsage(page),
@@ -242,44 +242,43 @@ export const AccountsPanel: FC<{
     onError: (error) => toastManager.add({ title: errorText(error), type: "error" }),
   });
 
-  async function login(id: string) {
+  async function login(id: string, reauthorize = false) {
     if (deviceLogin) deviceLoginRef.current = true;
+    setSigningIn(true);
     try {
-      await api.login(id);
+      if (reauthorize) await api.reauthorizeAccount(id);
+      else await api.login(id);
       setDeviceCode(null);
-      await client.refetchQueries({ queryKey: ["accounts", page] });
-      await client.refetchQueries({ queryKey: ["account-usage", page] });
-      toastManager.add({ title: t("登录完成"), type: "success" });
-    } catch (error) {
-      setDeviceCode(null);
-      toastManager.add({ title: errorText(error), type: "error" });
-    } finally {
-      deviceLoginRef.current = false;
-    }
-  }
-
-  async function reauthorize(id: string) {
-    if (deviceLogin) deviceLoginRef.current = true;
-    try {
-      await api.reauthorizeAccount(id);
-      setDeviceCode(null);
-      await client.refetchQueries({ queryKey: ["accounts", page] });
-      await client.refetchQueries({ queryKey: ["account-usage", page] });
-      toastManager.add({ title: t("重新授权完成"), type: "success" });
+      await Promise.all([
+        client.refetchQueries({ queryKey: ["accounts"] }),
+        client.invalidateQueries({ queryKey: ["home"] }),
+      ]);
+      void client.invalidateQueries({ queryKey: ["account-usage", page] });
+      toastManager.add({ title: t(reauthorize ? "重新授权完成" : "登录完成"), type: "success" });
     } catch (error) {
       setDeviceCode(null);
       toastManager.add({ title: errorText(error, locale), type: "error" });
     } finally {
       deviceLoginRef.current = false;
+      setSigningIn(false);
     }
+  }
+
+  function cancelLogin() {
+    deviceLoginRef.current = false;
+    void api.cancelLogin().catch((error: unknown) => toastManager.add({ title: errorText(error), type: "error" }));
   }
 
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteAccount(id),
     onSuccess: async () => {
       setPendingDelete(null);
-      await client.invalidateQueries({ queryKey: ["accounts", page] });
-      await client.invalidateQueries({ queryKey: ["account-usage", page] });
+      if (rows?.length === 1) void navigate("/subscriptions", { replace: true });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["accounts"] }),
+        client.invalidateQueries({ queryKey: ["home"] }),
+      ]);
+      void client.invalidateQueries({ queryKey: ["account-usage", page] });
     },
     onError: (error) => {
       toastManager.add({ title: errorText(error), type: "error" });
@@ -288,9 +287,10 @@ export const AccountsPanel: FC<{
 
   const actions = (
     <>
-      {logins.map((item) => (
+      {logins.map((item, index) => (
         <Button
           key={item.id}
+          variant={index === 0 ? "default" : "outline"}
           disabled={loginActive}
           onClick={() => void login(item.id)}
         >
@@ -298,9 +298,7 @@ export const AccountsPanel: FC<{
         </Button>
       ))}
       {loginActive ? (
-        <Button variant="outline" onClick={() => void api.cancelLogin().catch((error: unknown) => {
-          toastManager.add({ title: errorText(error), type: "error" });
-        })}>
+        <Button variant="outline" onClick={cancelLogin}>
           {t("取消登录")}
         </Button>
       ) : null}
@@ -324,7 +322,8 @@ export const AccountsPanel: FC<{
       <Dialog open={deviceCode !== null} onOpenChange={(open) => {
         if (!open && deviceCode) {
           setDeviceCode(null);
-          void api.cancelLogin().catch((error: unknown) => toastManager.add({ title: errorText(error), type: "error" }));
+          cancelLogin();
+          if (!rows?.length) void navigate("/subscriptions", { replace: true });
         }
       }}>
         <DialogPopup>
@@ -335,9 +334,9 @@ export const AccountsPanel: FC<{
               : deviceCopied === false ? t("自动复制失败，请手动复制") : t("正在复制验证码…")}</DialogDescription>
           </DialogHeader>
           <div className="px-6 pb-6">
-            <code className="block rounded-lg border bg-muted px-4 py-3 text-center text-xl tracking-widest select-all">{deviceCode?.code}</code>
+            <code className="block rounded-lg bg-muted px-4 py-3 text-center text-xl tracking-widest select-all">{deviceCode?.code}</code>
           </div>
-          <DialogFooter>
+          <DialogFooter className="border-0">
             <Button variant="outline" onClick={() => {
               if (!deviceCode) return;
               void Clipboard.SetText(deviceCode.code).then(
@@ -354,26 +353,51 @@ export const AccountsPanel: FC<{
       </Dialog>
   );
 
-  if (accounts.isError && !accounts.data) {
+  if (accounts.isError && !rows?.length) {
+    return <ReadError error={accounts.error} retry={() => void accounts.refetch()} />;
+  }
+  if (!rows) return <p className="text-muted-foreground text-sm">{t("正在读取账号…")}</p>;
+  if (!rows.length) {
+    const close = () => {
+      if (signingIn) cancelLogin();
+      void navigate("/subscriptions", { replace: true });
+    };
     return (
-      <div role="alert" className="flex flex-col items-start gap-3">
-        <p>{errorText(accounts.error, locale)}</p>
-        <Button variant="outline" onClick={() => void accounts.refetch()}>{t("重试")}</Button>
-      </div>
+      <>
+        <SubscriptionIndex />
+        <Dialog open={!deviceCode} onOpenChange={(open) => { if (!open) close(); }}>
+          <DialogPopup className="max-w-[468px]">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-3">
+                <Icon size={27} />{t("添加 {name} 账号", { name: label })}
+              </DialogTitle>
+              <DialogDescription>
+                {signingIn ? t("正在等待授权…") : deviceLogin ? t("使用设备码登录") :
+                  page === "kimi" ? t("选择账号所在的站点。") : t("使用已有账号在浏览器中登录。")}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter variant="bare">
+              <Button variant="outline" onClick={close}>{t(signingIn ? "取消登录" : "取消")}</Button>
+              {!signingIn && logins.map((item, index) => (
+                <Button key={item.id} disabled={loginActive} variant={index === 0 ? "default" : "outline"}
+                  onClick={() => void login(item.id)}>
+                  {page === "kimi" ? t(index === 0 ? "中文站" : "国际站") : t("登录")}
+                </Button>
+              ))}
+            </DialogFooter>
+          </DialogPopup>
+        </Dialog>
+        {deviceDialog}
+      </>
     );
-  }
-  if (!accounts.data) {
-    return <p className="text-muted-foreground text-sm">{t("正在读取账号…")}</p>;
-  }
-  if (accounts.data.length === 0) {
-    return <><ProviderEmpty page={page}>{actions}</ProviderEmpty>{deviceDialog}</>;
   }
 
   return (
-    <section className="flex flex-col gap-3">
-      <div className="flex flex-wrap gap-2">{actions}</div>
+    <section className="flex flex-col">
+      <SubscriptionHeader page={page}>{actions}</SubscriptionHeader>
+      {accounts.isError && <ReadError error={accounts.error} retry={() => void accounts.refetch()} />}
       <ul className="grid grid-cols-2 items-start gap-3">
-        {accounts.data.map((account) => (
+        {rows.map((account) => (
             <motion.li
               className="min-w-0"
               key={account.id}
@@ -382,10 +406,10 @@ export const AccountsPanel: FC<{
               transition={accountTransition}
               onAnimationComplete={() => enteringAccountIds.current.delete(account.id)}
             >
-              <Card className="h-full">
+              <Card className="border-0 bg-muted/60 shadow-none before:hidden">
                 <CardHeader className="p-4">
-                  <CardTitle className="flex min-w-0 items-center gap-2 text-base leading-snug">
-                    <span className="min-w-0 flex-1 truncate">{maskAccountLabel(account.label || account.id, livestream)}</span>
+                  <CardTitle className="flex min-w-0 items-center gap-2 self-center text-[15px] leading-snug">
+                    <span className="min-w-0 truncate">{maskAccountLabel(account.label || account.id, livestream)}</span>
                     {usageByID.get(account.id)?.plan ? (
                       <Badge>{t(usageByID.get(account.id)?.plan ?? "")}</Badge>
                     ) : null}
@@ -410,15 +434,15 @@ export const AccountsPanel: FC<{
                     </Menu>
                   </CardAction>
                 </CardHeader>
-                {account.needsReauthorization ? (
+                {running && account.needsReauthorization ? (
                   <div className="flex flex-col items-start gap-2 px-4 pb-4">
                     <p className="text-sm text-red-600 dark:text-red-400" role="alert">{t("账号需要重新授权")}</p>
-                    <Button size="sm" disabled={loginActive} onClick={() => void reauthorize(account.id)}>
+                    <Button size="sm" disabled={loginActive} onClick={() => void login(account.id, true)}>
                       {t("重新授权")}
                     </Button>
                   </div>
                 ) : null}
-                {sessionLimitProviders.has(account.provider) ? (
+                {usageEnabled && sessionLimitProviders.has(account.provider) && !(running && account.needsReauthorization) ? (
                   <UsageBars
                     failed={usage.isError}
                     loading={usage.isLoading}
@@ -430,7 +454,6 @@ export const AccountsPanel: FC<{
             </motion.li>
           ))}
         </ul>
-      {filledExtra}
       {deviceDialog}
       <AlertDialog
         open={pendingDelete !== null}
@@ -447,7 +470,7 @@ export const AccountsPanel: FC<{
               {t("{account} 会从账号目录移除。正在运行的服务也不再使用它。", { account: maskAccountLabel(pendingDelete?.label || pendingDelete?.id || "", livestream) })}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="border-0">
             <AlertDialogClose render={<Button variant="outline" />}>{t("取消")}</AlertDialogClose>
             <Button
               variant="destructive"

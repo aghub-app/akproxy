@@ -155,3 +155,38 @@ func TestInjectedAuthManagerKeepsConfiguredRouting(t *testing.T) {
 		t.Fatal("session affinity was dropped")
 	}
 }
+
+func TestSubscriptionAccountsGroupByServiceAndKeepIndependentIDs(t *testing.T) {
+	r := newTestRuntimeWithCatalog(t, nil)
+	for id, body := range map[string]string{
+		"home.json":    `{"type":"codex","email":"same@example.test"}`,
+		"work.json":    `{"type":"codex","email":"same@example.test"}`,
+		"china.json":   `{"type":"kimi"}`,
+		"global.json":  `{"type":"kimi-ai"}`,
+		"copilot.json": `{"type":"copilot","username":"example"}`,
+		"grok.json":    `{"type":"xai"}`,
+		"gemini.json":  `{"type":"antigravity","project_id":"test-project"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(r.paths.Auth, id), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	groups, err := r.SubscriptionAccounts()
+	if err != nil || len(groups) != 8 || len(groups["kimi"]) != 2 || len(groups["codex"]) != 2 ||
+		len(groups["copilot"]) != 1 || len(groups["gemini"]) != 1 || len(groups["grok"]) != 1 || groups["meta"] == nil {
+		t.Fatalf("groups: %+v, %v", groups, err)
+	}
+	if err := r.DeleteAccount("work.json"); err != nil {
+		t.Fatal(err)
+	}
+	groups, err = r.SubscriptionAccounts()
+	if err != nil || len(groups["codex"]) != 1 || groups["codex"][0].ID != "home.json" || len(groups["kimi"]) != 2 {
+		t.Fatalf("unrelated account changed: %+v, %v", groups, err)
+	}
+	if err := os.Rename(r.paths.Auth, r.paths.Auth+"-unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if groups, err := r.SubscriptionAccounts(); err == nil || groups != nil {
+		t.Fatalf("missing directory read as success: %+v, %v", groups, err)
+	}
+}

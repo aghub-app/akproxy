@@ -108,21 +108,26 @@ export const api = {
   login: (provider: string) => app.Login(provider),
   reauthorizeAccount: (id: string) => app.ReauthorizeAccount(id),
   cancelLogin: () => app.CancelLogin(),
-  accounts: (page: string, signal?: AbortSignal) => {
-    const request = app.Accounts(page);
-    if (signal) {
-      const abort = () => request.cancel();
-      if (signal.aborted) {
-        abort();
-      } else {
-        signal.addEventListener("abort", abort, { once: true });
-      }
-    }
-    return request.then((rows) => rows ?? []);
+  subscriptionAccounts: (signal: AbortSignal) => {
+    const request = app.SubscriptionAccounts();
+    if (signal.aborted) request.cancel();
+    else signal.addEventListener("abort", () => request.cancel(), { once: true });
+    return request.then((groups) => {
+      if (!groups) throw new Error("读取账号失败");
+      return groups;
+    });
   },
   accountUsage: async (page: string) => (await app.AccountUsage(page)) ?? [],
   deleteAccount: (id: string) => app.DeleteAccount(id),
-  apiSources: async (page: string) => (await app.APISources(page)) ?? [],
+  apiSources: async () => {
+    const rows = await app.APISources("all");
+    if (!rows) throw new Error("读取 API 上游列表失败");
+    return {
+      "opencode-go": rows.filter((row) => row.page === "opencode-go"),
+      commandcode: rows.filter((row) => row.page === "commandcode"),
+      custom: rows.filter((row) => row.page === "custom"),
+    };
+  },
   providerTemplates: async (forceRefresh = false): Promise<ProviderTemplate[]> =>
     (await app.ProviderTemplates(forceRefresh)) ?? [],
   addTemplateSource: (templateId: string, apiKey: string) =>
@@ -135,6 +140,7 @@ export const api = {
   checkUpdates: () => app.CheckUpdates(),
   applyUpdate: () => app.ApplyUpdate(),
   updatePrefStatus: () => app.UpdatePrefStatus(),
+  saveSidebarPins: (ids: string[]) => app.SaveSidebarPins(ids),
   saveUpdatePrefs: (input: AppPrefs) => app.SaveUpdatePrefs(input),
   cliStatus: () => app.CLIStatus(),
   setCLIEnabled: (enabled: boolean) => app.SetCLIEnabled(enabled),

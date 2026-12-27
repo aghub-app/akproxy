@@ -147,9 +147,9 @@ func (r *Runtime) saveSourcesLocked(records []apiSourceRecord) error {
 	return nil
 }
 
-// APISources returns masked API-key upstream cards for opencode-go, commandcode, or custom.
+// APISources reads all managed cards in one snapshot, or filters to one page.
 func (r *Runtime) APISources(page string) ([]APISource, error) {
-	if !isAPISourcePage(page) {
+	if page != "all" && !isAPISourcePage(page) {
 		return []APISource{}, nil
 	}
 	r.sourcesMu.Lock()
@@ -160,7 +160,7 @@ func (r *Runtime) APISources(page string) ([]APISource, error) {
 	}
 	out := make([]APISource, 0, len(records))
 	for _, rec := range records {
-		if rec.Page == page {
+		if isAPISourcePage(rec.Page) && (page == "all" || rec.Page == page) {
 			out = append(out, rec.toDTO())
 		}
 	}

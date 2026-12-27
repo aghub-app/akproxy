@@ -1,12 +1,12 @@
-import { PlayIcon } from "@phosphor-icons/react";
+import { PlayIcon, PlugsConnectedIcon } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { Clipboard } from "@wailsio/runtime";
 import { motion } from "motion/react";
 import { type FC, useRef, useState } from "react";
 import { Link } from "react-router";
 import { maskClientKey } from "@/components/client-key-display";
-import { Button } from "@/components/ui/button";
-import { Card, CardFrame, CardFrameAction, CardFrameHeader, CardFrameTitle, CardPanel } from "@/components/ui/card";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardFrameAction, CardFrameHeader, CardFrameTitle, CardPanel } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
@@ -15,7 +15,6 @@ import { curlCommands, openaiEnv } from "@/lib/curl";
 import { highlightCommand, highlightSnippet } from "@/lib/highlight-command";
 import { isSdkId, sdkExample, sdkOptions, type SdkId } from "@/lib/sdk-examples";
 import { errorText } from "@/lib/desktop";
-import { providerPages } from "@/lib/providers";
 import { currentLocale, translate } from "@/lib/i18n";
 import { usePresentation } from "@/presentation";
 import { homeModelsQueryOptions, homeQueryOptions } from "@/requests/home";
@@ -78,20 +77,20 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
   const sdkOption = sdkOptions.find((item) => item.id === sdk) ?? sdkOptions[0];
   const example = sdkExample(sdkOption.id, address, clientKey || "<API_KEY>");
   const visibleExample = sdkExample(sdkOption.id, address, visibleKey);
-  return <div className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-    <CardFrame className="min-w-0">
-      <CardFrameHeader className="px-3 py-2">
+  return <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+    <Card className="min-w-0 border-0 bg-muted/60 shadow-none before:hidden">
+      <CardFrameHeader className="px-4 pt-3 pb-1">
         <CardFrameTitle render={<h2 />}>{t("地址")}</CardFrameTitle>
         <CardFrameAction>
           <Button variant="outline" size="sm" disabled={!address} onClick={() => void copyText(address, t("已复制地址"))}>{t("复制")}</Button>
         </CardFrameAction>
       </CardFrameHeader>
-      <Card className="min-w-0 flex-1 overflow-hidden">
-        <CardPanel className="flex min-w-0 items-center p-3 font-mono text-sm"><p className="truncate">{address || t("还没有地址")}</p></CardPanel>
-      </Card>
-    </CardFrame>
-    <CardFrame className="min-w-0">
-      <CardFrameHeader className="px-3 py-2">
+      <div className="min-w-0 flex-1 overflow-hidden">
+        <CardPanel className="flex min-w-0 items-center px-4 pt-1 pb-4 font-mono text-sm"><p className="truncate">{address || t("还没有地址")}</p></CardPanel>
+      </div>
+    </Card>
+    <Card className="min-w-0 border-0 bg-muted/60 shadow-none before:hidden">
+      <CardFrameHeader className="px-4 pt-3 pb-1">
         <CardFrameTitle render={<h2 />}>{t("密钥")}</CardFrameTitle>
         <CardFrameAction className="gap-2">
           {clientKeys.length > 1 ? <Select value={String(clientKeys.indexOf(clientKey))} onValueChange={(index) => {
@@ -106,25 +105,25 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
           <Button variant="outline" size="sm" disabled={!clientKey} onClick={() => void copyText(clientKey, t("已复制 API key"))}>{t("复制")}</Button>
         </CardFrameAction>
       </CardFrameHeader>
-      <Card className="min-w-0 flex-1 overflow-hidden">
-        <CardPanel className="flex min-w-0 items-center p-3 font-mono text-sm">
+      <div className="min-w-0 flex-1 overflow-hidden">
+        <CardPanel className="flex min-w-0 items-center px-4 pt-1 pb-4 font-mono text-sm">
           <span className="min-w-0 truncate">{visibleKey}</span>
         </CardPanel>
-      </Card>
-    </CardFrame>
-    <CardFrame className="min-w-0 md:col-span-2">
-      <CardFrameHeader className="px-3 py-2">
+      </div>
+    </Card>
+    <Card className="min-w-0 border-0 bg-muted/60 shadow-none before:hidden md:col-span-2">
+      <CardFrameHeader className="px-4 pt-3 pb-1">
         <CardFrameTitle render={<h2 />}>{t("环境变量")}</CardFrameTitle>
         <CardFrameAction>
           <Button variant="outline" size="sm" disabled={!address || !clientKey} onClick={() => void copyText(env, t("已复制环境变量"))}>{t("复制")}</Button>
         </CardFrameAction>
       </CardFrameHeader>
-      <Card className="min-w-0 overflow-hidden">
-        <CardPanel className="min-w-0 p-3"><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightCommand(visibleEnv) }} /></pre></CardPanel>
-      </Card>
-    </CardFrame>
-    <CardFrame className="min-w-0 md:col-span-2">
-      <CardFrameHeader className="px-3 py-2">
+      <div className="min-w-0 overflow-hidden">
+        <CardPanel className="min-w-0 px-4 pt-1 pb-4"><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightCommand(visibleEnv) }} /></pre></CardPanel>
+      </div>
+    </Card>
+    <Card className="min-w-0 border-0 bg-muted/60 shadow-none before:hidden md:col-span-2">
+      <CardFrameHeader className="px-4 pt-3 pb-1">
         <div className="flex min-w-0 items-center gap-3">
           <CardFrameTitle render={<h2 />}>SDK</CardFrameTitle>
           <Select value={sdk} onValueChange={(value) => { if (isSdkId(value)) setSdk(value); }}>
@@ -140,10 +139,10 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
           <Button variant="outline" size="sm" disabled={!address || !clientKey} onClick={() => void copyText(example, t("已复制示例"))}>{t("复制")}</Button>
         </CardFrameAction>
       </CardFrameHeader>
-      <Card className="min-w-0 overflow-hidden">
-        <CardPanel className="min-w-0 p-3"><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightSnippet(visibleExample, sdkOption.lang) }} /></pre></CardPanel>
-      </Card>
-    </CardFrame>
+      <div className="min-w-0 overflow-hidden">
+        <CardPanel className="min-w-0 px-4 pt-1 pb-4"><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightSnippet(visibleExample, sdkOption.lang) }} /></pre></CardPanel>
+      </div>
+    </Card>
   </div>;
 };
 
@@ -176,16 +175,17 @@ export const HomePage: FC = () => {
   }
   if (!data) return <p className="text-sm text-muted-foreground">{t("正在读取首页…")}</p>;
   if (!data.hasCredentials) {
-    return <motion.section className="flex flex-col gap-6" initial={enter} animate={{ opacity: 1, transform: "none" }} transition={transition}>
-      <div><h1 className="text-xl font-semibold">{t("添加你的第一个上游")}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{t("选择一个提供商，登录账号或配置 API key。")}</p></div>
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
-        {providerPages.map(({ to, label, icon: Icon }) => (
-          <Card key={to} render={<Link to={to} />} className="items-center gap-3 p-4 transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
-            <Icon size={32} /><span className="text-sm font-medium">{t(label)}</span>
-          </Card>
-        ))}
-      </div>
+    return <motion.section className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "none" }} transition={transition}>
+      <Empty className="-translate-y-8">
+        <EmptyHeader>
+          <EmptyMedia><PlugsConnectedIcon size={40} weight="duotone" /></EmptyMedia>
+          <EmptyTitle>{t("接入提供商")}</EmptyTitle>
+        </EmptyHeader>
+        <div className="flex min-w-36 flex-col gap-2">
+          <Link to="/subscriptions" className={buttonVariants()}>{t("添加订阅")}</Link>
+          <Link to="/custom" className={buttonVariants({ variant: "outline" })}>{t("接入 API")}</Link>
+        </div>
+      </Empty>
     </motion.section>;
   }
 
@@ -200,12 +200,14 @@ export const HomePage: FC = () => {
   const displayed = curlCommands(data.status.address, showKey ? (clientKey || "<API_KEY>") : "••••••••", model);
 
   return <motion.section className="flex flex-col gap-5" initial={enter} animate={{ opacity: 1, transform: "none" }} transition={transition}>
-    <h1 className="text-xl font-semibold">{t("开始调用")}</h1>
     <Tabs className="gap-5" defaultValue="connect">
-      <TabsList>
-        <TabsTab value="connect">{t("接入")}</TabsTab>
-        <TabsTab value="test">{t("测试")}</TabsTab>
-      </TabsList>
+      <div className="flex items-center justify-between">
+        <h1 className="text-xl font-semibold">{t("首页")}</h1>
+        <TabsList>
+          <TabsTab value="connect">{t("接入")}</TabsTab>
+          <TabsTab value="test">{t("测试")}</TabsTab>
+        </TabsList>
+      </div>
       <TabsPanel value="connect">
         <ConnectPanel address={data.status.address} clientKeys={clientKeys} clientKey={clientKey} onSelectKey={(key) => { setSelectedKey(key); setRevealedTestKey(null); }} />
       </TabsPanel>
@@ -228,17 +230,17 @@ export const HomePage: FC = () => {
           {!models.isFetching ? <Button variant="ghost" size="sm" onClick={() => void models.refetch()}>{t("刷新模型")}</Button> : null}
         </div> : null}
         <p className="text-xs text-muted-foreground">{t("复制内容包含所选客户端密钥。模型是否支持对应 API 取决于上游。")}</p>
-        {commands.map(({ title, command }, index) => <CardFrame key={title} className="min-w-0">
-          <CardFrameHeader className="px-3 py-2">
+        {commands.map(({ title, command }, index) => <Card key={title} className="min-w-0 border-0 bg-muted/60 shadow-none before:hidden">
+          <CardFrameHeader className="px-4 pt-3 pb-1">
             <CardFrameTitle render={<h2 />}>{t(title)}</CardFrameTitle>
             <CardFrameAction>
               <Button variant="outline" size="sm" aria-label={t("复制{title}命令", { title: t(title) })} onClick={() => void copyText(command, t("已复制命令"))}>{t("复制")}</Button>
             </CardFrameAction>
           </CardFrameHeader>
-          <Card className="min-w-0 overflow-hidden">
-            <CardPanel className="min-w-0 p-3"><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightCommand(displayed[index].command) }} /></pre></CardPanel>
-          </Card>
-        </CardFrame>)}
+          <div className="min-w-0 overflow-hidden">
+            <CardPanel className="min-w-0 px-4 pt-1 pb-4"><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightCommand(displayed[index].command) }} /></pre></CardPanel>
+          </div>
+        </Card>)}
       </TabsPanel>
     </Tabs>
   </motion.section>;

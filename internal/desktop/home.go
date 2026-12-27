@@ -58,10 +58,9 @@ func (r *Runtime) Home() (HomeSnapshot, error) {
 		if record == nil {
 			continue
 		}
-		for _, providers := range accountProviders {
-			if providers[record.Provider] {
-				out.HasCredentials = true
-			}
+		if accountPage(record.Provider) != "" {
+			out.HasCredentials = true
+			break
 		}
 	}
 	return out, nil

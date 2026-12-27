@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"akproxy/internal/desktop"
@@ -129,4 +130,34 @@ func TestUpdateSchedulerBackgroundCheckErrorIsReported(t *testing.T) {
 		t.Fatalf("check failure was not reported: %q, %+v", reported, s.Status())
 	}
 	s.Stop()
+}
+
+func TestPinSavePreservesOtherPreferencesAndTimer(t *testing.T) {
+	root := t.TempDir()
+	for _, key := range []string{"HOME", "APPDATA", "XDG_CONFIG_HOME"} {
+		t.Setenv(key, root)
+	}
+	paths, err := desktop.Resolve()
+	if err != nil || !strings.HasPrefix(paths.Root, root) {
+		t.Fatalf("not using isolated preferences: %v", err)
+	}
+	if err := desktop.Ensure(paths); err != nil {
+		t.Fatal(err)
+	}
+	initial := desktop.DefaultAppPrefs()
+	initial.Livestream = true
+	s := &updateScheduler{prefs: initial}
+	result, err := s.SaveSidebarPins([]string{"codex", "opencode-go"})
+	if err != nil || s.generation != 0 || !result.Prefs.Livestream {
+		t.Fatalf("unexpected preference or timer change: %+v, %v", result, err)
+	}
+	initial.Language = "en"
+	if _, err := s.Save(initial); err != nil {
+		t.Fatal(err)
+	}
+	s.Stop()
+	got := desktop.ReadAppPrefs(paths.Root)
+	if got.Language != "en" || got.SidebarPins != [4]string{"codex", "opencode-go"} {
+		t.Fatalf("saving other preferences overwrote pins: %+v", got)
+	}
 }

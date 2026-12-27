@@ -44,6 +44,7 @@ export interface AccountUsage {
  * never touches config.yaml, whose parser drops unknown fields.
  */
 export interface AppPrefs {
+    "sidebarPins": string[];
     "autoUpdate": boolean;
     "autoCheck": boolean;
     "checkIntervalHours": number;

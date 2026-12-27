@@ -10,13 +10,14 @@ akproxy 新增 OpenCode Go、Command Code Goat 与自定义（OpenAI / Anthropic
 
 1. **`models.dev` 精简缓存与日常同步（`internal/desktop/models_catalog.go`）**
    - 从 `https://models.dev/api.json` 抽取受管目录（`opencode-go`、`commandcode`、`openai`、`anthropic`）以及**所有通过可反代与去重过滤的自定义模板提供商**，仅保留端点、`npm`、`env`、文档链接及精简后的模型字段（ID、显示名、状态、上下文/输出上限、推理标志、输入/输出模态与单模型协议覆盖），原子写入应用数据目录的 `models-dev-cache.json`（`0600`）。
-   - 模板过滤规则集中维护在 `internal/desktop/models_catalog.go`：要求非空且不含 `${...}` 占位符的非本机 `http(s)` `api` 地址、至少 1 个模型、协议属于 OpenAI / OpenAI 兼容 / Anthropic（并放行 `openrouter` 的 `@openrouter/ai-sdk-provider`），同时排除已有独立页对应的提供商 ID（`opencode-go`、`commandcode`、`github-copilot`、`meta`、`kimi-code-plan-cn`、`kimi-code-plan-global`、`openai`、`anthropic`、`google`、`xai`）。
+   - 模板过滤规则集中维护在 `internal/desktop/models_catalog.go`：要求非空且不含 `${...}` 占位符的非本机 `http(s)` `api` 地址、至少 1 个模型、协议属于 OpenAI / OpenAI 兼容 / Anthropic（并放行 `openrouter` 的 `@openrouter/ai-sdk-provider`），同时排除订阅对应的提供商 ID（`opencode-go`、`commandcode`、`github-copilot`、`meta`、`kimi-code-plan-cn`、`kimi-code-plan-global`、`openai`、`anthropic`、`google`、`xai`）。
    - `Runtime` 启动时加载本地缓存；若缓存缺失、缺少受管目录/模板集合或超过 12 小时，在后台异步拉取更新，并每 12 小时定期同步；`Shutdown()` 时取消后台同步循环。网络异常时静默保留现有缓存，永不阻断启动与代理服务。
    - 渲染层通过 `ProviderTemplates()` 获取过滤并按热门优先、其余字母序排列的模板摘要列表（`ID`、`Name`、`BaseURL`、`Doc`、`KeyPlaceholder`、`ModelCount`），打开弹窗即可基于本地缓存秒开搜索。
 
 2. **受管 API Key 源索引与 `config.yaml` 同步（`internal/desktop/api_sources.go`）**
    - 在应用数据目录维护 `sources.json`（`0600`），记录每个受管卡片的 `ID`、`Page`、可选 `TemplateID`（模板来源非空，手工自定义为空，完全向后兼容既有数据）、`Label`、`APIKey`、`BaseURL`、`Protocol`、`Models`、`UpdatedAt` 以及其在 `config.yaml` 中对应的受管条目标识。
    - 模板添加（`AddTemplateSource(templateID, apiKey)`）与模板卡片刷新采用**优先探测 + 目录兜底**：先按模板 `BaseURL` 并发探测 `/v1/models`（Anthropic 模板带 `HintAnthropic`）；若返回 `401`/`403` 或所有探测均无法连通主机（无 HTTP 响应），直接报错拒绝；若探测返回非空模型列表，按探测结果注册并用 `models.dev` 同名模型的显示名、上下文长度与输入模态补全元数据；若服务器有 HTTP 响应但不支持 `/models`（如 404/405/501 或非标准列表），则回退复用 `partitionCatalogModels` + `applyCatalogSourceToConfig` 按 `models.dev` 目录（含单模型多协议端点）写入 `config.yaml` 并触发热重载。
+   - 侧栏、总览与详情共享一次受管来源读取，避免同一文件出错时多次提示。分类沿用原 Page 值。opencode-go 和 commandcode 归入订阅，`custom` 在界面中称为「API 来源」。固定来源使用记录 ID，同模板过滤使用 TemplateID，手动网关按记录 ID 区分。无需迁移来源或重写代理配置。
    - 渲染层仅通过 `APISource` DTO 获取脱敏后的 `KeyMask`、`Label`、`BaseURL`、`Protocol`、`ModelCount` 与 `UpdatedAt`，明文 `APIKey` 永不离开 Go 后端。
    - 每次新增、刷新模型或删除时，先在 `r.edit(...)` 锁内精确替换该 `ID` 名下的 `config.yaml` 条目并保存触发 `CLIProxyAPI` 热重载，再原子更新 `sources.json`。用户手工写入 `config.yaml` 的其他 `openai-compatibility` / `claude-api-key` / `gemini-api-key` 条目完全保留，不被误删。
    - 遵循 `CLIProxyAPI/v8` 执行器路径约定：

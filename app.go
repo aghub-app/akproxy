@@ -197,7 +197,15 @@ func (a *App) CancelLogin() {
 	}
 }
 
-// Accounts lists browser logins for a sidebar page.
+// SubscriptionAccounts returns the browser logins grouped by subscription.
+func (a *App) SubscriptionAccounts() (map[string][]desktop.Account, error) {
+	if err := a.ready(); err != nil {
+		return nil, err
+	}
+	return a.desktop.SubscriptionAccounts()
+}
+
+// Accounts lists browser logins for one subscription.
 func (a *App) Accounts(page string) ([]desktop.Account, error) {
 	if err := a.ready(); err != nil {
 		return nil, err
@@ -205,7 +213,7 @@ func (a *App) Accounts(page string) ([]desktop.Account, error) {
 	return a.desktop.Accounts(page)
 }
 
-// AccountUsage reads session-limit windows for one sidebar page.
+// AccountUsage reads session-limit windows for one subscription.
 func (a *App) AccountUsage(page string) ([]desktop.AccountUsage, error) {
 	if err := a.ready(); err != nil {
 		return nil, err
@@ -221,7 +229,7 @@ func (a *App) DeleteAccount(id string) error {
 	return a.desktop.DeleteAccount(id)
 }
 
-// APISources lists masked API-key upstream records for opencode-go, commandcode, or custom.
+// APISources lists masked upstream records for one page or "all".
 func (a *App) APISources(page string) ([]desktop.APISource, error) {
 	if err := a.ready(); err != nil {
 		return nil, err

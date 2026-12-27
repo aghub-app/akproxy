@@ -135,7 +135,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
           onChange={(hours) => save.mutate({ ...current.prefs, checkIntervalHours: hours })}
         />
       </div>
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t pt-5 text-sm">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-5 text-sm">
         <span className="flex items-center gap-2 font-medium text-muted-foreground">
           <GithubLogoIcon size={18} weight="duotone" aria-hidden />
           MIT

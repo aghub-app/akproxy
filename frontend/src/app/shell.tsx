@@ -1,8 +1,10 @@
-import { providerPages } from "@/lib/providers";
-import { HardDrivesIcon, HouseIcon, PlayIcon, StopIcon } from "@phosphor-icons/react";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FC, useEffect } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { DirectoryContext, useDirectory, useDirectoryState } from "./directory";
+import { maskAccountLabel } from "@/lib/livestream";
+import { SourceIcon } from "@/features/source-icon";
+import { CubeIcon, HardDrivesIcon, HouseIcon, PlayIcon, StopIcon, UserCircleIcon, WarningCircleIcon } from "@phosphor-icons/react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FC, type ReactNode, useEffect } from "react";
+import { Link, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Events } from "@wailsio/runtime";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -12,84 +14,69 @@ import { cn } from "@/lib/utils";
 import { controlSuccessToast, serviceBarNotice } from "./service-bar";
 import { usePresentation } from "@/presentation";
 
-const HomeIcon: FC<{ size?: number }> = ({ size }) => (
-  <HouseIcon size={size} weight="duotone" />
-);
-
-const SettingsIcon: FC<{ size?: number }> = ({ size }) => (
-  <HardDrivesIcon size={size} weight="duotone" />
-);
-
-const mainPages = [
-  { to: "/", label: "首页", icon: HomeIcon },
-  ...providerPages,
-];
-
-const settingsPage = { to: "/settings", label: "设置", icon: SettingsIcon };
 let cliInstallToastShown = false;
 
-function SideLink({ item }: { item: typeof settingsPage }) {
-  const Icon = item.icon;
+function SideLink({ to, label, active, warning, children }: {
+  to: string; label: string; active: boolean; warning?: boolean; children: ReactNode;
+}) {
+  const { t } = usePresentation();
   return (
-    <NavLink
-      to={item.to}
-      end={item.to === "/"}
-      className={({ isActive }) =>
-        cn(
-          "flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm",
-          isActive ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
-        )
-      }
-    >
-      <Icon size={16} />
-      {item.label}
-    </NavLink>
+    <Link to={to} title={label} aria-current={active ? "page" : undefined}
+      className={cn("flex h-9 items-center gap-2 rounded-lg px-3 text-sm",
+        active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60")}>
+      <span aria-hidden className="shrink-0">{children}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {warning && <WarningCircleIcon size={15} weight="fill" className="text-destructive-foreground" aria-label={t("账号需要重新授权")} />}
+    </Link>
+  );
+}
+
+function Sidebar() {
+  const { t } = usePresentation();
+  const { services, sources, pins, prefs } = useDirectory();
+  const { pathname } = useLocation();
+  const [params] = useSearchParams();
+  const page = pathname.slice(1);
+  const selected = page === "custom" ? params.get("source") : page;
+  const pinned = selected && pins.includes(selected);
+  const currentService = services.some(({ id }) => id === page);
+  return (
+    <nav className="flex w-56 shrink-0 flex-col gap-1 border-r p-3">
+      <SideLink to="/" label={t("首页")} active={!page}><HouseIcon size={16} weight="duotone" /></SideLink>
+      <SideLink to="/subscriptions" label={t("订阅")} active={page === "subscriptions" || (currentService && !pinned)}>
+        <UserCircleIcon size={16} weight="duotone" />
+      </SideLink>
+      <SideLink to="/custom" label={t("API 来源")} active={page === "custom" && !pinned}><CubeIcon size={16} weight="duotone" /></SideLink>
+      {pins.length > 0 && <div className="mt-[19px] flex flex-col gap-1">
+        {pins.map((id) => {
+          const service = services.find((item) => item.id === id);
+          if (service) {
+            const Icon = service.icon;
+            return <SideLink key={id} to={`/${id}`} active={id === selected} label={service.label} warning={!!service.summary?.warnings}>
+              <Icon size={16} />
+            </SideLink>;
+          }
+          const source = sources.data?.custom.find((item) => item.id === id);
+          return <SideLink key={id} to={`/custom?source=${encodeURIComponent(id)}`} active={id === selected}
+            label={source ? maskAccountLabel(source.label, prefs.data?.prefs.livestream ?? true) : t("已固定的 API 来源")}>
+            <SourceIcon templateId={source?.templateId} />
+          </SideLink>;
+        })}
+      </div>}
+      <div className="mt-auto">
+        <SideLink to="/settings" label={t("设置")} active={page === "settings"}><HardDrivesIcon size={16} weight="duotone" /></SideLink>
+      </div>
+    </nav>
   );
 }
 
 const actionLabel = { start: "启动", stop: "停止", restart: "重启" } as const;
-const usagePages = ["codex", "grok", "claude", "gemini", "kimi", "devin", "meta"] as const;
-const apiUsagePages = ["opencode-go", "commandcode"] as const;
 
 export const AppLayout: FC = () => {
   const { t, locale } = usePresentation();
   const client = useQueryClient();
   const navigate = useNavigate();
-  const usagePrefs = useQuery({ queryKey: ["update-prefs"], queryFn: api.updatePrefStatus });
-  const accountLists = useQueries({ queries: usagePages.map((page) => ({
-    queryKey: ["accounts", page],
-    queryFn: ({ signal }) => api.accounts(page, signal),
-    staleTime: 60_000,
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: true,
-    refetchOnWindowFocus: true,
-  })) });
-  useQueries({ queries: usagePages.map((page, index) => ({
-    queryKey: ["account-usage", page],
-    queryFn: () => api.accountUsage(page),
-    enabled: usagePrefs.data?.prefs.usageEnabled === true && (accountLists[index].data?.length ?? 0) > 0,
-    staleTime: 60_000,
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: true,
-    refetchOnWindowFocus: true,
-  })) });
-  const apiSourceLists = useQueries({ queries: apiUsagePages.map((page) => ({
-    queryKey: ["api-sources", page],
-    queryFn: () => api.apiSources(page),
-    staleTime: 60_000,
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: true,
-    refetchOnWindowFocus: true,
-  })) });
-  useQueries({ queries: apiUsagePages.map((page, index) => ({
-    queryKey: ["account-usage", page],
-    queryFn: () => api.accountUsage(page),
-    enabled: usagePrefs.data?.prefs.usageEnabled === true && (apiSourceLists[index].data?.length ?? 0) > 0,
-    staleTime: 60_000,
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: true,
-    refetchOnWindowFocus: true,
-  })) });
+  const { pathname, search } = useLocation();
   useEffect(
     () => Events.On("app:about", () => navigate("/settings?tab=about")),
     [navigate],
@@ -119,6 +106,7 @@ export const AppLayout: FC = () => {
     refetchInterval: 2000,
   });
 
+  const directory = useDirectoryState(status.data?.running === true);
   const control = useMutation({
     mutationFn: async (action: Status["action"]) => {
       if (action === "stop") {
@@ -178,7 +166,7 @@ export const AppLayout: FC = () => {
         {notice ? (
           <p
             className={cn(
-              "border-t px-4 py-2 text-xs",
+              "px-4 pb-2 text-xs",
               current?.error ? "text-destructive-foreground" : "text-warning-foreground",
             )}
             role={current?.error ? "alert" : "status"}
@@ -188,23 +176,16 @@ export const AppLayout: FC = () => {
         ) : null}
       </header>
       <div className="flex min-h-0 flex-1">
-        <nav className="flex w-56 shrink-0 flex-col border-r">
-          <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-3">
-            {mainPages.map((item) => (
-              <SideLink key={item.to} item={{ ...item, label: t(item.label) }} />
-            ))}
-          </div>
-          <div className="shrink-0 p-3 pt-0">
-            <SideLink item={{ ...settingsPage, label: t(settingsPage.label) }} />
-          </div>
-        </nav>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <ScrollArea className="h-full" stretch>
-            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-6 py-6">
-              <Outlet />
-            </div>
-          </ScrollArea>
-        </div>
+        <DirectoryContext.Provider value={directory}>
+          <Sidebar />
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <ScrollArea key={pathname + (pathname === "/custom" ? search : "")} stretch>
+              <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col p-6">
+                <Outlet />
+              </div>
+            </ScrollArea>
+          </main>
+        </DirectoryContext.Provider>
       </div>
     </div>
   );

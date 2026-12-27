@@ -386,3 +386,56 @@ func TestAddAndRefreshTemplateSourceProbeAndCatalogFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedDirectoryKeepsKeySubscriptionsSeparate(t *testing.T) {
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(sampleModelsDevJSON))
+	}))
+	defer catalog.Close()
+	rt := newTestRuntimeWithCatalog(t, catalog)
+	rt.validateKeyFn = func(context.Context, string, string, CatalogProvider) error { return nil }
+	first, err := rt.AddCatalogSource(pageOpenCodeGo, "example-secret-first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := rt.AddCatalogSource(pageOpenCodeGo, "example-secret-second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	goat, err := rt.AddCatalogSource(pageCommandCode, "example-secret-third")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID {
+		t.Fatal("second key replaced the first")
+	}
+	rows, err := rt.APISources("all")
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("directory = %+v, %v", rows, err)
+	}
+	for _, row := range rows {
+		if strings.Contains(row.Label+row.KeyMask, "secret") {
+			t.Fatal("unmasked key in source directory")
+		}
+	}
+	for _, id := range []string{first.ID, goat.ID} {
+		if err := rt.DeleteAPISource(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err = rt.APISources("all")
+	if err != nil || len(rows) != 1 || rows[0].ID != second.ID || rows[0].Page != pageOpenCodeGo {
+		t.Fatalf("expected second subscription only, got %+v, %v", rows, err)
+	}
+	home, err := rt.Home()
+	if err != nil || !home.HasCredentials {
+		t.Fatalf("remaining key missing from home: %v", err)
+	}
+	if err := rt.DeleteAPISource(second.ID); err != nil {
+		t.Fatal(err)
+	}
+	home, err = rt.Home()
+	if err != nil || home.HasCredentials || len(home.ClientKeys) == 0 {
+		t.Fatalf("last key did not restore first-use state: %v", err)
+	}
+}

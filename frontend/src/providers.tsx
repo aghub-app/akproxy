@@ -43,6 +43,7 @@ export function Providers({ children }: { children: ReactNode }) {
       const next = event.data as Status;
       const previous = client.getQueryData<Status>(["status"]);
       client.setQueryData(["status"], next);
+      void client.invalidateQueries({ queryKey: ["home"] });
       if (previous?.running !== next.running) {
         void client.invalidateQueries({ queryKey: ["accounts"] });
       }
@@ -51,6 +52,7 @@ export function Providers({ children }: { children: ReactNode }) {
       }
     });
     const offLogin = Events.On("login:done", () => {
+      void client.invalidateQueries({ queryKey: ["home"] });
       void client.refetchQueries({ queryKey: ["accounts"] });
       void client.refetchQueries({ queryKey: ["account-usage"] });
     });

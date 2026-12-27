@@ -6,7 +6,6 @@ import { ClientKeyDisplay } from "@/components/client-key-display";
 import { AnimatedField } from "@/components/animated-field";
 import { useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
-import { Frame } from "@/components/ui/frame";
 import {
   Table,
   TableBody,
@@ -27,7 +26,6 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { toastManager } from "@/components/ui/toast";
-import { AccountsPanel } from "@/features/accounts";
 import { AboutTab } from "@/features/about";
 import { CLISettings } from "@/features/cli-settings";
 import { api, errorText, type AppPrefs, type ServiceSettings } from "@/lib/desktop";
@@ -257,8 +255,8 @@ const ClientKeysTable: FC<{
   }
 
   return (
-    <Frame className="w-full">
-      <Table variant="card">
+    <div className="w-full">
+      <Table className="[&_tr]:border-0">
         <TableHeader>
           <TableRow>
             <TableHead>API key</TableHead>
@@ -318,7 +316,7 @@ const ClientKeysTable: FC<{
           )}
           </TableBody>
       </Table>
-    </Frame>
+    </div>
   );
 };
 
@@ -512,36 +510,5 @@ const ServiceForm: FC<{ initial: ServiceSettings }> = ({ initial }) => {
         </TabsPanel>
       </Tabs>
     </div>
-  );
-};
-
-export const NativeProviderPage: FC<{
-  provider: "codex" | "grok" | "claude" | "gemini" | "meta" | "copilot";
-  loginLabel: string;
-}> = ({ provider, loginLabel }) => {
-  return <AccountsPanel page={provider} logins={[{ id: provider, label: loginLabel }]} />;
-};
-
-export const KimiPage: FC = () => {
-  const { t } = usePresentation();
-  return (
-    <AccountsPanel
-      page="kimi"
-      logins={[
-        { id: "kimi", label: t("添加 Kimi 中文站账号") },
-        { id: "kimi-ai", label: t("添加 Kimi 国际站账号") },
-      ]}
-    />
-  );
-};
-
-export const DevinPage: FC = () => {
-  const { t } = usePresentation();
-  return (
-    <AccountsPanel
-      page="devin"
-      logins={[{ id: "devin", label: t("添加 Devin 账号") }]}
-      filledExtra={<p className="text-muted-foreground text-sm">{t("登录会直接写入账号目录。")}</p>}
-    />
   );
 };

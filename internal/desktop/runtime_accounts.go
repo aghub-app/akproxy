@@ -44,13 +44,25 @@ func (r *Runtime) accountsForPage(page string) ([]*coreauth.Auth, error) {
 	return out, nil
 }
 
-// Accounts lists browser logins for a sidebar page.
+// Accounts lists browser logins for one subscription.
 func (r *Runtime) Accounts(page string) ([]Account, error) {
-	records, err := r.accountsForPage(page)
+	if _, ok := accountProviders[page]; !ok {
+		return []Account{}, nil
+	}
+	groups, err := r.SubscriptionAccounts()
+	return groups[page], err
+}
+
+// SubscriptionAccounts reads the login directory once for the sidebar, overview and details.
+func (r *Runtime) SubscriptionAccounts() (map[string][]Account, error) {
+	records, err := r.accountRecords()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Account, 0, len(records))
+	out := make(map[string][]Account, len(accountProviders))
+	for page := range accountProviders {
+		out[page] = []Account{}
+	}
 	r.mu.Lock()
 	manager := r.coreAuth
 	if !r.running {
@@ -58,6 +70,13 @@ func (r *Runtime) Accounts(page string) ([]Account, error) {
 	}
 	r.mu.Unlock()
 	for _, record := range records {
+		if record == nil {
+			continue
+		}
+		page := accountPage(record.Provider)
+		if page == "" {
+			continue
+		}
 		account := Account{
 			ID:       record.ID,
 			Provider: record.Provider,
@@ -68,12 +87,12 @@ func (r *Runtime) Accounts(page string) ([]Account, error) {
 				account.NeedsReauthorization = needsReauthorization(current)
 			}
 		}
-		out = append(out, account)
+		out[page] = append(out[page], account)
 	}
 	return out, nil
 }
 
-// AccountUsage reads session-limit windows for the logins or API-key catalog sources on one sidebar page.
+// AccountUsage reads session-limit windows for the logins or API-key catalog sources for one subscription.
 // Providers without a vendor usage endpoint are omitted. A failed read stays on
 // that account and does not fail the rest.
 func (r *Runtime) AccountUsage(page string) ([]AccountUsage, error) {
@@ -195,6 +214,15 @@ var accountProviders = map[string]map[string]bool{
 	"devin":   {"devin": true},
 	"meta":    {"meta": true},
 	"copilot": {"copilot": true},
+}
+
+func accountPage(provider string) string {
+	for page, providers := range accountProviders {
+		if providers[provider] {
+			return page
+		}
+	}
+	return ""
 }
 
 func accountLabel(record *coreauth.Auth) string {

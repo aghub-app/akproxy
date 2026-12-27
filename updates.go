@@ -90,6 +90,11 @@ func (a *App) UpdatePrefStatus() (UpdatePrefsStatus, error) {
 	return scheduler.Status(), nil
 }
 
+// SaveSidebarPins stores an ordered selection of subscriptions and API sources.
+func (a *App) SaveSidebarPins(ids []string) (UpdatePrefsStatus, error) {
+	return scheduler.SaveSidebarPins(ids)
+}
+
 // SaveUpdatePrefs applies the 关于 tab's update preferences immediately.
 func (a *App) SaveUpdatePrefs(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 	return scheduler.Save(in)

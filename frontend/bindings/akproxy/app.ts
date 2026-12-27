@@ -19,21 +19,21 @@ import * as desktop$0 from "./internal/desktop/models.js";
 import * as $models from "./models.js";
 
 /**
- * APISources lists masked API-key upstream records for opencode-go, commandcode, or custom.
+ * APISources lists masked upstream records for one page or "all".
  */
 export function APISources(page: string): $CancellablePromise<desktop$0.APISource[] | null> {
     return $Call.ByID(2793753435, page);
 }
 
 /**
- * AccountUsage reads session-limit windows for one sidebar page.
+ * AccountUsage reads session-limit windows for one subscription.
  */
 export function AccountUsage(page: string): $CancellablePromise<desktop$0.AccountUsage[] | null> {
     return $Call.ByID(1844672859, page);
 }
 
 /**
- * Accounts lists browser logins for a sidebar page.
+ * Accounts lists browser logins for one subscription.
  */
 export function Accounts(page: string): $CancellablePromise<desktop$0.Account[] | null> {
     return $Call.ByID(686820165, page);
@@ -196,6 +196,13 @@ export function SaveService($in: desktop$0.ServiceSettings): $CancellablePromise
 }
 
 /**
+ * SaveSidebarPins stores an ordered selection of subscriptions and API sources.
+ */
+export function SaveSidebarPins(ids: string[] | null): $CancellablePromise<$models.UpdatePrefsStatus> {
+    return $Call.ByID(4086167760, ids);
+}
+
+/**
  * SaveUpdatePrefs applies the 关于 tab's update preferences immediately.
  */
 export function SaveUpdatePrefs($in: desktop$0.AppPrefs): $CancellablePromise<$models.UpdatePrefsStatus> {
@@ -242,6 +249,13 @@ export function Status(): $CancellablePromise<desktop$0.Status> {
  */
 export function Stop(): $CancellablePromise<void> {
     return $Call.ByID(4158193117);
+}
+
+/**
+ * SubscriptionAccounts returns the browser logins grouped by subscription.
+ */
+export function SubscriptionAccounts(): $CancellablePromise<{ [_ in string]?: desktop$0.Account[] | null } | null> {
+    return $Call.ByID(4094198688);
 }
 
 /**

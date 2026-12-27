@@ -110,3 +110,19 @@ func TestAppPrefsNormalizeInterval(t *testing.T) {
 		t.Fatalf("boundary interval should be kept, got %d", got.CheckIntervalHours)
 	}
 }
+
+func TestSidebarPinsShareFourSlotsAndPersistOnlyIDs(t *testing.T) {
+	root := t.TempDir()
+	prefs := DefaultAppPrefs()
+	prefs.SidebarPins = SidebarPins([]string{
+		"codex", "codex", "name@example.test", "src_bad", "src_0123456789abcdef",
+		"kimi-ai", "kimi", "commandcode", "opencode-go",
+	})
+	if err := WriteAppPrefs(root, prefs); err != nil {
+		t.Fatal(err)
+	}
+	want := [4]string{"codex", "src_0123456789abcdef", "kimi", "commandcode"}
+	if got := ReadAppPrefs(root).SidebarPins; got != want {
+		t.Fatalf("pins = %q, want %q", got, want)
+	}
+}
