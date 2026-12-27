@@ -140,7 +140,7 @@ export function CardHeader({
 }: useRender.ComponentProps<"div">): React.ReactElement {
   const defaultProps = {
     className: cn(
-      "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-4 pt-3 pb-2 only:pb-3",
+      "card-head",
       className,
     ),
     "data-slot": "card-header",
@@ -214,7 +214,7 @@ export function CardPanel({
 }: useRender.ComponentProps<"div">): React.ReactElement {
   const defaultProps = {
     className: cn(
-      "min-w-0 flex-1 px-4 pb-4",
+      "card-body flex-1",
       className,
     ),
     "data-slot": "card-panel",

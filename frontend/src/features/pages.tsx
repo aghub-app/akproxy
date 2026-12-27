@@ -6,7 +6,9 @@ import { ClientKeyDisplay } from "@/components/client-key-display";
 import { AnimatedField } from "@/components/animated-field";
 import { useSearchParams } from "react-router";
 import { PageHeader, ReadStatus } from "@/components/page";
-import { Button } from "@/components/ui/button";
+import { DotsThreeIcon, TrashIcon } from "@phosphor-icons/react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
 import {
   Table,
   TableBody,
@@ -98,13 +100,13 @@ const PresentationSettings: FC = () => {
         <FieldDescription>{t("选择后立即生效，重启后保持。")}</FieldDescription>
       </Field>
       <Field>
-        <div className="flex items-center gap-3">
+        <div className="switch-row">
+          <FieldLabel>{t("直播模式")}</FieldLabel>
           <Switch
             disabled={save.isPending}
             checked={status.data.prefs.livestream}
             onCheckedChange={(checked) => save.mutate({ ...status.data.prefs, livestream: checked })}
           />
-          <FieldLabel>{t("直播模式")}</FieldLabel>
         </div>
         <FieldDescription>{t("打开后，服务商账号卡片上的邮箱会被打码。")}</FieldDescription>
       </Field>
@@ -134,17 +136,17 @@ const UsagePrefField: FC = () => {
   return (
     <div className="field-stack">
       <Field>
-      <div className="flex items-center gap-3">
-        <Switch
-          disabled={save.isPending}
-          checked={prefs.usageEnabled}
-          onCheckedChange={(checked) =>
-            save.mutate({ ...prefs, usageEnabled: checked })
-          }
-        />
-        <FieldLabel>{t("额度显示")}</FieldLabel>
-      </div>
-      <FieldDescription>{t("关闭后停止读取厂商额度。")}</FieldDescription>
+        <div className="switch-row">
+          <FieldLabel>{t("额度显示")}</FieldLabel>
+          <Switch
+            disabled={save.isPending}
+            checked={prefs.usageEnabled}
+            onCheckedChange={(checked) =>
+              save.mutate({ ...prefs, usageEnabled: checked })
+            }
+          />
+        </div>
+        <FieldDescription>{t("关闭后停止读取厂商额度。")}</FieldDescription>
       </Field>
       <fieldset disabled={!prefs.usageEnabled} className="field-stack disabled:opacity-50">
       <Field>
@@ -172,23 +174,23 @@ const UsagePrefField: FC = () => {
         </Select>
       </Field>
       <Field>
-        <div className="flex items-center gap-3">
-          <Switch disabled={!prefs.usageEnabled || save.isPending} checked={prefs.usageAlwaysShowPacing} onCheckedChange={(checked) => save.mutate({ ...prefs, usageAlwaysShowPacing: checked })} />
+        <div className="switch-row">
           <FieldLabel>{t("始终显示使用节奏")}</FieldLabel>
+          <Switch disabled={!prefs.usageEnabled || save.isPending} checked={prefs.usageAlwaysShowPacing} onCheckedChange={(checked) => save.mutate({ ...prefs, usageAlwaysShowPacing: checked })} />
         </div>
         <FieldDescription>{t("有足够窗口数据后，显示按当前速度推算的剩余额度；关闭时只提醒接近限额的窗口。")}</FieldDescription>
       </Field>
       <Field>
-        <div className="flex items-center gap-3">
-          <Switch disabled={!prefs.usageEnabled || save.isPending} checked={prefs.usageShowExtra} onCheckedChange={(checked) => save.mutate({ ...prefs, usageShowExtra: checked })} />
+        <div className="switch-row">
           <FieldLabel>{t("显示额外额度")}</FieldLabel>
+          <Switch disabled={!prefs.usageEnabled || save.isPending} checked={prefs.usageShowExtra} onCheckedChange={(checked) => save.mutate({ ...prefs, usageShowExtra: checked })} />
         </div>
         <FieldDescription>{t("仅在厂商明确返回金额或积分时显示。")}</FieldDescription>
       </Field>
       <Field>
-        <div className="flex items-center gap-3">
-          <Switch disabled={!prefs.usageEnabled || save.isPending} checked={prefs.usageShowResets} onCheckedChange={(checked) => save.mutate({ ...prefs, usageShowResets: checked })} />
+        <div className="switch-row">
           <FieldLabel>{t("显示重置次数")}</FieldLabel>
+          <Switch disabled={!prefs.usageEnabled || save.isPending} checked={prefs.usageShowResets} onCheckedChange={(checked) => save.mutate({ ...prefs, usageShowResets: checked })} />
         </div>
         <FieldDescription>{t("Codex 返回可用重置券数量时显示。")}</FieldDescription>
       </Field>
@@ -247,7 +249,7 @@ const ClientKeysTable: FC<{
       <Table variant="plain">
         <TableHeader>
           <TableRow>
-            <TableHead className="text-sm text-foreground">API key</TableHead>
+            <TableHead className="field-label text-foreground">API Key</TableHead>
             <TableHead>
               <div className="flex justify-end">
                 <Button type="button" onClick={createKey}>
@@ -282,7 +284,7 @@ const ClientKeysTable: FC<{
                   <Button
                     type="button"
                     size="sm"
-                    variant="outline"
+                    variant="ghost"
                     data-sound="none"
                     onClick={() => {
                       void Clipboard.SetText(key).then(
@@ -293,15 +295,16 @@ const ClientKeysTable: FC<{
                   >
                     {t("复制")}
                   </Button>
-                  <Button
-                    className="ms-2"
-                    type="button"
-                    size="sm"
-                    variant="destructive-outline"
-                    onClick={() => onChange(rows.filter((item) => item !== key))}
-                  >
-                    {t("删除")}
-                  </Button>
+                  <Menu>
+                    <MenuTrigger aria-label={t("更多")} className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
+                      <DotsThreeIcon weight="bold" />
+                    </MenuTrigger>
+                    <MenuPopup align="end">
+                      <MenuItem variant="destructive" onClick={() => onChange(rows.filter((item) => item !== key))}>
+                        <TrashIcon weight="duotone" />{t("删除")}
+                      </MenuItem>
+                    </MenuPopup>
+                  </Menu>
                 </TableCell>
               </TableRow>
             ))
@@ -375,7 +378,7 @@ const ServiceForm: FC<{ initial: ServiceSettings }> = ({ initial }) => {
   }
   return (
     <Tabs
-      className="gap-0"
+      className="settings gap-0"
       value={tab}
       onValueChange={(value) => setSearchParams(value ? { tab: String(value) } : {})}
     >
@@ -483,9 +486,9 @@ const ServiceForm: FC<{ initial: ServiceSettings }> = ({ initial }) => {
           </Select>
         </Field>
         <Field>
-          <div className="flex items-center gap-3">
-            <Switch checked={form.debug} onCheckedChange={(checked) => edit({ debug: checked }, true)} />
+          <div className="switch-row">
             <FieldLabel>{t("调试日志")}</FieldLabel>
+            <Switch checked={form.debug} onCheckedChange={(checked) => edit({ debug: checked }, true)} />
           </div>
         </Field>
       </TabsPanel>

@@ -14,6 +14,7 @@ export function ClientKeyDisplay({ value, visible, onToggle }: {
 }) {
   const { t } = usePresentation();
   return <div className="flex min-w-0 items-center gap-2">
+    <span className="truncate">{visible ? value : maskClientKey(value)}</span>
     <Button
       size="icon-sm"
       type="button"
@@ -25,6 +26,5 @@ export function ClientKeyDisplay({ value, visible, onToggle }: {
     >
       {visible ? <EyeIcon /> : <EyeSlashIcon />}
     </Button>
-    <span className="truncate">{visible ? value : maskClientKey(value)}</span>
   </div>;
 }

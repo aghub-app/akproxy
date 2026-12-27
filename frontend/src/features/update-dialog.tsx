@@ -208,7 +208,7 @@ export const UpdateDialog: FC = () => {
             <DialogDescription>{detail}</DialogDescription>
           </DialogHeader>
           {phase === "downloading" ? (
-            <div className="px-6 pb-6">
+            <div className="dialog-body">
               <Progress value={progress}>
                 <ProgressTrack>
                   <ProgressIndicator />
@@ -217,7 +217,7 @@ export const UpdateDialog: FC = () => {
             </div>
           ) : null}
           {phase !== "downloading" && notes ? (
-            <div className="max-h-40 overflow-auto px-6 pb-6 text-sm wrap-anywhere [&_a]:text-primary [&_a]:underline [&_h2]:mt-3 [&_h2]:font-semibold [&_h2]:text-sm [&_li]:ml-5 [&_ol]:list-decimal [&_ul]:list-disc [&_p]:my-2 [&_img]:max-w-full">
+            <div className="max-h-40 overflow-auto dialog-body text-sm wrap-anywhere [&_a]:text-primary [&_a]:underline [&_h2]:mt-3 [&_h2]:font-semibold [&_h2]:text-sm [&_li]:ml-5 [&_ol]:list-decimal [&_ul]:list-disc [&_p]:my-2 [&_img]:max-w-full">
               <Markdown
                 remarkPlugins={[remarkGfm]}
                 components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> }}
