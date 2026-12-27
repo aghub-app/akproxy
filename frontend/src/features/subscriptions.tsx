@@ -24,7 +24,7 @@ export function SubscriptionIndex() {
   const failure = queries.find((query) => query.isError);
 
   return (
-    <div className="flex flex-col gap-[33px] pt-[5px]">
+    <div className="-mt-3 flex flex-col gap-7">
       {failure ? (
         <ReadError error={failure.error} retry={() => queries.forEach((query) => {
           if (query.isError) void query.refetch();
@@ -34,11 +34,11 @@ export function SubscriptionIndex() {
       ) : null}
       {owned.length > 0 && (
         <section>
-          <h2 className="mb-[15px] text-lg font-semibold leading-[26px] tracking-tight">{t("我的订阅")}</h2>
-          <div className="grid grid-cols-2 gap-3">
+          <h2 className="mb-2 text-lg font-semibold leading-9 tracking-tight">{t("我的订阅")}</h2>
+          <div className="-ml-3 grid grid-cols-2 gap-3">
             {owned.map(({ id, icon: Icon, label, summary }) => (
-              <Link key={id} to={`/${id}`} className="flex h-20 min-w-0 items-center gap-[15px] rounded-2xl bg-muted/70 px-[18px] hover:bg-muted focus-visible:outline-ring">
-                <span aria-hidden><Icon size={29} /></span>
+              <Link key={id} to={`/${id}`} className="flex h-20 min-w-0 items-center gap-3 rounded-2xl bg-muted/70 pr-4 pl-3 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring">
+                <span aria-hidden><Icon size={28} /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] leading-[22px] font-semibold tracking-[-.1px]">{label}</span>
                   <span className="mt-[3px] block text-xs leading-[18px] text-muted-foreground">
@@ -46,7 +46,7 @@ export function SubscriptionIndex() {
                     {summary.warnings > 0 && <span className="text-red-700 dark:text-red-400"> · {t(summary.warnings === 1 ? "1 个需重新授权" : "{count} 个需重新授权", { count: summary.warnings })}</span>}
                   </span>
                 </span>
-                <CaretRightIcon size={15} className="text-muted-foreground" />
+                <CaretRightIcon size={16} className="text-muted-foreground" />
               </Link>
             ))}
           </div>
@@ -54,12 +54,12 @@ export function SubscriptionIndex() {
       )}
       {available.length > 0 && (
         <section>
-          <h2 className="mb-[11px] text-lg font-semibold leading-[26px] tracking-tight">{t("添加订阅")}</h2>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-[3px]">
+          <h2 className="mb-1 text-lg font-semibold leading-9 tracking-tight">{t("添加订阅")}</h2>
+          <div className="-ml-3 grid grid-cols-2 gap-x-3 gap-y-1">
             {available.map(({ id, icon: Icon, label }) => (
               <Link key={id} to={`/${id}`} aria-label={t("添加 {name} 账号", { name: label })}
-                className="flex h-[53px] items-center gap-[13px] rounded-lg pr-[17px] pl-[21px] text-sm font-[460] hover:bg-accent/70 focus-visible:outline-ring">
-                <span aria-hidden><Icon size={21} /></span>
+                className="flex h-13 items-center gap-3 rounded-lg pr-4 pl-3 text-sm font-[460] hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-ring">
+                <span aria-hidden><Icon size={20} /></span>
                 <span className="flex-1">{label}</span>
                 <PlusIcon size={16} className="text-muted-foreground" />
               </Link>
