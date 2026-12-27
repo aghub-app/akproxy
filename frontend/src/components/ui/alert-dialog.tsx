@@ -113,7 +113,7 @@ export function AlertDialogFooter({
     <div
       className={cn(
         "flex flex-col-reverse gap-2 px-6 sm:flex-row sm:justify-end sm:rounded-b-[calc(var(--radius-2xl)-1px)]",
-        variant === "default" && "border-t bg-muted/72 py-4",
+        variant === "default" && "bg-muted/72 py-4",
         variant === "bare" && "pb-6",
         className,
       )}
@@ -130,7 +130,7 @@ export function AlertDialogTitle({
   return (
     <AlertDialogPrimitive.Title
       className={cn(
-        "font-heading font-semibold text-xl leading-none",
+        "section-title wrap-anywhere",
         className,
       )}
       data-slot="alert-dialog-title"
@@ -145,7 +145,7 @@ export function AlertDialogDescription({
 }: AlertDialogPrimitive.Description.Props): React.ReactElement {
   return (
     <AlertDialogPrimitive.Description
-      className={cn("text-muted-foreground text-sm", className)}
+      className={cn("text-sm wrap-anywhere text-muted-foreground", className)}
       data-slot="alert-dialog-description"
       {...props}
     />

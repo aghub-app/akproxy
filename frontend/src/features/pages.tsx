@@ -5,6 +5,7 @@ import { type FC, useEffect, useRef, useState } from "react";
 import { ClientKeyDisplay } from "@/components/client-key-display";
 import { AnimatedField } from "@/components/animated-field";
 import { useSearchParams } from "react-router";
+import { PageHeader, ReadStatus } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -64,16 +65,11 @@ const PresentationSettings: FC = () => {
     onError: notifyError,
   });
   if (status.isError && !status.data) {
-    return (
-      <div role="alert" className="flex items-center gap-3 text-sm">
-        <span>{t("设置暂时读不到")}</span>
-        <Button variant="outline" onClick={() => void status.refetch()}>{t("重试")}</Button>
-      </div>
-    );
+    return <ReadStatus retry={() => void status.refetch()}>{t("设置暂时读不到")}</ReadStatus>;
   }
-  if (!status.data) return <p className="text-muted-foreground text-sm">{t("正在读取设置…")}</p>;
+  if (!status.data) return <ReadStatus>{t("正在读取设置…")}</ReadStatus>;
   return (
-    <div className="flex max-w-xl flex-col gap-6">
+    <div className="field-stack">
       <Field>
         <FieldLabel>{t("界面语言")}</FieldLabel>
         <Select disabled={save.isPending} value={status.data.prefs.language} onValueChange={(language) => {
@@ -129,19 +125,14 @@ const UsagePrefField: FC = () => {
     onError: notifyError,
   });
   if (status.isError) {
-    return (
-      <div role="alert" className="flex items-center gap-3 text-sm">
-        <span>{t("用量设置暂时读不到")}</span>
-        <Button variant="outline" onClick={() => void status.refetch()}>{t("重试")}</Button>
-      </div>
-    );
+    return <ReadStatus retry={() => void status.refetch()}>{t("用量设置暂时读不到")}</ReadStatus>;
   }
   if (!status.data) {
-    return <p className="text-muted-foreground text-sm">{t("正在读取用量设置…")}</p>;
+    return <ReadStatus>{t("正在读取用量设置…")}</ReadStatus>;
   }
   const prefs = status.data.prefs;
   return (
-    <div className="flex max-w-xl flex-col gap-6">
+    <div className="field-stack">
       <Field>
       <div className="flex items-center gap-3">
         <Switch
@@ -155,7 +146,7 @@ const UsagePrefField: FC = () => {
       </div>
       <FieldDescription>{t("关闭后停止读取厂商额度。")}</FieldDescription>
       </Field>
-      <fieldset disabled={!prefs.usageEnabled} className="flex min-w-0 flex-col gap-6 disabled:opacity-50">
+      <fieldset disabled={!prefs.usageEnabled} className="field-stack disabled:opacity-50">
       <Field>
         <FieldLabel>{t("百分比显示")}</FieldLabel>
         <Select disabled={!prefs.usageEnabled || save.isPending} value={prefs.usagePercentMode} onValueChange={(value) => {
@@ -219,14 +210,11 @@ function canPersistService(next: ServiceSettings) {
 export const ServicePage: FC = () => {
   const { t } = usePresentation();
   const query = useQuery({ queryKey: ["service"], queryFn: api.service });
-  if (!query.data) {
-    return <p className="text-muted-foreground text-sm">{t("正在读取设置…")}</p>;
+  if (query.isError && !query.data) {
+    return <ReadStatus page retry={() => void query.refetch()}>{t("设置暂时读不到")}</ReadStatus>;
   }
-  return (
-    <div className="flex flex-col gap-6">
-      <ServiceForm key={JSON.stringify(query.data)} initial={query.data} />
-    </div>
-  );
+  if (!query.data) return <ReadStatus page>{t("正在读取设置…")}</ReadStatus>;
+  return <ServiceForm key={JSON.stringify(query.data)} initial={query.data} />;
 };
 
 function createClientKey(): string {
@@ -256,13 +244,13 @@ const ClientKeysTable: FC<{
 
   return (
     <div className="w-full">
-      <Table className="[&_tr]:border-0">
+      <Table variant="plain">
         <TableHeader>
           <TableRow>
-            <TableHead>API key</TableHead>
+            <TableHead className="text-sm text-foreground">API key</TableHead>
             <TableHead>
               <div className="flex justify-end">
-                <Button type="button" size="sm" onClick={createKey}>
+                <Button type="button" onClick={createKey}>
                   {t("新建 API key")}
                 </Button>
               </div>
@@ -293,6 +281,7 @@ const ClientKeysTable: FC<{
                 <TableCell className="text-right">
                   <Button
                     type="button"
+                    size="sm"
                     variant="outline"
                     data-sound="none"
                     onClick={() => {
@@ -307,6 +296,7 @@ const ClientKeysTable: FC<{
                   <Button
                     className="ms-2"
                     type="button"
+                    size="sm"
                     variant="destructive-outline"
                     onClick={() => onChange(rows.filter((item) => item !== key))}
                   >
@@ -384,13 +374,13 @@ const ServiceForm: FC<{ initial: ServiceSettings }> = ({ initial }) => {
     persist(next, immediate);
   }
   return (
-    <div className="flex flex-col gap-5">
-      <Tabs
-        className="gap-6"
-        value={tab}
-        onValueChange={(value) => setSearchParams(value ? { tab: String(value) } : {})}
-      >
-        <TabsList>
+    <Tabs
+      className="gap-0"
+      value={tab}
+      onValueChange={(value) => setSearchParams(value ? { tab: String(value) } : {})}
+    >
+      <PageHeader>
+        <TabsList aria-label={t("设置")}>
           <TabsTab value="listen">{t("监听")}</TabsTab>
           <TabsTab value="clients">{t("密钥")}</TabsTab>
           <TabsTab value="advanced">{t("高级")}</TabsTab>
@@ -399,118 +389,118 @@ const ServiceForm: FC<{ initial: ServiceSettings }> = ({ initial }) => {
           <TabsTab value="cli">{t("命令行")}</TabsTab>
           <TabsTab value="about">{t("关于")}</TabsTab>
         </TabsList>
-        <TabsPanel value="listen" className="flex flex-col gap-5">
-          <Field>
-            <FieldLabel>{t("监听范围")}</FieldLabel>
-            <Select
-              value={form.listenMode}
-              onValueChange={(value) => {
-                if (value === "local" || value === "all" || value === "custom") {
-                  edit({ listenMode: value }, true);
-                }
-              }}
-            >
-              <SelectTrigger>
-                <SelectValue>
-                  {(value) => (typeof value === "string" ? t(listenLabels[value]) : null)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="local">{t("只本机")}</SelectItem>
-                <SelectItem value="all">{t("所有网络接口")}</SelectItem>
-                <SelectItem value="custom">{t("自定义地址")}</SelectItem>
-              </SelectPopup>
-            </Select>
-            <AnimatePresence initial={false}>
-              {form.listenMode === "custom" ? (
-                <AnimatedField key="custom-host">
-                  {(present) => <Input
-                    value={form.customHost}
-                    placeholder="192.168.1.8"
-                    disabled={!present}
-                    onChange={(event) => edit({ customHost: event.target.value })}
-                  />}
-                </AnimatedField>
-              ) : null}
-            </AnimatePresence>
-            <FieldDescription>
-              {t("只本机会写成 127.0.0.1。所有网络接口意味着同一网络上的其他设备也能连接。")}
-            </FieldDescription>
-          </Field>
-          <Field>
-            <FieldLabel>{t("端口")}</FieldLabel>
-            <Input
-              type="number"
-              min={1}
-              max={65535}
-              step={1}
-              value={form.port || ""}
-              onChange={(event) => {
-                const raw = event.target.value;
-                edit({ port: raw === "" ? 0 : Number(raw) });
-              }}
-            />
-          </Field>
-        </TabsPanel>
-        <TabsPanel value="clients">
-          <ClientKeysTable
-            keys={form.clientApiKeys}
-            onChange={(clientApiKeys) => edit({ clientApiKeys }, true)}
+      </PageHeader>
+      <TabsPanel value="listen" className="field-stack">
+        <Field>
+          <FieldLabel>{t("监听范围")}</FieldLabel>
+          <Select
+            value={form.listenMode}
+            onValueChange={(value) => {
+              if (value === "local" || value === "all" || value === "custom") {
+                edit({ listenMode: value }, true);
+              }
+            }}
+          >
+            <SelectTrigger>
+              <SelectValue>
+                {(value) => (typeof value === "string" ? t(listenLabels[value]) : null)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value="local">{t("只本机")}</SelectItem>
+              <SelectItem value="all">{t("所有网络接口")}</SelectItem>
+              <SelectItem value="custom">{t("自定义地址")}</SelectItem>
+            </SelectPopup>
+          </Select>
+          <AnimatePresence initial={false}>
+            {form.listenMode === "custom" ? (
+              <AnimatedField key="custom-host">
+                {(present) => <Input
+                  value={form.customHost}
+                  placeholder="192.168.1.8"
+                  disabled={!present}
+                  onChange={(event) => edit({ customHost: event.target.value })}
+                />}
+              </AnimatedField>
+            ) : null}
+          </AnimatePresence>
+          <FieldDescription>
+            {t("只本机会写成 127.0.0.1。所有网络接口意味着同一网络上的其他设备也能连接。")}
+          </FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel>{t("端口")}</FieldLabel>
+          <Input
+            type="number"
+            min={1}
+            max={65535}
+            step={1}
+            value={form.port || ""}
+            onChange={(event) => {
+              const raw = event.target.value;
+              edit({ port: raw === "" ? 0 : Number(raw) });
+            }}
           />
-        </TabsPanel>
-        <TabsPanel value="advanced" className="flex flex-col gap-5">
-          <Field>
-            <FieldLabel>{t("出站代理")}</FieldLabel>
-            <Input
-              value={form.proxyUrl}
-              placeholder="http://127.0.0.1:7890"
-              onChange={(event) => edit({ proxyUrl: event.target.value })}
-            />
-          </Field>
-          <Field>
-            <FieldLabel>{t("路由")}</FieldLabel>
-            <Select
-              value={form.routingStrategy}
-              onValueChange={(value) => {
-                if (typeof value === "string") {
-                  edit({ routingStrategy: value }, true);
-                }
-              }}
-            >
-              <SelectTrigger>
-                <SelectValue>
-                  {(value) => (typeof value === "string" ? t(strategyLabels[value]) : null)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {strategies.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {t(item.label)}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </Field>
-          <Field>
-            <div className="flex items-center gap-3">
-              <Switch checked={form.debug} onCheckedChange={(checked) => edit({ debug: checked }, true)} />
-              <FieldLabel>{t("调试日志")}</FieldLabel>
-            </div>
-          </Field>
-        </TabsPanel>
-        <TabsPanel value="usage">
-          <UsagePrefField />
-        </TabsPanel>
-        <TabsPanel value="appearance">
-          <PresentationSettings />
-        </TabsPanel>
-        <TabsPanel value="cli">
-          <CLISettings />
-        </TabsPanel>
-        <TabsPanel value="about">
-          <AboutTabContainer />
-        </TabsPanel>
-      </Tabs>
-    </div>
+        </Field>
+      </TabsPanel>
+      <TabsPanel value="clients">
+        <ClientKeysTable
+          keys={form.clientApiKeys}
+          onChange={(clientApiKeys) => edit({ clientApiKeys }, true)}
+        />
+      </TabsPanel>
+      <TabsPanel value="advanced" className="field-stack">
+        <Field>
+          <FieldLabel>{t("出站代理")}</FieldLabel>
+          <Input
+            value={form.proxyUrl}
+            placeholder="http://127.0.0.1:7890"
+            onChange={(event) => edit({ proxyUrl: event.target.value })}
+          />
+        </Field>
+        <Field>
+          <FieldLabel>{t("路由")}</FieldLabel>
+          <Select
+            value={form.routingStrategy}
+            onValueChange={(value) => {
+              if (typeof value === "string") {
+                edit({ routingStrategy: value }, true);
+              }
+            }}
+          >
+            <SelectTrigger>
+              <SelectValue>
+                {(value) => (typeof value === "string" ? t(strategyLabels[value]) : null)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              {strategies.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {t(item.label)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </Field>
+        <Field>
+          <div className="flex items-center gap-3">
+            <Switch checked={form.debug} onCheckedChange={(checked) => edit({ debug: checked }, true)} />
+            <FieldLabel>{t("调试日志")}</FieldLabel>
+          </div>
+        </Field>
+      </TabsPanel>
+      <TabsPanel value="usage">
+        <UsagePrefField />
+      </TabsPanel>
+      <TabsPanel value="appearance">
+        <PresentationSettings />
+      </TabsPanel>
+      <TabsPanel value="cli">
+        <CLISettings />
+      </TabsPanel>
+      <TabsPanel value="about">
+        <AboutTabContainer />
+      </TabsPanel>
+    </Tabs>
   );
 };

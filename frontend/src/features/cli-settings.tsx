@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FC } from "react";
-import { Button } from "@/components/ui/button";
+import { ReadStatus } from "@/components/page";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import { toastManager } from "@/components/ui/toast";
@@ -26,18 +26,13 @@ export const CLISettings: FC = () => {
     },
   });
   if (status.isError && !status.data) {
-    return (
-      <div role="alert" className="flex items-center gap-3 text-sm">
-        <span>{t("命令行暂时读不到")}</span>
-        <Button variant="outline" onClick={() => void status.refetch()}>{t("重试")}</Button>
-      </div>
-    );
+    return <ReadStatus retry={() => void status.refetch()}>{t("命令行暂时读不到")}</ReadStatus>;
   }
   if (!status.data) {
-    return <p className="text-muted-foreground text-sm">{t("正在读取命令行设置…")}</p>;
+    return <ReadStatus>{t("正在读取命令行设置…")}</ReadStatus>;
   }
   return (
-    <div className="flex max-w-xl flex-col gap-6">
+    <div className="field-stack">
       <Field>
         <div className="flex items-center gap-3">
           <Switch

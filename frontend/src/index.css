@@ -30,9 +30,9 @@ body {
     --animate-toast-success-even: toast-success-even 0.32s cubic-bezier(0.5, 1, 0.89, 1);
     --animate-toast-error-odd: toast-error-odd 0.28s cubic-bezier(0.5, 1, 0.89, 1);
     --animate-toast-error-even: toast-error-even 0.28s cubic-bezier(0.5, 1, 0.89, 1);
-    --font-heading: 'Inter', sans-serif;
+    --font-heading: var(--font-sans);
     --font-mono: 'Geist Mono', monospace;
-    --font-sans: 'Inter', sans-serif;
+    --font-sans: 'Inter Variable', sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
     --color-sidebar-primary: var(--sidebar-primary);
@@ -267,7 +267,7 @@ body {
     font-family: var(--font-mono);
     }
   html {
-    @apply font-sans font-mono;
+    @apply font-sans;
     }
 }
 
@@ -281,4 +281,38 @@ body {
   --sh-comment: var(--muted-foreground);
   --sh-property: var(--foreground);
   --sh-jsxliterals: var(--foreground);
+}
+
+@layer components {
+  .page-row {
+    @apply flex min-h-9 items-center gap-2;
+  }
+
+  .page-title {
+    @apply font-heading text-xl leading-7 font-semibold tracking-tight;
+  }
+
+  .section-title {
+    @apply font-heading text-lg leading-6 font-semibold tracking-tight;
+  }
+
+  .card-title {
+    @apply font-heading text-[15px] leading-[22px] font-semibold;
+  }
+
+  .field-stack {
+    @apply flex min-w-0 flex-col gap-5;
+  }
+
+  .content-grid {
+    @apply grid grid-cols-2 items-start gap-3;
+  }
+
+  .card-surface {
+    @apply min-w-0 rounded-2xl bg-muted/60 text-card-foreground;
+  }
+
+  .focus-outline {
+    @apply focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring;
+  }
 }

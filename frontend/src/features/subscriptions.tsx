@@ -3,18 +3,11 @@ import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useDirectory } from "@/app/directory";
+import { PageHeader, ReadStatus } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { errorText } from "@/lib/desktop";
 import { subscriptions, type SubscriptionID } from "@/lib/providers";
 import { usePresentation } from "@/presentation";
-
-export function ReadError({ error, retry }: { error: unknown; retry: () => void }) {
-  const { t, locale } = usePresentation();
-  return <div role="alert" className="flex items-center gap-3 text-sm">
-    <p className="min-w-0 break-words">{errorText(error, locale)}</p>
-    <Button variant="outline" size="sm" onClick={retry}>{t("重试")}</Button>
-  </div>;
-}
 
 export function SubscriptionIndex() {
   const { t } = usePresentation();
@@ -25,26 +18,26 @@ export function SubscriptionIndex() {
   const failure = queries.find((query) => query.isError);
 
   return (
-    <div className="-mt-3 flex flex-col gap-7">
+    <div className="flex flex-col gap-6">
       {failure ? (
-        <ReadError error={failure.error} retry={() => queries.forEach((query) => {
+        <ReadStatus page retry={() => queries.forEach((query) => {
           if (query.isError) void query.refetch();
-        })} />
+        })}>{errorText(failure.error)}</ReadStatus>
       ) : queries.some((query) => query.isPending) ? (
-        <p className="text-sm text-muted-foreground">{t("正在读取账号…")}</p>
+        <ReadStatus page>{t("正在读取账号…")}</ReadStatus>
       ) : null}
       {owned.length > 0 && (
-        <section>
-          <h2 className="mb-2 text-lg font-semibold leading-9 tracking-tight">{t("我的订阅")}</h2>
-          <div className="-ml-3 grid grid-cols-2 gap-3">
+        <section className="first:mt-3">
+          <h2 className="page-row section-title mb-4">{t("我的订阅")}</h2>
+          <div className="content-grid -ml-3">
             {owned.map(({ id, icon: Icon, label, summary }) => (
-              <Link key={id} to={`/${id}`} className="flex h-20 min-w-0 items-center gap-3 rounded-2xl bg-muted/70 pr-4 pl-3 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring">
+              <Link key={id} to={`/${id}`} className="card-surface focus-outline flex h-20 items-center gap-3 pr-4 pl-3 hover:bg-muted">
                 <span aria-hidden><Icon size={28} /></span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] leading-[22px] font-semibold tracking-[-.1px]">{label}</span>
-                  <span className="mt-[3px] block text-xs leading-[18px] text-muted-foreground">
+                  <span className="card-title block">{label}</span>
+                  <span className="mt-1 block text-xs text-muted-foreground">
                     {t(summary.count === 1 ? "1 个账号" : "{count} 个账号", { count: summary.count })}
-                    {summary.warnings > 0 && <span className="text-red-700 dark:text-red-400"> · {t(summary.warnings === 1 ? "1 个需重新授权" : "{count} 个需重新授权", { count: summary.warnings })}</span>}
+                    {summary.warnings > 0 && <span className="text-destructive-foreground"> · {t(summary.warnings === 1 ? "1 个需重新授权" : "{count} 个需重新授权", { count: summary.warnings })}</span>}
                   </span>
                 </span>
                 <CaretRightIcon size={16} className="text-muted-foreground" />
@@ -54,12 +47,12 @@ export function SubscriptionIndex() {
         </section>
       )}
       {available.length > 0 && (
-        <section>
-          <h2 className="mb-1 text-lg font-semibold leading-9 tracking-tight">{t("添加订阅")}</h2>
-          <div className="-ml-3 grid grid-cols-2 gap-x-3 gap-y-1">
+        <section className="first:mt-3">
+          <h2 className="page-row section-title mb-4">{t("添加订阅")}</h2>
+          <div className="content-grid -ml-3 gap-y-1">
             {available.map(({ id, icon: Icon, label }) => (
               <Link key={id} to={`/${id}`} aria-label={t("添加 {name} 账号", { name: label })}
-                className="flex h-13 items-center gap-3 rounded-lg pr-4 pl-3 text-sm font-[460] hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-ring">
+                className="focus-outline flex h-13 items-center gap-3 rounded-lg pr-4 pl-3 text-sm font-medium hover:bg-accent">
                 <span aria-hidden><Icon size={20} /></span>
                 <span className="flex-1">{label}</span>
                 <PlusIcon size={16} className="text-muted-foreground" />
@@ -78,12 +71,12 @@ export function SubscriptionHeader({ page, children }: { page: SubscriptionID; c
   const { icon: Icon, label } = subscriptions.find(({ id }) => id === page)!;
   const pinned = pins.includes(page);
   return (
-    <div className="sticky top-0 z-10 -mt-6 shrink-0 bg-background pt-6">
-      <div className="-mr-2 mb-[23px] flex items-center justify-between text-[13px] text-muted-foreground">
+    <PageHeader navigation={(
+      <>
         <Link to="/subscriptions"
-          className="group shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground">
+          className="group shrink-0 rounded-full text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground">
           <motion.span
-            className="flex h-[30px] items-center gap-1.5 rounded-full bg-foreground/[0.07] px-3 font-medium whitespace-nowrap text-foreground group-hover:bg-foreground/[0.12] motion-safe:transition-transform motion-safe:duration-100 motion-safe:group-active:scale-[0.97]"
+            className="flex h-8 items-center gap-1.5 rounded-full bg-foreground/[0.07] px-3 whitespace-nowrap text-foreground group-hover:bg-foreground/[0.12] motion-safe:transition-transform motion-safe:duration-100 motion-safe:group-active:scale-[0.97]"
             whileHover="hover"
           >
             <motion.span
@@ -97,17 +90,16 @@ export function SubscriptionHeader({ page, children }: { page: SubscriptionID; c
             {t("全部订阅")}
           </motion.span>
         </Link>
-        <button className="flex h-[30px] cursor-pointer items-center gap-1.5 rounded-md px-2 hover:bg-accent hover:text-foreground"
+        <Button variant="ghost" className="ml-auto text-muted-foreground hover:text-foreground"
           type="button" disabled={saving} aria-pressed={pinned} onClick={() => toggle(page)}
           aria-label={t(pinned ? "取消固定" : "固定到侧栏")} title={t(pinned ? "取消固定" : "固定到侧栏")}>
-          <PushPinIcon size={15} weight={pinned ? "fill" : "regular"} />{t(pinned ? "已固定" : "固定到侧栏")}
-        </button>
-      </div>
-      <div className="mb-[19px] flex flex-wrap items-center gap-2">
-        <span aria-hidden><Icon size={27} /></span>
-        <h1 className="mr-auto ml-0.5 text-xl font-semibold tracking-tight">{label}</h1>
-        {children}
-      </div>
-    </div>
+          <PushPinIcon weight={pinned ? "fill" : "regular"} />{t(pinned ? "已固定" : "固定到侧栏")}
+        </Button>
+      </>
+    )}>
+      <span aria-hidden><Icon size={28} /></span>
+      <h1 className="page-title mr-auto">{label}</h1>
+      {children}
+    </PageHeader>
   );
 }

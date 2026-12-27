@@ -42,7 +42,8 @@ import { useNavigate, useSearchParams } from "react-router";
 import { useDirectory } from "@/app/directory";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
-import { ReadError, SubscriptionHeader, SubscriptionIndex } from "@/features/subscriptions";
+import { PageHeader, ReadStatus } from "@/components/page";
+import { SubscriptionHeader, SubscriptionIndex } from "@/features/subscriptions";
 import { SourceIcon } from "@/features/source-icon";
 import { SourceDetails } from "@/features/source-details";
 import { matchesSource, sourceGroup } from "@/lib/navigation";
@@ -98,14 +99,14 @@ function templateLogoURL(templateId: string): string {
   return `https://models.dev/logos/${encodeURIComponent(templateId)}.svg`;
 }
 
-const TemplateLogo: FC<{ templateId: string; name: string; size?: "sm" | "md" }> = ({
+const TemplateLogo: FC<{ templateId: string; name: string; size?: "title" | "md" }> = ({
   templateId,
   name,
   size = "md",
 }) => {
   const [failed, setFailed] = useState(false);
-  const boxClass = size === "sm" ? "size-5 rounded" : "size-8 rounded-lg bg-background/80";
-  const imgClass = size === "sm" ? "size-4" : "size-4.5";
+  const boxClass = size === "title" ? "size-6" : "size-8 rounded-lg bg-background/80";
+  const imgClass = size === "title" ? "size-6" : "size-5";
 
   if (failed) {
     return (
@@ -113,7 +114,7 @@ const TemplateLogo: FC<{ templateId: string; name: string; size?: "sm" | "md" }>
         className={`flex shrink-0 items-center justify-center text-muted-foreground ${boxClass}`}
         aria-hidden="true"
       >
-        <SourceIcon templateId={templateId} size={size === "sm" ? 16 : 20} />
+        <SourceIcon templateId={templateId} size={size === "title" ? 24 : 20} />
       </span>
     );
   }
@@ -343,11 +344,16 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
     addTemplateSource.mutate();
   }
 
+  const pinnedName = pinned && maskAccountLabel(pinned.label, livestream);
+  const [addPrefix, addSuffix] = t("添加 {name} 密钥").split("{name}");
   const actions = (
     <>
       {isCustom ? (
         pinned?.templateId ? (
-          <Button onClick={openTemplateDialog}>{t("添加 {name} 密钥", { name: maskAccountLabel(pinned.label, livestream) })}</Button>
+          <Button className="min-w-0 shrink gap-0 whitespace-pre" onClick={openTemplateDialog}
+            aria-label={t("添加 {name} 密钥", { name: pinnedName ?? "" })} title={pinnedName}>
+            {addPrefix}<span className="truncate">{pinnedName}</span>{addSuffix}
+          </Button>
         ) : (
           <>
             <Button onClick={openTemplateDialog}>{t("从模板添加")}</Button>
@@ -386,7 +392,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
         }
       }}
     >
-      <DialogPopup className="max-w-lg">
+      <DialogPopup closeProps={{ "aria-label": t("关闭") }}>
         {selectedTemplate === null ? (
           <>
             <DialogHeader>
@@ -397,7 +403,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                   : t("先搜索供应商")}
               </DialogDescription>
             </DialogHeader>
-            <div className="flex flex-col gap-3 px-6 pb-5">
+            <div className="flex flex-col gap-3 px-6 pb-6">
               <div className="relative">
                 <MagnifyingGlassIcon
                   className="pointer-events-none absolute start-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground"
@@ -415,18 +421,15 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
               </div>
               <div className="h-72 overflow-hidden rounded-lg bg-muted/20">
                 {templates.isLoading && !templates.data ? (
-                  <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                  <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
                     {t("正在加载提供商模板…")}
                   </div>
                 ) : templates.isError && !templates.data ? (
-                  <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-xs text-muted-foreground">
-                    <p>{errorText(templates.error, locale)}</p>
-                    <Button size="sm" variant="outline" onClick={() => void templates.refetch()}>
-                      {t("重试")}
-                    </Button>
+                  <div className="flex h-full items-center justify-center px-4">
+                    <ReadStatus retry={() => void templates.refetch()}>{errorText(templates.error, locale)}</ReadStatus>
                   </div>
                 ) : filteredTemplates.length === 0 ? (
-                  <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                  <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
                     {t("未找到匹配的提供商模板")}
                   </div>
                 ) : (
@@ -457,7 +460,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                           <div className="flex shrink-0 items-center gap-1.5">
                             <Badge>{t("{count} 个模型", { count: item.modelCount })}</Badge>
                             <CaretRightIcon
-                              className="size-3.5 text-muted-foreground"
+                              className="size-4 text-muted-foreground"
                               weight="bold"
                             />
                           </div>
@@ -468,7 +471,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                 )}
               </div>
             </div>
-            <DialogFooter className="border-0">
+            <DialogFooter>
               <Button
                 type="button"
                 variant="outline"
@@ -481,20 +484,20 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
         ) : (
           <form onSubmit={handleTemplateSubmit}>
             <DialogHeader>
-              <DialogTitle className="flex items-center gap-2.5">
+              <DialogTitle className="flex items-center gap-2">
                 <TemplateLogo
                   key={selectedTemplate.id}
                   templateId={selectedTemplate.id}
                   name={selectedTemplate.name}
-                  size="sm"
+                  size="title"
                 />
-                <span className="truncate">{selectedTemplate.name}</span>
+                <span className="min-w-0 wrap-anywhere">{selectedTemplate.name}</span>
               </DialogTitle>
               <DialogDescription>
                 {t("填入 API Key 即可接入，密钥仅保存在本机。")}
               </DialogDescription>
             </DialogHeader>
-            <div className="flex flex-col gap-4 px-6 pb-6">
+            <div className="field-stack px-6 pb-6">
               <div className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-foreground">Base URL</span>
@@ -534,12 +537,12 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                 />
               </Field>
               {templateError ? (
-                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                <p role="alert" className="text-xs wrap-anywhere text-destructive-foreground">
                   {templateError}
                 </p>
               ) : null}
             </div>
-            <DialogFooter className="border-0 sm:justify-between">
+            <DialogFooter className="sm:justify-between">
               <Button
                 type="button"
                 variant="outline"
@@ -585,7 +588,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
         }
       }}
     >
-      <DialogPopup>
+      <DialogPopup closeProps={{ "aria-label": t("关闭") }}>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>{isCustom ? t("手动添加") : t(guide?.title ?? "添加账号")}</DialogTitle>
@@ -595,7 +598,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                 : t("使用订阅附带的 API Key，添加后即可使用。")}
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-4 px-6 pb-6">
+          <div className="field-stack px-6 pb-6">
             {guide ? (
               <div className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
                 <ol className="list-decimal space-y-1.5 pl-4">
@@ -645,12 +648,12 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
               </Field>
             ) : null}
             {formError ? (
-              <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+              <p role="alert" className="text-xs wrap-anywhere text-destructive-foreground">
                 {formError}
               </p>
             ) : null}
           </div>
-          <DialogFooter className="border-0">
+          <DialogFooter>
             <Button
               type="button"
               variant="outline"
@@ -673,16 +676,16 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
   );
 
   if (sources.isError && !rows?.length) {
-    return <ReadError error={sources.error} retry={() => void sources.refetch()} />;
+    return <ReadStatus page retry={() => void sources.refetch()}>{errorText(sources.error, locale)}</ReadStatus>;
   }
   if (!rows) {
-    return <p className="text-muted-foreground text-sm">{t(isCustom ? "正在读取 API 来源…" : "正在读取账号…")}</p>;
+    return <ReadStatus page>{t(isCustom ? "正在读取 API 来源…" : "正在读取账号…")}</ReadStatus>;
   }
   if (first) return <><SubscriptionIndex />{addDialog}</>;
   if (rows.length === 0) {
     return (
       <>
-        <Empty className="-translate-y-8">
+        <Empty>
           <EmptyHeader>
             <EmptyMedia><CubeIcon size={40} weight="duotone" /></EmptyMedia>
             <EmptyTitle>{t("API 来源")}</EmptyTitle>
@@ -698,10 +701,10 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
   return (
     <section className="flex flex-col">
       {isCustom ? (
-        <div className="sticky top-0 z-10 -mt-6 flex items-center gap-2 bg-background pt-6 pb-3">
+        <PageHeader>
           {actions}
           {searchable && (
-            <div className="relative ml-auto w-64">
+            <div className="relative ml-auto w-64 shrink-0">
               <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input type="search" autoComplete="off" className="ps-6" value={search}
                 aria-label={t("搜索名称、域名或密钥尾号")} placeholder={t("搜索名称、域名或密钥尾号")}
@@ -711,16 +714,16 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                 }} />
             </div>
           )}
-        </div>
+        </PageHeader>
       ) : <SubscriptionHeader page={page}>{actions}</SubscriptionHeader>}
-      {sources.isError && <ReadError error={sources.error} retry={() => void sources.refetch()} />}
+      {sources.isError && <ReadStatus retry={() => void sources.refetch()}>{errorText(sources.error, locale)}</ReadStatus>}
       {visible.length === 0 && (
         <div className="flex flex-col items-center gap-3 py-16 text-sm text-muted-foreground" role="status">
           {t("没有匹配的结果")}
           <Button variant="outline" size="sm" onClick={() => setSearch("")}>{t("清除搜索")}</Button>
         </div>
       )}
-      <ul className="grid grid-cols-2 items-start gap-3">
+      <ul className="content-grid">
         {visible.map((source) => {
           const isPinned = pins.includes(source.id);
           const plan = usageByID.get(source.id)?.plan;
@@ -735,7 +738,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                 addedId.current = null;
               }
             }}>
-              <Card className="border-0 bg-muted/60 shadow-none before:hidden">
+              <Card>
                 {isCustom && (
                   <DialogTrigger
                     handle={details}
@@ -744,13 +747,13 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                     className="absolute inset-0 cursor-pointer rounded-[inherit] outline-none transition-colors hover:bg-foreground/4 focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
                   />
                 )}
-                <CardHeader className="p-4 pb-2">
-                  <CardTitle className="flex min-w-0 items-center gap-2 self-center text-[15px] leading-snug">
+                <CardHeader>
+                  <CardTitle>
                     {isCustom && <SourceIcon size={20} templateId={source.templateId} />}
-                    <span className={isCustom ? "min-w-0 truncate" : "min-w-0 truncate font-mono"}>{titleText}</span>
+                    <span title={titleText} className={isCustom ? "min-w-0 truncate" : "min-w-0 truncate font-mono"}>{titleText}</span>
                     {plan ? <Badge>{t(plan)}</Badge> : null}
                   </CardTitle>
-                  <CardAction className="relative flex items-center gap-1">
+                  <CardAction className="relative">
                     <Button
                       type="button"
                       variant="ghost"
@@ -840,7 +843,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
               })}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="border-0">
+          <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="outline" />}>{t("取消")}</AlertDialogClose>
             <Button
               variant="destructive"
