@@ -237,6 +237,14 @@ func (a *App) APISources(page string) ([]desktop.APISource, error) {
 	return a.desktop.APISources(page)
 }
 
+// APISourceDetail reads the selected API source without contacting its upstream.
+func (a *App) APISourceDetail(id string) (desktop.APISourceDetail, error) {
+	if err := a.ready(); err != nil {
+		return desktop.APISourceDetail{}, err
+	}
+	return a.desktop.APISourceDetail(id)
+}
+
 // ProviderTemplates returns filtered proxyable models.dev templates for the Custom page.
 func (a *App) ProviderTemplates(forceRefresh bool) ([]desktop.ProviderTemplate, error) {
 	if err := a.ready(); err != nil {

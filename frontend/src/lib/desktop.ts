@@ -128,6 +128,7 @@ export const api = {
       custom: rows.filter((row) => row.page === "custom"),
     };
   },
+  apiSourceDetail: (id: string) => app.APISourceDetail(id),
   providerTemplates: async (forceRefresh = false): Promise<ProviderTemplate[]> =>
     (await app.ProviderTemplates(forceRefresh)) ?? [],
   addTemplateSource: (templateId: string, apiKey: string) =>
