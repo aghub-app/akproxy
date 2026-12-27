@@ -274,14 +274,14 @@ function AnchoredToasts({
 }
 
 const toastManagerBase = Toast.createToastManager();
-const addToast = toastManagerBase.add.bind(toastManagerBase);
+export const addSilentToast = toastManagerBase.add.bind(toastManagerBase);
 toastManagerBase.add = (toast) => {
   if (toast.type === "success") {
     playUiSound("success");
   } else if (toast.type === "error") {
     playUiSound("error");
   }
-  return addToast(toast);
+  return addSilentToast(toast);
 };
 
 export const toastManager: ReturnType<typeof Toast.createToastManager> = toastManagerBase;

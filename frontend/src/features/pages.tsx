@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
-import { toastManager } from "@/components/ui/toast";
+import { addSilentToast, toastManager } from "@/components/ui/toast";
 import { AboutTab } from "@/features/about";
 import { CLISettings } from "@/features/cli-settings";
 import { api, errorText, type AppPrefs, type ServiceSettings } from "@/lib/desktop";
@@ -294,10 +294,12 @@ const ClientKeysTable: FC<{
                   <Button
                     type="button"
                     variant="outline"
+                    data-sound="none"
                     onClick={() => {
-                      void Clipboard.SetText(key).then(() => {
-                        toastManager.add({ title: t("已复制 API key"), type: "success" });
-                      }).catch(notifyError);
+                      void Clipboard.SetText(key).then(
+                        () => addSilentToast({ title: t("已复制 API key"), type: "success" }),
+                        (error: unknown) => addSilentToast({ title: errorText(error), type: "error" }),
+                      );
                     }}
                   >
                     {t("复制")}

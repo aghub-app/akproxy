@@ -10,7 +10,7 @@ import { Card, CardFrameAction, CardFrameHeader, CardFrameTitle, CardPanel } fro
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
-import { toastManager } from "@/components/ui/toast";
+import { addSilentToast } from "@/components/ui/toast";
 import { curlCommands, openaiEnv } from "@/lib/curl";
 import { highlightCommand, highlightSnippet } from "@/lib/highlight-command";
 import { isSdkId, sdkExample, sdkOptions, type SdkId } from "@/lib/sdk-examples";
@@ -23,9 +23,9 @@ import { useUIMotion } from "@/lib/ui-motion";
 async function copyText(value: string, title: string) {
   try {
     await Clipboard.SetText(value);
-    toastManager.add({ title, type: "success" });
+    addSilentToast({ title, type: "success" });
   } catch {
-    toastManager.add({ title: translate("复制失败，请重试", currentLocale()), type: "error" });
+    addSilentToast({ title: translate("复制失败，请重试", currentLocale()), type: "error" });
   }
 }
 
@@ -82,7 +82,7 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
       <CardFrameHeader className="px-4 pt-3 pb-1">
         <CardFrameTitle render={<h2 />}>{t("地址")}</CardFrameTitle>
         <CardFrameAction>
-          <Button variant="outline" size="sm" disabled={!address} onClick={() => void copyText(address, t("已复制地址"))}>{t("复制")}</Button>
+          <Button variant="outline" size="sm" data-sound="none" disabled={!address} onClick={() => void copyText(address, t("已复制地址"))}>{t("复制")}</Button>
         </CardFrameAction>
       </CardFrameHeader>
       <div className="min-w-0 flex-1 overflow-hidden">
@@ -102,7 +102,7 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
             <SelectPopup>{clientKeys.map((key, index) => <SelectItem key={key} value={String(index)}>{maskClientKey(key)}</SelectItem>)}</SelectPopup>
           </Select> : null}
           <Button type="button" variant="outline" size="sm" aria-pressed={showKey} disabled={!clientKey} onClick={() => setRevealedKey(showKey ? null : clientKey)}>{showKey ? t("隐藏密钥") : t("显示密钥")}</Button>
-          <Button variant="outline" size="sm" disabled={!clientKey} onClick={() => void copyText(clientKey, t("已复制 API key"))}>{t("复制")}</Button>
+          <Button variant="outline" size="sm" data-sound="none" disabled={!clientKey} onClick={() => void copyText(clientKey, t("已复制 API key"))}>{t("复制")}</Button>
         </CardFrameAction>
       </CardFrameHeader>
       <div className="min-w-0 flex-1 overflow-hidden">
@@ -115,7 +115,7 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
       <CardFrameHeader className="px-4 pt-3 pb-1">
         <CardFrameTitle render={<h2 />}>{t("环境变量")}</CardFrameTitle>
         <CardFrameAction>
-          <Button variant="outline" size="sm" disabled={!address || !clientKey} onClick={() => void copyText(env, t("已复制环境变量"))}>{t("复制")}</Button>
+          <Button variant="outline" size="sm" data-sound="none" disabled={!address || !clientKey} onClick={() => void copyText(env, t("已复制环境变量"))}>{t("复制")}</Button>
         </CardFrameAction>
       </CardFrameHeader>
       <div className="min-w-0 overflow-hidden">
@@ -136,7 +136,7 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
           </Select>
         </div>
         <CardFrameAction>
-          <Button variant="outline" size="sm" disabled={!address || !clientKey} onClick={() => void copyText(example, t("已复制示例"))}>{t("复制")}</Button>
+          <Button variant="outline" size="sm" data-sound="none" disabled={!address || !clientKey} onClick={() => void copyText(example, t("已复制示例"))}>{t("复制")}</Button>
         </CardFrameAction>
       </CardFrameHeader>
       <div className="min-w-0 overflow-hidden">
@@ -234,7 +234,7 @@ export const HomePage: FC = () => {
           <CardFrameHeader className="px-4 pt-3 pb-1">
             <CardFrameTitle render={<h2 />}>{t(title)}</CardFrameTitle>
             <CardFrameAction>
-              <Button variant="outline" size="sm" aria-label={t("复制{title}命令", { title: t(title) })} onClick={() => void copyText(command, t("已复制命令"))}>{t("复制")}</Button>
+              <Button variant="outline" size="sm" data-sound="none" aria-label={t("复制{title}命令", { title: t(title) })} onClick={() => void copyText(command, t("已复制命令"))}>{t("复制")}</Button>
             </CardFrameAction>
           </CardFrameHeader>
           <div className="min-w-0 overflow-hidden">
