@@ -54,6 +54,13 @@ export function AddCustomSource(apiKey: string, baseURL: string): $CancellablePr
 }
 
 /**
+ * AddTemplateSource adds a custom-page provider from a models.dev template.
+ */
+export function AddTemplateSource(templateID: string, apiKey: string): $CancellablePromise<desktop$0.APISource> {
+    return $Call.ByID(1882762971, templateID, apiKey);
+}
+
+/**
  * ApplyUpdate restarts into a downloaded release. It does not restart the proxy.
  */
 export function ApplyUpdate(): $CancellablePromise<void> {
@@ -137,6 +144,13 @@ export function Login(provider: string): $CancellablePromise<void> {
  */
 export function ProviderKeys(provider: string): $CancellablePromise<desktop$0.KeyDraft[] | null> {
     return $Call.ByID(1234357744, provider);
+}
+
+/**
+ * ProviderTemplates returns filtered proxyable models.dev templates for the Custom page.
+ */
+export function ProviderTemplates(forceRefresh: boolean): $CancellablePromise<desktop$0.ProviderTemplate[] | null> {
+    return $Call.ByID(888295879, forceRefresh);
 }
 
 /**

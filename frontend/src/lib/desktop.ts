@@ -31,12 +31,22 @@ export type Account = {
 export type APISource = {
   id: string;
   page: string;
+  templateId?: string;
   label: string;
   keyMask: string;
   baseUrl: string;
   protocol: string;
   modelCount: number;
   updatedAt: string;
+};
+
+export type ProviderTemplate = {
+  id: string;
+  name: string;
+  baseUrl: string;
+  doc?: string;
+  keyPlaceholder: string;
+  modelCount: number;
 };
 
 export type UsageWindow = {
@@ -113,6 +123,10 @@ export const api = {
   accountUsage: async (page: string) => (await app.AccountUsage(page)) ?? [],
   deleteAccount: (id: string) => app.DeleteAccount(id),
   apiSources: async (page: string) => (await app.APISources(page)) ?? [],
+  providerTemplates: async (forceRefresh = false): Promise<ProviderTemplate[]> =>
+    (await app.ProviderTemplates(forceRefresh)) ?? [],
+  addTemplateSource: (templateId: string, apiKey: string) =>
+    app.AddTemplateSource(templateId, apiKey),
   addCustomSource: (apiKey: string, baseUrl: string) => app.AddCustomSource(apiKey, baseUrl),
   addCatalogSource: (page: string, apiKey: string) => app.AddCatalogSource(page, apiKey),
   refreshAPISource: (id: string) => app.RefreshAPISource(id),

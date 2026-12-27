@@ -30,6 +30,7 @@ const (
 type APISource struct {
 	ID         string `json:"id"`
 	Page       string `json:"page"`
+	TemplateID string `json:"templateId,omitempty"`
 	Label      string `json:"label"`
 	KeyMask    string `json:"keyMask"`
 	BaseURL    string `json:"baseUrl"`
@@ -45,15 +46,16 @@ type managedConfigBinding struct {
 }
 
 type apiSourceRecord struct {
-	ID        string               `json:"id"`
-	Page      string               `json:"page"`
-	Label     string               `json:"label"`
-	APIKey    string               `json:"apiKey"`
-	BaseURL   string               `json:"baseUrl"`
-	Protocol  string               `json:"protocol"`
-	Models    []string             `json:"models"`
-	Bindings  managedConfigBinding `json:"bindings"`
-	UpdatedAt string               `json:"updatedAt"`
+	ID         string               `json:"id"`
+	Page       string               `json:"page"`
+	TemplateID string               `json:"templateId,omitempty"`
+	Label      string               `json:"label"`
+	APIKey     string               `json:"apiKey"`
+	BaseURL    string               `json:"baseUrl"`
+	Protocol   string               `json:"protocol"`
+	Models     []string             `json:"models"`
+	Bindings   managedConfigBinding `json:"bindings"`
+	UpdatedAt  string               `json:"updatedAt"`
 }
 
 type apiSourcesFile struct {
@@ -94,6 +96,7 @@ func (rec apiSourceRecord) toDTO() APISource {
 	return APISource{
 		ID:         rec.ID,
 		Page:       rec.Page,
+		TemplateID: rec.TemplateID,
 		Label:      rec.Label,
 		KeyMask:    MaskAPIKey(rec.APIKey),
 		BaseURL:    rec.BaseURL,
@@ -174,6 +177,73 @@ func newSourceID() (string, error) {
 		return "", fmt.Errorf("生成来源 ID 失败: %w", err)
 	}
 	return "src_" + hex.EncodeToString(buf), nil
+}
+
+// ProviderTemplates returns filtered proxyable models.dev provider templates for the Custom page.
+func (r *Runtime) ProviderTemplates(forceRefresh bool) ([]ProviderTemplate, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), modelsCatalogFetchTimeout)
+	defer cancel()
+	return r.catalog.Templates(ctx, forceRefresh)
+}
+
+// AddTemplateSource adds a custom-page provider from a models.dev template using probe-first with catalog fallback.
+func (r *Runtime) AddTemplateSource(templateID, apiKey string) (APISource, error) {
+	templateID = strings.TrimSpace(templateID)
+	if templateID == "" {
+		return APISource{}, fmt.Errorf("未选择提供商模板")
+	}
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		return APISource{}, fmt.Errorf("API Key 不能为空")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), modelsCatalogFetchTimeout)
+	defer cancel()
+
+	catalog, err := r.catalog.TemplateProvider(ctx, templateID, false)
+	if err != nil {
+		return APISource{}, err
+	}
+
+	probe, fallbackToCatalog, err := ProbeTemplateEndpoint(ctx, r.probeHTTPClient(), apiKey, catalog)
+	if err != nil {
+		return APISource{}, err
+	}
+
+	id, err := newSourceID()
+	if err != nil {
+		return APISource{}, err
+	}
+
+	r.sourcesMu.Lock()
+	defer r.sourcesMu.Unlock()
+	records, err := r.loadSourcesLocked()
+	if err != nil {
+		return APISource{}, err
+	}
+	for _, existing := range records {
+		if existing.Page == pageCustom && existing.TemplateID == catalog.ID && existing.APIKey == apiKey {
+			return APISource{}, fmt.Errorf("该账号已添加")
+		}
+	}
+
+	var rec apiSourceRecord
+	if fallbackToCatalog {
+		rec = buildTemplateCatalogSourceRecord(id, apiKey, catalog)
+		if err := r.applyCatalogSourceToConfig(nil, &rec, catalog); err != nil {
+			return APISource{}, err
+		}
+	} else {
+		rec = buildTemplateProbedSourceRecord(id, apiKey, catalog, probe)
+		if err := r.applySourceToConfigWithMetadata(nil, &rec, catalogModelIndex(catalog)); err != nil {
+			return APISource{}, err
+		}
+	}
+	records = append(records, rec)
+	if err := r.saveSourcesLocked(records); err != nil {
+		return APISource{}, err
+	}
+	return rec.toDTO(), nil
 }
 
 // AddCustomSource normalizes Base URL, concurrently probes OpenAI & Anthropic, and registers the models.
@@ -293,6 +363,51 @@ func (r *Runtime) RefreshAPISource(id string) (APISource, error) {
 	}
 	current := records[idx]
 	r.sourcesMu.Unlock()
+
+	if current.Page == pageCustom && current.TemplateID != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), modelsCatalogFetchTimeout)
+		defer cancel()
+		catalog, err := r.catalog.TemplateProvider(ctx, current.TemplateID, true)
+		if err != nil {
+			return APISource{}, err
+		}
+		probe, fallbackToCatalog, err := ProbeTemplateEndpoint(ctx, r.probeHTTPClient(), current.APIKey, catalog)
+		if err != nil {
+			return APISource{}, err
+		}
+		var updated apiSourceRecord
+		if fallbackToCatalog {
+			updated = buildTemplateCatalogSourceRecord(current.ID, current.APIKey, catalog)
+		} else {
+			updated = buildTemplateProbedSourceRecord(current.ID, current.APIKey, catalog, probe)
+		}
+
+		r.sourcesMu.Lock()
+		defer r.sourcesMu.Unlock()
+		records, err = r.loadSourcesLocked()
+		if err != nil {
+			return APISource{}, err
+		}
+		idx = findSourceIndex(records, id)
+		if idx < 0 {
+			return APISource{}, fmt.Errorf("来源不存在")
+		}
+		prev := records[idx]
+		if fallbackToCatalog {
+			if err := r.applyCatalogSourceToConfig(&prev, &updated, catalog); err != nil {
+				return APISource{}, err
+			}
+		} else {
+			if err := r.applySourceToConfigWithMetadata(&prev, &updated, catalogModelIndex(catalog)); err != nil {
+				return APISource{}, err
+			}
+		}
+		records[idx] = updated
+		if err := r.saveSourcesLocked(records); err != nil {
+			return APISource{}, err
+		}
+		return updated.toDTO(), nil
+	}
 
 	if current.Page == pageCustom {
 		ctx, cancel := context.WithTimeout(context.Background(), customProbeTimeout)
@@ -595,7 +710,46 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
+func templateDisplayName(catalog CatalogProvider) string {
+	if name := strings.TrimSpace(catalog.Name); name != "" {
+		return name
+	}
+	if host := hostLabel(catalog.API); host != "" {
+		return host
+	}
+	return catalog.ID
+}
+
+func catalogModelIndex(catalog CatalogProvider) map[string]CatalogModel {
+	if len(catalog.Models) == 0 {
+		return nil
+	}
+	index := make(map[string]CatalogModel, len(catalog.Models))
+	for _, m := range catalog.Models {
+		index[m.ID] = m
+	}
+	return index
+}
+
+func buildTemplateProbedSourceRecord(id, apiKey string, catalog CatalogProvider, probe CustomProbeResult) apiSourceRecord {
+	rec := buildCustomSourceRecord(id, apiKey, probe)
+	rec.TemplateID = catalog.ID
+	rec.Label = templateDisplayName(catalog)
+	return rec
+}
+
+func buildTemplateCatalogSourceRecord(id, apiKey string, catalog CatalogProvider) apiSourceRecord {
+	rec := buildCatalogSourceRecord(id, pageCustom, apiKey, catalog)
+	rec.TemplateID = catalog.ID
+	rec.Label = templateDisplayName(catalog)
+	return rec
+}
+
 func (r *Runtime) applySourceToConfig(prev, next *apiSourceRecord) error {
+	return r.applySourceToConfigWithMetadata(prev, next, nil)
+}
+
+func (r *Runtime) applySourceToConfigWithMetadata(prev, next *apiSourceRecord, metadata map[string]CatalogModel) error {
 	return r.edit(func(cfg *config.Config) error {
 		if prev != nil {
 			removeManagedConfigEntries(cfg, *prev)
@@ -608,7 +762,13 @@ func (r *Runtime) applySourceToConfig(prev, next *apiSourceRecord) error {
 				}
 				specs := make([]configModelSpec, 0, len(next.Models))
 				for _, id := range next.Models {
-					specs = append(specs, configModelSpec{Name: id, Alias: id, IsCompat: true})
+					spec := configModelSpec{Name: id, Alias: id, IsCompat: true}
+					if m, ok := metadata[id]; ok {
+						spec.DisplayName = m.Name
+						spec.MaxContextLength = m.ContextLimit
+						spec.InputModalities = slices.Clone(m.InputModalities)
+					}
+					specs = append(specs, spec)
 				}
 				if err := assignModelsJSON(&entry.Models, specs); err != nil {
 					return err
@@ -617,7 +777,13 @@ func (r *Runtime) applySourceToConfig(prev, next *apiSourceRecord) error {
 			} else {
 				models := make([]config.OpenAICompatibilityModel, 0, len(next.Models))
 				for _, id := range next.Models {
-					models = append(models, config.OpenAICompatibilityModel{Name: id, Alias: id})
+					item := config.OpenAICompatibilityModel{Name: id, Alias: id}
+					if m, ok := metadata[id]; ok {
+						item.DisplayName = m.Name
+						item.MaxContextLength = m.ContextLimit
+						item.InputModalities = slices.Clone(m.InputModalities)
+					}
+					models = append(models, item)
 				}
 				name := "akproxy-custom-" + next.ID
 				if len(next.Bindings.OpenAINames) > 0 {

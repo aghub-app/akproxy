@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,11 +16,12 @@ import (
 )
 
 const (
-	modelsDevDefaultURL          = "https://models.dev/api.json"
-	modelsCatalogCacheFilename   = "models-dev-cache.json"
-	modelsCatalogRefreshInterval = 12 * time.Hour
-	modelsCatalogFetchTimeout    = 20 * time.Second
-	modelsCatalogMaxBodyBytes    = 32 << 20
+	modelsDevDefaultURL           = "https://models.dev/api.json"
+	modelsCatalogCacheFilename    = "models-dev-cache.json"
+	modelsCatalogRefreshInterval  = 12 * time.Hour
+	modelsCatalogFetchTimeout     = 20 * time.Second
+	modelsCatalogMaxBodyBytes     = 32 << 20
+	modelsCatalogTemplatesVersion = 1
 
 	catalogProviderOpenCodeGo  = "opencode-go"
 	catalogProviderCommandCode = "commandcode"
@@ -32,6 +34,55 @@ var trackedCatalogProviders = []string{
 	catalogProviderCommandCode,
 	catalogProviderOpenAI,
 	catalogProviderAnthropic,
+}
+
+var excludedTemplateProviderIDs = map[string]bool{
+	"opencode-go":           true,
+	"commandcode":           true,
+	"github-copilot":        true,
+	"meta":                  true,
+	"kimi-code-plan-cn":     true,
+	"kimi-code-plan-global": true,
+	"openai":                true,
+	"anthropic":             true,
+	"google":                true,
+	"xai":                   true,
+}
+
+var popularTemplateOrder = []string{
+	"deepseek",
+	"openrouter",
+	"minimax",
+	"minimax-cn",
+	"minimax-coding-plan",
+	"minimax-cn-coding-plan",
+	"siliconflow",
+	"siliconflow-cn",
+	"alibaba",
+	"alibaba-cn",
+	"zhipuai",
+	"zhipuai-coding-plan",
+	"moonshotai",
+	"moonshotai-cn",
+	"volcengine",
+	"opencode",
+	"fireworks-ai",
+	"nvidia",
+	"poe",
+	"ollama-cloud",
+	"huggingface",
+	"zenmux",
+	"novita-ai",
+}
+
+// ProviderTemplate is the frontend-safe summary of a proxyable models.dev provider template.
+type ProviderTemplate struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	BaseURL        string `json:"baseUrl"`
+	Doc            string `json:"doc,omitempty"`
+	KeyPlaceholder string `json:"keyPlaceholder"`
+	ModelCount     int    `json:"modelCount"`
 }
 
 // CatalogModel is one normalized model entry from models.dev.
@@ -54,14 +105,16 @@ type CatalogProvider struct {
 	Name   string         `json:"name"`
 	API    string         `json:"api"`
 	NPM    string         `json:"npm"`
+	Env    []string       `json:"env,omitempty"`
 	Doc    string         `json:"doc,omitempty"`
 	Models []CatalogModel `json:"models"`
 }
 
-// ModelsCatalogCache is the compact on-disk cache of tracked models.dev providers.
+// ModelsCatalogCache is the compact on-disk cache of tracked and template models.dev providers.
 type ModelsCatalogCache struct {
-	FetchedAt string                     `json:"fetchedAt"`
-	Providers map[string]CatalogProvider `json:"providers"`
+	FetchedAt        string                     `json:"fetchedAt"`
+	TemplatesVersion int                        `json:"templatesVersion,omitempty"`
+	Providers        map[string]CatalogProvider `json:"providers"`
 }
 
 // ModelsCatalog manages fetching, caching, and periodic syncing of models.dev metadata.
@@ -165,12 +218,123 @@ func (c *ModelsCatalog) isStale() bool {
 func (c *ModelsCatalog) missingTrackedProviders() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+	if c.cache.TemplatesVersion < modelsCatalogTemplatesVersion {
+		return true
+	}
 	for _, providerID := range trackedCatalogProviders {
 		if p, ok := c.cache.Providers[providerID]; !ok || len(p.Models) == 0 {
 			return true
 		}
 	}
 	return false
+}
+
+// Templates returns all proxyable, non-duplicate models.dev provider templates ordered by popularity then name.
+func (c *ModelsCatalog) Templates(ctx context.Context, forceRefresh bool) ([]ProviderTemplate, error) {
+	c.loadFromDisk()
+
+	needsFetch := forceRefresh || c.isStale() || c.needsTemplateCache()
+	if needsFetch {
+		if _, err := c.Refresh(ctx); err != nil {
+			if cached := c.cachedTemplates(); len(cached) > 0 {
+				return cached, nil
+			}
+			return nil, err
+		}
+	}
+	templates := c.cachedTemplates()
+	if len(templates) == 0 {
+		if _, err := c.Refresh(ctx); err != nil {
+			return nil, err
+		}
+		templates = c.cachedTemplates()
+	}
+	return templates, nil
+}
+
+// TemplateProvider returns the full cached/refreshed CatalogProvider for a proxyable template ID.
+func (c *ModelsCatalog) TemplateProvider(ctx context.Context, templateID string, forceRefresh bool) (CatalogProvider, error) {
+	templateID = strings.TrimSpace(templateID)
+	if templateID == "" {
+		return CatalogProvider{}, fmt.Errorf("未选择提供商模板")
+	}
+	if excludedTemplateProviderIDs[templateID] {
+		return CatalogProvider{}, fmt.Errorf("不支持的提供商模板")
+	}
+	provider, err := c.Provider(ctx, templateID, forceRefresh)
+	if err != nil {
+		return CatalogProvider{}, err
+	}
+	if !isProxyableCatalogProvider(provider) {
+		return CatalogProvider{}, fmt.Errorf("该提供商模板不支持反代")
+	}
+	return provider, nil
+}
+
+func (c *ModelsCatalog) needsTemplateCache() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.cache.TemplatesVersion < modelsCatalogTemplatesVersion
+}
+
+func (c *ModelsCatalog) cachedTemplates() []ProviderTemplate {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]ProviderTemplate, 0, len(c.cache.Providers))
+	for _, p := range c.cache.Providers {
+		if !isProxyableCatalogProvider(p) {
+			continue
+		}
+		out = append(out, p.toTemplate())
+	}
+	sortProviderTemplates(out)
+	return out
+}
+
+func (p CatalogProvider) toTemplate() ProviderTemplate {
+	name := strings.TrimSpace(p.Name)
+	if name == "" {
+		name = p.ID
+	}
+	placeholder := "sk-..."
+	for _, env := range p.Env {
+		if trimmed := strings.TrimSpace(env); trimmed != "" {
+			placeholder = trimmed
+			break
+		}
+	}
+	return ProviderTemplate{
+		ID:             p.ID,
+		Name:           name,
+		BaseURL:        p.API,
+		Doc:            p.Doc,
+		KeyPlaceholder: placeholder,
+		ModelCount:     len(p.Models),
+	}
+}
+
+func sortProviderTemplates(items []ProviderTemplate) {
+	rank := make(map[string]int, len(popularTemplateOrder))
+	for i, id := range popularTemplateOrder {
+		rank[id] = i
+	}
+	slices.SortFunc(items, func(a, b ProviderTemplate) int {
+		ra, oka := rank[a.ID]
+		rb, okb := rank[b.ID]
+		if oka && okb {
+			return ra - rb
+		}
+		if oka {
+			return -1
+		}
+		if okb {
+			return 1
+		}
+		if cmp := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 }
 
 // Provider returns a provider catalog, refreshing on demand when requested or when no cache exists.
@@ -240,8 +404,9 @@ func (c *ModelsCatalog) Refresh(ctx context.Context) (ModelsCatalogCache, error)
 		return ModelsCatalogCache{}, err
 	}
 	next := ModelsCatalogCache{
-		FetchedAt: c.now().UTC().Format(time.RFC3339),
-		Providers: providers,
+		FetchedAt:        c.now().UTC().Format(time.RFC3339),
+		TemplatesVersion: modelsCatalogTemplatesVersion,
+		Providers:        providers,
 	}
 	if err := c.saveToDisk(next); err != nil {
 		return ModelsCatalogCache{}, err
@@ -307,6 +472,7 @@ type rawModelsDevProvider struct {
 	Name   string                       `json:"name"`
 	API    string                       `json:"api"`
 	NPM    string                       `json:"npm"`
+	Env    []string                     `json:"env"`
 	Doc    string                       `json:"doc"`
 	Models map[string]rawModelsDevModel `json:"models"`
 }
@@ -330,39 +496,102 @@ type rawModelsDevModel struct {
 	} `json:"provider"`
 }
 
+func isTrackedProviderID(id string) bool {
+	return slices.Contains(trackedCatalogProviders, id)
+}
+
+func isSupportedTemplateNPM(providerID, npm string) bool {
+	switch strings.ToLower(strings.TrimSpace(npm)) {
+	case "", "@ai-sdk/openai-compatible", "@ai-sdk/openai", "@ai-sdk/anthropic":
+		return true
+	case "@openrouter/ai-sdk-provider":
+		return providerID == "openrouter"
+	default:
+		return false
+	}
+}
+
+func isProxyableTemplateEndpoint(rawAPI string) bool {
+	api := strings.TrimSpace(rawAPI)
+	if api == "" || strings.ContainsAny(api, "${<>") {
+		return false
+	}
+	parsed, err := url.Parse(api)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	host := strings.TrimSpace(parsed.Host)
+	if host == "" || isLocalAddress(host) {
+		return false
+	}
+	return true
+}
+
+func isProxyableCatalogProvider(p CatalogProvider) bool {
+	if p.ID == "" || excludedTemplateProviderIDs[p.ID] || len(p.Models) == 0 {
+		return false
+	}
+	if !isSupportedTemplateNPM(p.ID, p.NPM) {
+		return false
+	}
+	return isProxyableTemplateEndpoint(p.API)
+}
+
 func parseModelsDevCatalog(data []byte) (map[string]CatalogProvider, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("解析 models.dev JSON 失败: %w", err)
 	}
 	out := make(map[string]CatalogProvider, len(trackedCatalogProviders))
-	for _, providerID := range trackedCatalogProviders {
-		chunk, ok := raw[providerID]
-		if !ok || len(chunk) == 0 {
+	for providerID, chunk := range raw {
+		if len(chunk) == 0 {
 			continue
 		}
 		var rp rawModelsDevProvider
 		if err := json.Unmarshal(chunk, &rp); err != nil {
 			continue
 		}
+		id := strings.TrimSpace(rp.ID)
+		if id == "" {
+			id = strings.TrimSpace(providerID)
+		}
+		if id == "" {
+			continue
+		}
+		tracked := isTrackedProviderID(id)
+		candidate := CatalogProvider{
+			ID:   id,
+			Name: strings.TrimSpace(rp.Name),
+			API:  strings.TrimRight(strings.TrimSpace(rp.API), "/"),
+			NPM:  strings.TrimSpace(rp.NPM),
+			Env:  cleanStringSlice(rp.Env),
+			Doc:  strings.TrimSpace(rp.Doc),
+		}
+		if !tracked && (!isSupportedTemplateNPM(id, candidate.NPM) || excludedTemplateProviderIDs[id] || !isProxyableTemplateEndpoint(candidate.API)) {
+			continue
+		}
 		models := make([]CatalogModel, 0, len(rp.Models))
 		for key, rm := range rp.Models {
-			id := strings.TrimSpace(rm.ID)
-			if id == "" {
-				id = strings.TrimSpace(key)
+			modelID := strings.TrimSpace(rm.ID)
+			if modelID == "" {
+				modelID = strings.TrimSpace(key)
 			}
-			if id == "" {
+			if modelID == "" {
 				continue
 			}
 			name := strings.TrimSpace(rm.Name)
 			if name == "" {
-				name = id
+				name = modelID
 			}
 			models = append(models, CatalogModel{
-				ID:              id,
-				Name:            name,
-				API:             strings.TrimSpace(rm.Provider.API),
-				NPM:             strings.TrimSpace(rm.Provider.NPM),
+				ID:               modelID,
+				Name:             name,
+				API:              strings.TrimSpace(rm.Provider.API),
+				NPM:              strings.TrimSpace(rm.Provider.NPM),
 				ContextLimit:     rm.Limit.Context,
 				OutputLimit:      rm.Limit.Output,
 				Reasoning:        rm.Reasoning,
@@ -377,17 +606,27 @@ func parseModelsDevCatalog(data []byte) (map[string]CatalogProvider, error) {
 		if len(models) == 0 {
 			continue
 		}
-		out[providerID] = CatalogProvider{
-			ID:     providerID,
-			Name:   strings.TrimSpace(rp.Name),
-			API:    strings.TrimRight(strings.TrimSpace(rp.API), "/"),
-			NPM:    strings.TrimSpace(rp.NPM),
-			Doc:    strings.TrimSpace(rp.Doc),
-			Models: models,
-		}
+		candidate.Models = models
+		out[id] = candidate
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("models.dev 响应中缺少可用目录数据")
 	}
 	return out, nil
+}
+
+func cleanStringSlice(items []string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if s := strings.TrimSpace(item); s != "" {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

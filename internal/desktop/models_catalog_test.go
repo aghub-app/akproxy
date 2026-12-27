@@ -137,3 +137,175 @@ func TestModelsCatalogFetchPersistAndOfflineFallback(t *testing.T) {
 		t.Fatalf("expected 3 cached models on fallback, got %d", len(fallback.Models))
 	}
 }
+
+const sampleTemplateModelsDevJSON = `{
+  "opencode-go": {
+    "id": "opencode-go",
+    "name": "OpenCode Go",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://opencode.ai/inference/go/openai/v1",
+    "models": { "m1": { "id": "m1", "name": "M1" } }
+  },
+  "commandcode": {
+    "id": "commandcode",
+    "name": "CommandCode",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.commandcode.ai/provider/v1",
+    "models": { "m1": { "id": "m1", "name": "M1" } }
+  },
+  "github-copilot": {
+    "id": "github-copilot",
+    "name": "GitHub Copilot",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.githubcopilot.com",
+    "models": { "m1": { "id": "m1", "name": "M1" } }
+  },
+  "kimi-code-plan-cn": {
+    "id": "kimi-code-plan-cn",
+    "name": "Kimi For Coding",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.kimi.com/coding/v1",
+    "models": { "m1": { "id": "m1", "name": "M1" } }
+  },
+  "meta": {
+    "id": "meta",
+    "name": "Meta",
+    "npm": "@ai-sdk/openai",
+    "api": "https://api.meta.ai/v1",
+    "models": { "m1": { "id": "m1", "name": "M1" } }
+  },
+  "amazon-bedrock": {
+    "id": "amazon-bedrock",
+    "name": "Amazon Bedrock",
+    "npm": "@ai-sdk/amazon-bedrock",
+    "models": { "m1": { "id": "m1", "name": "M1" } }
+  },
+  "cloudflare-workers-ai": {
+    "id": "cloudflare-workers-ai",
+    "name": "Cloudflare Workers AI",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+    "models": { "m1": { "id": "m1", "name": "M1" } }
+  },
+  "lmstudio": {
+    "id": "lmstudio",
+    "name": "LM Studio",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "http://127.0.0.1:1234/v1",
+    "models": { "m1": { "id": "m1", "name": "M1" } }
+  },
+  "zeta-ai": {
+    "id": "zeta-ai",
+    "name": "Zeta AI",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.zeta.example/v1",
+    "env": ["ZETA_API_KEY"],
+    "models": { "z1": { "id": "z1", "name": "Z1" } }
+  },
+  "alpha-ai": {
+    "id": "alpha-ai",
+    "name": "Alpha AI",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.alpha.example/v1",
+    "models": { "a1": { "id": "a1", "name": "A1" } }
+  },
+  "openrouter": {
+    "id": "openrouter",
+    "name": "OpenRouter",
+    "npm": "@openrouter/ai-sdk-provider",
+    "api": "https://openrouter.ai/api/v1",
+    "env": ["OPENROUTER_API_KEY"],
+    "doc": "https://openrouter.ai/docs",
+    "models": { "or-1": { "id": "or-1", "name": "OR 1" } }
+  },
+  "deepseek": {
+    "id": "deepseek",
+    "name": "DeepSeek",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.deepseek.com",
+    "env": ["DEEPSEEK_API_KEY"],
+    "doc": "https://platform.deepseek.com/api-docs",
+    "models": {
+      "deepseek-chat": {
+        "id": "deepseek-chat",
+        "name": "DeepSeek Chat",
+        "limit": { "context": 128000, "output": 8192 },
+        "modalities": { "input": ["text"] }
+      }
+    }
+  },
+  "minimax-cn": {
+    "id": "minimax-cn",
+    "name": "MiniMax (minimax.cn)",
+    "npm": "@ai-sdk/anthropic",
+    "api": "https://api.minimax.cn/anthropic/v1",
+    "env": ["MINIMAX_API_KEY"],
+    "models": {
+      "MiniMax-M2": {
+        "id": "MiniMax-M2",
+        "name": "MiniMax M2",
+        "limit": { "context": 204800, "output": 131072 }
+      }
+    }
+  },
+  "moonshotai": {
+    "id": "moonshotai",
+    "name": "Moonshot AI",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://api.moonshot.ai/v1",
+    "env": ["MOONSHOT_API_KEY"],
+    "models": { "kimi-k2": { "id": "kimi-k2", "name": "Kimi K2" } }
+  },
+  "opencode": {
+    "id": "opencode",
+    "name": "OpenCode",
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://opencode.ai/inference/openai/v1",
+    "env": ["OPENCODE_API_KEY"],
+    "models": { "oc-1": { "id": "oc-1", "name": "OC 1" } }
+  }
+}`
+
+func TestModelsCatalogTemplatesFilteringOrderingAndCacheUpgrade(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(sampleTemplateModelsDevJSON))
+	}))
+	defer srv.Close()
+
+	cachePath := filepath.Join(t.TempDir(), modelsCatalogCacheFilename)
+	now := time.Date(2026, 12, 27, 8, 30, 0, 0, time.UTC)
+
+	// Seed an older v0 cache (without templatesVersion) to verify automatic refresh upgrade.
+	oldCache := `{"fetchedAt":"2026-12-27T08:00:00Z","providers":{"opencode-go":{"id":"opencode-go","name":"OpenCode Go","api":"https://opencode.ai/inference/go/openai/v1","npm":"@ai-sdk/openai-compatible","models":[{"id":"m1","name":"M1"}]}}}`
+	if err := os.WriteFile(cachePath, []byte(oldCache), 0o600); err != nil {
+		t.Fatalf("write old cache failed: %v", err)
+	}
+
+	cat := NewModelsCatalog(cachePath)
+	cat.sourceURL = srv.URL
+	cat.client = srv.Client()
+	cat.now = func() time.Time { return now }
+
+	templates, err := cat.Templates(context.Background(), false)
+	if err != nil {
+		t.Fatalf("Templates failed: %v", err)
+	}
+
+	wantOrder := []string{"deepseek", "openrouter", "minimax-cn", "moonshotai", "opencode", "alpha-ai", "zeta-ai"}
+	if len(templates) != len(wantOrder) {
+		t.Fatalf("expected %d templates, got %d: %+v", len(wantOrder), len(templates), templates)
+	}
+	for i, wantID := range wantOrder {
+		if templates[i].ID != wantID {
+			t.Fatalf("template[%d] = %q, want %q (all=%+v)", i, templates[i].ID, wantID, templates)
+		}
+	}
+	if templates[0].KeyPlaceholder != "DEEPSEEK_API_KEY" || templates[0].Doc != "https://platform.deepseek.com/api-docs" {
+		t.Fatalf("unexpected deepseek template metadata: %+v", templates[0])
+	}
+	// alpha-ai has no env -> default placeholder "sk-..."
+	if templates[5].KeyPlaceholder != "sk-..." {
+		t.Fatalf("expected fallback placeholder sk-..., got %q", templates[5].KeyPlaceholder)
+	}
+}

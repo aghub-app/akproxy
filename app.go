@@ -229,6 +229,22 @@ func (a *App) APISources(page string) ([]desktop.APISource, error) {
 	return a.desktop.APISources(page)
 }
 
+// ProviderTemplates returns filtered proxyable models.dev templates for the Custom page.
+func (a *App) ProviderTemplates(forceRefresh bool) ([]desktop.ProviderTemplate, error) {
+	if err := a.ready(); err != nil {
+		return nil, err
+	}
+	return a.desktop.ProviderTemplates(forceRefresh)
+}
+
+// AddTemplateSource adds a custom-page provider from a models.dev template.
+func (a *App) AddTemplateSource(templateID, apiKey string) (desktop.APISource, error) {
+	if err := a.ready(); err != nil {
+		return desktop.APISource{}, err
+	}
+	return a.desktop.AddTemplateSource(templateID, apiKey)
+}
+
 // AddCustomSource probes and registers a custom OpenAI/Anthropic-compatible upstream.
 func (a *App) AddCustomSource(apiKey, baseURL string) (desktop.APISource, error) {
 	if err := a.ready(); err != nil {

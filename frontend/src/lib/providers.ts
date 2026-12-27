@@ -8,11 +8,11 @@ import GrokMono from "@lobehub/icons/es/Grok/components/Mono";
 import KimiMono from "@lobehub/icons/es/Kimi/components/Mono";
 import MetaAIColor from "@lobehub/icons/es/MetaAI/components/Color";
 import OpenCodeMono from "@lobehub/icons/es/OpenCode/components/Mono";
-import { PlugsConnectedIcon } from "@phosphor-icons/react";
+import { CubeIcon } from "@phosphor-icons/react";
 import { createElement, type FC } from "react";
 
 const CustomAPIIcon: FC<{ size?: number }> = ({ size }) =>
-  createElement(PlugsConnectedIcon, { size, weight: "duotone" });
+  createElement(CubeIcon, { size, weight: "duotone" });
 
 export const providerPages: { to: string; label: string; icon: FC<{ size?: number }> }[] = [
   { to: "/codex", label: "Codex", icon: CodexColor },

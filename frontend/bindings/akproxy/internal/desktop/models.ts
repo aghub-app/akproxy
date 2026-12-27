@@ -8,6 +8,7 @@
 export interface APISource {
     "id": string;
     "page": string;
+    "templateId"?: string;
     "label": string;
     "keyMask": string;
     "baseUrl": string;
@@ -100,6 +101,18 @@ export interface OpenAIDraft {
     "baseUrl": string;
     "apiKeys": string[] | null;
     "models": ModelDraft[] | null;
+}
+
+/**
+ * ProviderTemplate is the frontend-safe summary of a proxyable models.dev provider template.
+ */
+export interface ProviderTemplate {
+    "id": string;
+    "name": string;
+    "baseUrl": string;
+    "doc"?: string;
+    "keyPlaceholder": string;
+    "modelCount": number;
 }
 
 /**

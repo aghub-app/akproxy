@@ -261,3 +261,128 @@ func TestOpenCodeGoAndCommandCodeUsageParsingAndIsolation(t *testing.T) {
 		t.Fatalf("expected error on failed account, got none: %+v", failUsage)
 	}
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestAddAndRefreshTemplateSourceProbeAndCatalogFallback(t *testing.T) {
+	catalogSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(sampleTemplateModelsDevJSON))
+	}))
+	defer catalogSrv.Close()
+
+	rt := newTestRuntimeWithCatalog(t, catalogSrv)
+	var deepSeekProbedModels []string
+	deepSeekProbedModels = []string{"deepseek-chat", "deepseek-reasoner"}
+
+	rt.httpClient = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch req.URL.Host {
+			case "api.deepseek.com":
+				auth := req.Header.Get("Authorization")
+				if auth != "Bearer ds-valid-key-123456" && auth != "Bearer ds-second-key-987654" {
+					rec.WriteHeader(http.StatusUnauthorized)
+				} else if req.URL.Path == "/v1/models" || req.URL.Path == "/models" {
+					var items []string
+					for _, m := range deepSeekProbedModels {
+						items = append(items, `{"id":"`+m+`"}`)
+					}
+					rec.WriteHeader(http.StatusOK)
+					_, _ = rec.WriteString(`{"data":[` + strings.Join(items, ",") + `]}`)
+				} else {
+					rec.WriteHeader(http.StatusNotFound)
+				}
+			case "api.minimax.cn":
+				// Simulate an Anthropic-only upstream that does not expose /v1/models (returns 404).
+				rec.WriteHeader(http.StatusNotFound)
+			case "api.alpha.example":
+				// Simulate completely unreachable host.
+				return nil, http.ErrHandlerTimeout
+			default:
+				rec.WriteHeader(http.StatusNotFound)
+			}
+			return rec.Result(), nil
+		}),
+	}
+
+	// 1. 401 auth failure must be rejected (no silent fallback).
+	if _, err := rt.AddTemplateSource("deepseek", "ds-bad-key"); err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatalf("expected 401 error for bad DeepSeek key, got %v", err)
+	}
+
+	// 2. Unreachable host must be rejected (no silent fallback).
+	if _, err := rt.AddTemplateSource("alpha-ai", "alpha-key-123456"); err == nil {
+		t.Fatalf("expected unreachable error for alpha-ai, got nil")
+	}
+
+	// 3. Probe succeeds -> uses probed models and enriches metadata from models.dev.
+	dsDTO, err := rt.AddTemplateSource("deepseek", "ds-valid-key-123456")
+	if err != nil {
+		t.Fatalf("AddTemplateSource(deepseek) failed: %v", err)
+	}
+	if dsDTO.Label != "DeepSeek" || dsDTO.TemplateID != "deepseek" || dsDTO.ModelCount != 2 {
+		t.Fatalf("unexpected DeepSeek DTO: %+v", dsDTO)
+	}
+
+	// Duplicate same template + same key rejected; different key allowed.
+	if _, err := rt.AddTemplateSource("deepseek", "ds-valid-key-123456"); err == nil {
+		t.Fatalf("expected duplicate rejection for same template + key")
+	}
+	dsDTO2, err := rt.AddTemplateSource("deepseek", "ds-second-key-987654")
+	if err != nil {
+		t.Fatalf("expected second key for same template to succeed, got %v", err)
+	}
+
+	cfg, err := loadConfig(rt.paths.Config)
+	if err != nil {
+		t.Fatalf("loadConfig failed: %v", err)
+	}
+	var foundEnriched bool
+	for _, entry := range cfg.OpenAICompatibility {
+		for _, m := range entry.Models {
+			if m.Name == "deepseek-chat" && m.DisplayName == "DeepSeek Chat" && m.MaxContextLength == 128000 {
+				foundEnriched = true
+			}
+		}
+	}
+	if !foundEnriched {
+		t.Fatalf("expected deepseek-chat metadata enriched from models.dev, got %+v", cfg.OpenAICompatibility)
+	}
+
+	// 4. Server responds 404 on /models -> falls back to models.dev Anthropic catalog.
+	mmDTO, err := rt.AddTemplateSource("minimax-cn", "mm-valid-key-123456")
+	if err != nil {
+		t.Fatalf("AddTemplateSource(minimax-cn) fallback failed: %v", err)
+	}
+	if mmDTO.Label != "MiniMax (minimax.cn)" || mmDTO.Protocol != protocolAnthropic || mmDTO.ModelCount != 1 {
+		t.Fatalf("unexpected MiniMax DTO: %+v", mmDTO)
+	}
+	cfg, err = loadConfig(rt.paths.Config)
+	if err != nil {
+		t.Fatalf("loadConfig after minimax failed: %v", err)
+	}
+	if len(cfg.ClaudeKey) != 1 || cfg.ClaudeKey[0].BaseURL != "https://api.minimax.cn/anthropic" {
+		t.Fatalf("expected stripped /v1 ClaudeKey base URL, got %+v", cfg.ClaudeKey)
+	}
+
+	// 5. Refresh template card updates models cleanly.
+	deepSeekProbedModels = []string{"deepseek-chat"}
+	refreshed, err := rt.RefreshAPISource(dsDTO.ID)
+	if err != nil {
+		t.Fatalf("RefreshAPISource(deepseek) failed: %v", err)
+	}
+	if refreshed.ModelCount != 1 || refreshed.Label != "DeepSeek" {
+		t.Fatalf("unexpected refreshed DeepSeek DTO: %+v", refreshed)
+	}
+
+	// Cleanup both cards.
+	for _, id := range []string{dsDTO.ID, dsDTO2.ID, mmDTO.ID} {
+		if err := rt.DeleteAPISource(id); err != nil {
+			t.Fatalf("DeleteAPISource(%s) failed: %v", id, err)
+		}
+	}
+}

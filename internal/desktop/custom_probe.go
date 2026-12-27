@@ -179,13 +179,54 @@ type probeAttempt struct {
 
 // ProbeCustomEndpoint concurrently probes OpenAI and Anthropic formats and picks the best result.
 func ProbeCustomEndpoint(ctx context.Context, client *http.Client, apiKey, rawBaseURL string) (CustomProbeResult, error) {
+	result, _, err := probeEndpointInternal(ctx, client, apiKey, rawBaseURL, false)
+	if err != nil {
+		return CustomProbeResult{}, err
+	}
+	return result, nil
+}
+
+// ProbeTemplateEndpoint probes a models.dev template endpoint first.
+// On 401/403 or unreachable host it returns an error; if the server responded with HTTP
+// but does not expose a compatible /models list, it returns fallbackToCatalog=true.
+func ProbeTemplateEndpoint(ctx context.Context, client *http.Client, apiKey string, catalog CatalogProvider) (CustomProbeResult, bool, error) {
+	hintAnthropic := strings.Contains(strings.ToLower(strings.TrimSpace(catalog.NPM)), "anthropic")
+	result, attempts, err := probeEndpointInternal(ctx, client, apiKey, catalog.API, hintAnthropic)
+	if err == nil {
+		return result, false, nil
+	}
+	if len(attempts) == 0 {
+		return CustomProbeResult{}, false, err
+	}
+	for _, a := range attempts {
+		if a.statusCode == http.StatusUnauthorized || a.statusCode == http.StatusForbidden {
+			return CustomProbeResult{}, false, fmt.Errorf("API Key 无效或无权限（HTTP %d）", a.statusCode)
+		}
+	}
+	hasHTTP := false
+	for _, a := range attempts {
+		if a.statusCode > 0 {
+			hasHTTP = true
+			break
+		}
+	}
+	if !hasHTTP {
+		return CustomProbeResult{}, false, fmt.Errorf("无法连接到目标地址，请检查 Base URL 与网络")
+	}
+	return CustomProbeResult{}, true, nil
+}
+
+func probeEndpointInternal(ctx context.Context, client *http.Client, apiKey, rawBaseURL string, forceHintAnthropic bool) (CustomProbeResult, []probeAttempt, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		return CustomProbeResult{}, fmt.Errorf("API Key 不能为空")
+		return CustomProbeResult{}, nil, fmt.Errorf("API Key 不能为空")
 	}
 	norm, err := NormalizeCustomBaseURL(rawBaseURL)
 	if err != nil {
-		return CustomProbeResult{}, err
+		return CustomProbeResult{}, nil, err
+	}
+	if forceHintAnthropic {
+		norm.HintAnthropic = true
 	}
 	if client == nil {
 		client = &http.Client{Timeout: customProbeTimeout}
@@ -228,36 +269,38 @@ func ProbeCustomEndpoint(ctx context.Context, client *http.Client, apiKey, rawBa
 		bestAnthropic = &anthropicRes
 	}
 
+	attempts := append(openAIResults, anthropicRes)
+
 	if bestOpenAI != nil && bestAnthropic != nil {
 		if norm.HintAnthropic {
 			return CustomProbeResult{
 				Protocol: protocolAnthropic,
 				BaseURL:  bestAnthropic.baseURL,
 				Models:   bestAnthropic.models,
-			}, nil
+			}, attempts, nil
 		}
 		return CustomProbeResult{
 			Protocol: protocolOpenAI,
 			BaseURL:  bestOpenAI.baseURL,
 			Models:   bestOpenAI.models,
-		}, nil
+		}, attempts, nil
 	}
 	if bestOpenAI != nil {
 		return CustomProbeResult{
 			Protocol: protocolOpenAI,
 			BaseURL:  bestOpenAI.baseURL,
 			Models:   bestOpenAI.models,
-		}, nil
+		}, attempts, nil
 	}
 	if bestAnthropic != nil {
 		return CustomProbeResult{
 			Protocol: protocolAnthropic,
 			BaseURL:  bestAnthropic.baseURL,
 			Models:   bestAnthropic.models,
-		}, nil
+		}, attempts, nil
 	}
 
-	return CustomProbeResult{}, summarizeProbeFailure(append(openAIResults, anthropicRes))
+	return CustomProbeResult{}, attempts, summarizeProbeFailure(attempts)
 }
 
 func probeOpenAIModels(ctx context.Context, client *http.Client, baseURL, apiKey string) probeAttempt {

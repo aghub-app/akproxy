@@ -11,6 +11,7 @@ export type {
     KeyDraft,
     ModelDraft,
     OpenAIDraft,
+    ProviderTemplate,
     ServiceSettings,
     Status,
     UsageExtra,
