@@ -295,7 +295,10 @@ body {
   .source-list .card-title > svg { flex-shrink: 0; }
   .source-list .source-meta { padding-inline-start: 28px; }
   .source-list { row-gap: 4px; margin-inline: -16px; }
+  /* One sticky PageHeader. The browser test checks this against its rendered height. */
+  .source-list > li { scroll-margin-block-start: 64px; }
   .source-open { @apply absolute inset-0 cursor-pointer rounded-[inherit]; }
+  .source-open:focus-visible { outline-offset: -4px; }
   .source-open:hover { background: var(--taste-panel); }
   .source-open:active { background: var(--taste-selected); }
   .source-list .card-head { position: relative; padding-block: 12px; pointer-events: none; }

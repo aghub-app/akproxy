@@ -24,8 +24,31 @@ async function checkCanvas(browser) {
   page.on("pageerror", error => issues.push(`canvas: ${error}`));
   await page.route(/^https?:/, route => route.abort());
   await page.goto(url);
-  await page.waitForFunction(() => document.querySelectorAll(".tc-item").length === 12);
+  await page.waitForFunction(() => document.querySelectorAll(".tc-item").length === 13);
+  assert.equal(await page.locator("template[data-name^=Application]").getAttribute("id"), "provider");
   await page.goto(url + "?solo=provider");
+  const detail = page.getByRole("dialog", {name: "Meridian"});
+  assert.deepEqual(await detail.locator("dd").allTextContents(),
+    ["https://meridian.example.test/v1", "demo…4100", "2026年10月10日 16:00"]);
+  const toggle = detail.getByRole("button", {name: "3 个模型"});
+  const list = detail.locator("#models");
+  assert.equal(await toggle.getAttribute("aria-controls"), "models");
+  assert.ok(await list.isHidden());
+  await page.keyboard.press("Tab");
+  assert.ok(await toggle.evaluate(el => el.matches(":focus-visible")));
+  await page.keyboard.press("Enter");
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  assert.deepEqual(await list.locator("li:visible").allTextContents(),
+    ["meridian-chat", "meridian-reason", "meridian-mini"]);
+  await page.keyboard.press("Space");
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.ok(await list.isHidden());
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Escape");
+  assert.ok(await detail.isHidden());
+  await page.keyboard.press("Enter");
+  assert.ok(await detail.isVisible() && await list.isHidden());
+  await page.goto(url + "?solo=subscription");
   const pin = page.locator("[aria-pressed]");
   await pin.click();
   assert.equal(await pin.innerText(), "已固定");
@@ -39,6 +62,45 @@ async function checkCanvas(browser) {
   assert.equal(await page.locator(".stage").evaluate(el => getComputedStyle(el).animationName), "fade");
   console.log(browser.browserType().name(), "offline canvas and interactions passed");
   await page.close();
+}
+
+// Use a viewport screenshot: locator screenshots scroll the target into view and
+// could hide a regression. Check the actual ink on every side, including the top.
+async function checkSourceFocus(page, trigger) {
+  assert.ok(await trigger.evaluate(el => el.matches(":focus-visible")));
+  const screenshot = await page.screenshot();
+  const failures = await trigger.evaluate(async (el, png) => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + png;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const style = getComputedStyle(el);
+    const ink = style.outlineColor.match(/\d+/g).map(Number);
+    const offset = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) / 2;
+    const r = el.getBoundingClientRect();
+    const header = document.querySelector("main .page-header").getBoundingClientRect();
+    const viewport = el.closest("[data-slot=scroll-area-viewport]").getBoundingClientRect();
+    const errors = [];
+    if (r.top < header.bottom || r.bottom > viewport.bottom) errors.push("row obscured");
+    function sample(x, y) {
+      const pixel = ctx.getImageData(Math.floor(x), Math.floor(y), 1, 1).data;
+      if (ink.some((channel, i) => Math.abs(pixel[i] - channel) > 8)) errors.push([x, y, ...pixel]);
+    }
+    for (const fraction of [0.25, 0.5, 0.75]) {
+      const x = r.left + r.width * fraction;
+      const y = r.top + r.height * fraction;
+      sample(x, r.top - offset);
+      sample(x, r.bottom + offset);
+      sample(r.left - offset, y);
+      sample(r.right + offset, y);
+    }
+    return errors;
+  }, screenshot.toString("base64"));
+  assert.deepEqual(failures, [], "Source focus ring clipped or obscured: " + JSON.stringify(failures));
 }
 
 async function check(browser, locale, colorScheme) {
@@ -110,7 +172,10 @@ async function check(browser, locale, colorScheme) {
         if (el.scrollWidth > el.clientWidth + 1) errors.push("overflow "+el.className.slice(0,20));
       }
       const content = visible("main .page-header + *:not([hidden])")[0];
-      if (content) near(box(content).top,document.querySelectorAll("main .page-row").length === 2 ? 165 : 113,"body");
+      if (content) {
+        const scroll = content.closest("[data-slot=scroll-area-viewport]").scrollTop;
+        near(box(content).top + scroll, document.querySelectorAll("main .page-row").length === 2 ? 165 : 113, "body");
+      }
       return errors;
     });
     assert.deepEqual(failures, []);
@@ -173,6 +238,38 @@ async function check(browser, locale, colorScheme) {
   await scene("key", "dense", "opencode-go", ".card-title", async () => {
     assert.equal(await find(".card-surface").count(),1);
   });
+  await scene("source-focus", "dense", "custom", ".source-open", async () => {
+    const first = find(".source-open").first();
+    const nextRow = find(".source-open").nth(2);
+    const header = await find("main .page-header").boundingBox();
+    assert.equal(await first.evaluate(el => parseFloat(getComputedStyle(el.closest("li")).scrollMarginTop)), header.height);
+    assert.equal((await first.boundingBox()).y, 113);
+    assert.ok(Math.abs((await nextRow.boundingBox()).y - 183) < 0.5);
+    await find("input[type=search]").click();
+    await key("Tab");
+    await checkSourceFocus(page, first);
+
+    // The number of intervening tab stops differs on macOS WebKit and Chromium.
+    const previousMenu = find(".source-list [aria-haspopup=menu]").nth(1);
+    for (let i = 0; i < 7 && !await previousMenu.evaluate(el => el === document.activeElement); i++) {
+      await key("Tab");
+    }
+    assert.ok(await previousMenu.evaluate(el => el === document.activeElement));
+    for (const direction of ["Tab", "Shift+Tab"]) {
+      if (direction === "Shift+Tab") await key("Tab");
+      await viewport.evaluate(el => el.scrollTop = 108);
+      assert.ok((await nextRow.boundingBox()).y < header.y + header.height);
+      await key(direction);
+      await checkSourceFocus(page, nextRow);
+    }
+    const scroll = await viewport.evaluate(el => el.scrollTop);
+    await key("Enter");
+    await find("[role=dialog] [aria-expanded]").waitFor();
+    await key("Escape");
+    await find("[role=dialog]").waitFor({state: "hidden"});
+    await checkSourceFocus(page, nextRow);
+    assert.equal(await viewport.evaluate(el => el.scrollTop), scroll);
+  });
   await scene("dense", "dense", "custom", ".source-open", async () => {
     assert.equal(await find(".source-open").count(),30);
     assert.equal((await find(".source-list .card-title > svg").nth(2).boundingBox()).width,20);
@@ -184,7 +281,7 @@ async function check(browser, locale, colorScheme) {
     await trigger.waitFor();
     assert.equal(await trigger.count(),1);
     await key("Tab");
-    await trigger.focus();
+    await checkSourceFocus(page, trigger);
     await key("Enter");
     const dialog = find("[role=dialog]");
     await dialog.waitFor();
@@ -192,7 +289,7 @@ async function check(browser, locale, colorScheme) {
     assert.equal(await dialog.locator("li").count(),3);
     await key("Escape");
     await dialog.waitFor({state:"hidden"});
-    await page.waitForFunction(() => document.activeElement.matches(".source-open"));
+    await checkSourceFocus(page, trigger);
   });
   await scene("private", "private", "custom?source=src2", ".source-open", async () => {
     await find(".source-open").click();

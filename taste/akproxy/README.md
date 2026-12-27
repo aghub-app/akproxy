@@ -1,6 +1,9 @@
 # akproxy 桌面 Taste
 
-保留整个目录，直接用浏览器打开 `index.html`。按 `1` 看全图，按 `0` 回到原大，拖动空白处平移。地址后加 `?solo=provider` 可单看供应商详情。画布使用虚构数据，所有交互都在本页完成。
+保留整个目录，直接用浏览器打开 `index.html`。按 `1` 看全图，按 `0` 回到原大，拖动空白处平移。画布使用虚构数据，所有交互都在本页完成。
+
+- `?solo=provider` 单看 Application 样本。Meridian 的只读详情展示上游地址、脱敏 Key 与更新时间。用 Tab 聚焦模型数，按 Enter 或空格展开、收起模型清单。按 Esc 关闭，再次打开时清单默认收起。
+- `?solo=subscription` 单看原来的 Atlas 订阅详情，在这里可以试用固定到侧栏、刷新额度和账号菜单。
 
 ## 新页面
 
@@ -20,6 +23,6 @@ pnpm --dir frontend run test:taste
 
 ## 样本来源
 
-参照 `2703feb` 的桌面渲染，按相同窗口和演示数据与 `a74b1e5` 对照。旧版空态中心比内容区中心高 32 px，账号名 16/22，接入标题 14/20。统一后的标题尺度、颜色和卡片几何见画布。Atlas 是将这套规则用于新详情的虚构供应商。
+参照 `2703feb` 的桌面渲染，按相同窗口和演示数据与 `a74b1e5` 对照。旧版空态中心比内容区中心高 32 px，账号名 16/22，接入标题 14/20。统一后的标题尺度、颜色和卡片几何见画布。旧版没有 API 供应商详情，画布把上述规则用于[现有详情的字段与交互](../../frontend/src/features/source-details.tsx)。
 
 画布运行时取自 [extract-taste](https://github.com/ibelick/skills/tree/301548b627b2415413756e85203f1cd1d47b77b4/skills/extract-taste)，保留 [MIT 许可](LICENSE)。离线副本来自应用依赖，分别遵循 [Inter OFL](Inter-OFL.txt) 与 [Geist OFL](Geist-OFL.txt)。不随仓库分发页面截图。
