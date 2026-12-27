@@ -51,7 +51,7 @@ const HomeStopped: FC<HomeEntrance> = ({ enter, transition }) => {
     <motion.div className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "none" }} transition={transition}>
       <Empty>
         <EmptyHeader className="relative">
-          <EmptyMedia><PlayIcon size={40} weight="duotone" /></EmptyMedia>
+          <EmptyMedia><PlayIcon weight="duotone" /></EmptyMedia>
           <EmptyTitle>{t("启动服务")}</EmptyTitle>
           <EmptyDescription>
             {t("服务这会儿还停着。去窗口右上角点一下，它就在这台机器上跑起来。")}
@@ -79,20 +79,20 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
   const sdkOption = sdkOptions.find((item) => item.id === sdk) ?? sdkOptions[0];
   const example = sdkExample(sdkOption.id, address, clientKey || "<API_KEY>");
   const visibleExample = sdkExample(sdkOption.id, address, visibleKey);
-  return <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+  return <div className="connect-grid">
     <Card>
       <CardHeader>
         <CardTitle render={<h2 />}>{t("地址")}</CardTitle>
         <CardAction>
-          <Button variant="outline" size="sm" data-sound="none" disabled={!address} onClick={() => void copyText(address, t("已复制地址"))}>{t("复制")}</Button>
+          <Button variant="ghost" size="sm" data-sound="none" disabled={!address} onClick={() => void copyText(address, t("已复制地址"))}>{t("复制")}</Button>
         </CardAction>
       </CardHeader>
-      <CardPanel className="font-mono text-sm"><p className="truncate">{address || t("还没有地址")}</p></CardPanel>
+      <CardPanel className="code-value"><p className="truncate">{address || t("还没有地址")}</p></CardPanel>
     </Card>
     <Card>
       <CardHeader>
         <CardTitle render={<h2 />}>{t("密钥")}</CardTitle>
-        <CardAction className="gap-2">
+        <CardAction>
           {clientKeys.length > 1 ? <Select value={String(clientKeys.indexOf(clientKey))} onValueChange={(index) => {
             if (typeof index !== "string") return;
             const key = clientKeys[Number(index)];
@@ -101,24 +101,24 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
             <SelectTrigger size="sm" className="w-52" aria-label={t("选择客户端密钥")}><SelectValue>{maskClientKey(clientKey)}</SelectValue></SelectTrigger>
             <SelectPopup>{clientKeys.map((key, index) => <SelectItem key={key} value={String(index)}>{maskClientKey(key)}</SelectItem>)}</SelectPopup>
           </Select> : null}
-          <Button type="button" variant="outline" size="sm" aria-pressed={showKey} disabled={!clientKey} onClick={() => setRevealedKey(showKey ? null : clientKey)}>{showKey ? t("隐藏密钥") : t("显示密钥")}</Button>
-          <Button variant="outline" size="sm" data-sound="none" disabled={!clientKey} onClick={() => void copyText(clientKey, t("已复制 API key"))}>{t("复制")}</Button>
+          <Button type="button" variant="ghost" size="sm" aria-pressed={showKey} disabled={!clientKey} onClick={() => setRevealedKey(showKey ? null : clientKey)}>{showKey ? t("隐藏密钥") : t("显示密钥")}</Button>
+          <Button variant="ghost" size="sm" data-sound="none" disabled={!clientKey} onClick={() => void copyText(clientKey, t("已复制 API key"))}>{t("复制")}</Button>
         </CardAction>
       </CardHeader>
-      <CardPanel className="font-mono text-sm">
+      <CardPanel className="code-value">
         <span className="wrap-anywhere">{visibleKey}</span>
       </CardPanel>
     </Card>
-    <Card className="md:col-span-2">
+    <Card className="col-span-2">
       <CardHeader>
         <CardTitle render={<h2 />}>{t("环境变量")}</CardTitle>
         <CardAction>
-          <Button variant="outline" size="sm" data-sound="none" disabled={!address || !clientKey} onClick={() => void copyText(env, t("已复制环境变量"))}>{t("复制")}</Button>
+          <Button variant="ghost" size="sm" data-sound="none" disabled={!address || !clientKey} onClick={() => void copyText(env, t("已复制环境变量"))}>{t("复制")}</Button>
         </CardAction>
       </CardHeader>
-      <CardPanel><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightCommand(visibleEnv) }} /></pre></CardPanel>
+      <CardPanel><pre className="sh-code code-block"><code dangerouslySetInnerHTML={{ __html: highlightCommand(visibleEnv) }} /></pre></CardPanel>
     </Card>
-    <Card className="md:col-span-2">
+    <Card className="col-span-2">
       <CardHeader>
         <div className="flex min-w-0 items-center gap-3">
           <CardTitle render={<h2 />}>SDK</CardTitle>
@@ -132,10 +132,10 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
           </Select>
         </div>
         <CardAction>
-          <Button variant="outline" size="sm" data-sound="none" disabled={!address || !clientKey} onClick={() => void copyText(example, t("已复制示例"))}>{t("复制")}</Button>
+          <Button variant="ghost" size="sm" data-sound="none" disabled={!address || !clientKey} onClick={() => void copyText(example, t("已复制示例"))}>{t("复制")}</Button>
         </CardAction>
       </CardHeader>
-      <CardPanel><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightSnippet(visibleExample, sdkOption.lang) }} /></pre></CardPanel>
+      <CardPanel><pre className="sh-code code-block"><code dangerouslySetInnerHTML={{ __html: highlightSnippet(visibleExample, sdkOption.lang) }} /></pre></CardPanel>
     </Card>
   </div>;
 };
@@ -169,10 +169,10 @@ export const HomePage: FC = () => {
     return <motion.section className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "none" }} transition={transition}>
       <Empty>
         <EmptyHeader>
-          <EmptyMedia><PlugsConnectedIcon size={40} weight="duotone" /></EmptyMedia>
+          <EmptyMedia><PlugsConnectedIcon weight="duotone" /></EmptyMedia>
           <EmptyTitle>{t("接入提供商")}</EmptyTitle>
         </EmptyHeader>
-        <div className="flex min-w-36 flex-col gap-2">
+        <div className="empty-actions">
           <Link to="/subscriptions" viewTransition className={buttonVariants()}>{t("添加订阅")}</Link>
           <Link to="/custom" viewTransition className={buttonVariants({ variant: "outline" })}>{t("接入 API")}</Link>
         </div>
@@ -225,10 +225,10 @@ export const HomePage: FC = () => {
           <CardHeader>
             <CardTitle render={<h2 />}>{t(title)}</CardTitle>
             <CardAction>
-              <Button variant="outline" size="sm" data-sound="none" aria-label={t("复制{title}命令", { title: t(title) })} onClick={() => void copyText(command, t("已复制命令"))}>{t("复制")}</Button>
+              <Button variant="ghost" size="sm" data-sound="none" aria-label={t("复制{title}命令", { title: t(title) })} onClick={() => void copyText(command, t("已复制命令"))}>{t("复制")}</Button>
             </CardAction>
           </CardHeader>
-          <CardPanel><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightCommand(displayed[index].command) }} /></pre></CardPanel>
+          <CardPanel><pre className="sh-code code-block"><code dangerouslySetInnerHTML={{ __html: highlightCommand(displayed[index].command) }} /></pre></CardPanel>
         </Card>)}
       </TabsPanel>
     </Tabs>

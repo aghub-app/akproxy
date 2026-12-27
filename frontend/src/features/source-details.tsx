@@ -35,18 +35,18 @@ export function SourceDetails({ source, livestream }: { source: APISource; lives
           <span className="min-w-0 wrap-anywhere">{maskAccountLabel(current.label, livestream) || t("API 来源")}</span>
         </DialogTitle>
       </DialogHeader>
-      <div className="min-h-0 overflow-y-auto px-6 pb-6 text-sm">
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-6 gap-y-3">
+      <div className="dialog-body body-copy min-h-0 overflow-y-auto">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-6 gap-y-4">
           {current.baseUrl && (
             <>
               <dt className="text-muted-foreground">{t("上游地址")}</dt>
-              <dd className="select-text break-all font-mono text-sm">{current.baseUrl}</dd>
+              <dd className="select-text break-all code-value">{current.baseUrl}</dd>
             </>
           )}
           {current.keyMask && (
             <>
               <dt className="text-muted-foreground">API Key</dt>
-              <dd className="font-mono text-sm">{sourceKeyLabel(current.keyMask, livestream)}</dd>
+              <dd className="code-value">{sourceKeyLabel(current.keyMask, livestream)}</dd>
             </>
           )}
           {Number.isFinite(updated) && (
@@ -84,7 +84,7 @@ export function SourceDetails({ source, livestream }: { source: APISource; lives
         </div>
         {expanded && models.length > 0 && (
           <ul id={listId} tabIndex={0} aria-label={t("已同步的模型")}
-            className="mt-2 max-h-56 select-text space-y-1.5 overflow-y-auto overscroll-contain rounded-lg bg-muted/60 p-3 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            className="focus-outline code-value mt-2 max-h-56 select-text space-y-1.5 overflow-y-auto overscroll-contain ps-3">
             {models.map((id) => <li key={id} className="break-all">{maskAccountLabel(id, livestream)}</li>)}
           </ul>
         )}

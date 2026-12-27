@@ -106,18 +106,18 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
   const { t, locale } = usePresentation();
   if (!usage) {
     if (loading) {
-      return <p className="px-4 pb-4 text-muted-foreground text-xs">{t("正在读取额度…")}</p>;
+      return <p className="card-body text-muted-foreground text-xs">{t("正在读取额度…")}</p>;
     }
     if (failed) {
-      return <p className="px-4 pb-4 text-muted-foreground text-xs">{t("额度暂时读不到")}</p>;
+      return <p className="card-body text-muted-foreground text-xs">{t("额度暂时读不到")}</p>;
     }
     return null;
   }
   if (usage.error && !(usage.windows && usage.windows.length > 0) && !usage.extra && usage.resetCredits == null) {
-    return <p className="px-4 pb-4 text-muted-foreground text-xs">{localizeErrorMessage(usage.error, locale)}</p>;
+    return <p className="card-body text-muted-foreground text-xs">{localizeErrorMessage(usage.error, locale)}</p>;
   }
   return (
-    <div className="flex flex-1 flex-col gap-4 px-4 pb-4">
+    <div className="flex flex-1 flex-col gap-4 card-body">
       {usage.error ? <p className="text-xs text-muted-foreground">{localizeErrorMessage(usage.error, locale)}</p> : null}
       {!usage.error && !usage.windows?.length ? (
         <p className="text-xs text-muted-foreground">{usage.plan === "免费版" ? t("没有 5 小时和每周额度。") : t("暂无额度窗口")}</p>
@@ -132,7 +132,7 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
         return (
           <div className="flex flex-col gap-2" key={window.kind}>
             <div className="flex items-center justify-between gap-2">
-              <span className="shrink-0 text-sm font-medium">{label}</span>
+              <span className="field-label shrink-0">{label}</span>
               {pace.label ? <span className={`text-right text-xs ${pace.tone === "danger" ? "text-destructive-foreground" : "text-muted-foreground"}`}>{pace.label}</span> : null}
             </div>
             <Progress aria-label={t("{label}额度", { label })} value={options.usagePercentMode === "used" ? window.used : 100 - window.used}>
@@ -167,7 +167,7 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
 };
 
 export const Badge: FC<{ children: ReactNode }> = ({ children }) => (
-  <span className="max-w-1/2 shrink-0 rounded-sm bg-muted px-1.5 text-xs leading-4 font-normal wrap-anywhere text-muted-foreground">
+  <span className="caption soft ms-auto max-w-1/2 shrink-0 wrap-anywhere">
     {children}
   </span>
 );
@@ -308,7 +308,7 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
       ) : null}
       {hasSessionLimit && usageEnabled ? (
         <Button
-          variant="outline"
+          variant="ghost"
           loading={refresh.isPending}
           onClick={() => refresh.mutate()}
         >
@@ -334,8 +334,8 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
               ? t("验证码已复制。打开浏览器后，如需输入验证码，可直接粘贴。")
               : deviceCopied === false ? t("自动复制失败，请手动复制") : t("正在复制验证码…")}</DialogDescription>
           </DialogHeader>
-          <div className="px-6 pb-6">
-            <code className="block rounded-lg bg-muted px-4 py-3 text-center text-xl tracking-widest select-all">{deviceCode?.code}</code>
+          <div className="dialog-body">
+            <code className="device-code">{deviceCode?.code}</code>
           </div>
           <DialogFooter>
             <Button variant="outline" data-sound="none" onClick={() => {
@@ -436,7 +436,7 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
                   </CardAction>
                 </CardHeader>
                 {running && account.needsReauthorization ? (
-                  <div className="flex flex-col items-start gap-2 px-4 pb-4">
+                  <div className="flex flex-col items-start gap-2 card-body">
                     <p className="text-sm text-destructive-foreground" role="alert">{t("账号需要重新授权")}</p>
                     <Button size="sm" disabled={loginActive} onClick={() => void login(account.id, true)}>
                       {t("重新授权")}

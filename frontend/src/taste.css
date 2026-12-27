@@ -1,0 +1,160 @@
+/* Shared by the renderer and the offline specimens. See tests/taste.mjs. */
+:root {
+  --taste-ground: #fff;
+  --taste-ink: #262626;
+  --taste-soft: #686868;
+  --taste-panel: #f7f7f7;
+  --taste-selected: #ededed;
+  --taste-edge: rgb(0 0 0 / 12%);
+  --taste-sans: "Inter Variable", system-ui, sans-serif;
+  --taste-mono: "Geist Mono", monospace;
+  --taste-radius: 10px;
+  --taste-control: 32px;
+  --taste-compact: 28px;
+  --taste-ease: cubic-bezier(.23, 1, .32, 1);
+}
+.dark {
+  --taste-ground: #0f0f0f;
+  --taste-ink: #f5f5f5;
+  --taste-soft: #aaa;
+  --taste-panel: #1b1b1b;
+  --taste-selected: #2a2a2a;
+  --taste-edge: rgb(255 255 255 / 16%);
+}
+
+.page-title, .section-title, .card-title {
+  font-family: var(--taste-sans);
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.page-title { font-size: 20px; line-height: 28px; }
+.section-title { font-size: 18px; line-height: 24px; }
+.card-title { font-size: 16px; line-height: 22px; }
+.body-copy, .field-label, .action, .nav-item, .field-control {
+  font: 400 14px/20px var(--taste-sans);
+  letter-spacing: normal;
+}
+.field-label, .action, .nav-item[aria-current=page] { font-weight: 500; }
+.caption { font: 400 12px/16px var(--taste-sans); }
+.code-value { font: 400 14px/20px var(--taste-mono); }
+.code-block { font: 400 12px/20px var(--taste-mono); overflow-x: auto; }
+.soft { color: var(--taste-soft); }
+
+.page-row, .nav-item {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  gap: 8px;
+}
+.page-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-block: 12px 16px;
+  background: var(--taste-ground);
+}
+.nav-item, .directory-item {
+  padding-inline: 12px;
+  color: var(--taste-ink);
+  border-radius: var(--taste-radius);
+  text-align: start;
+  cursor: pointer;
+}
+.nav-item[aria-current=page] { background: var(--taste-selected); }
+.nav-item:not([aria-current]):hover, .directory-item:hover { background: var(--taste-panel); }
+.nav-item:active, .directory-item:active { background: var(--taste-selected); }
+.focus-outline:focus-visible, .action:focus-visible, .field-control:focus-visible {
+  outline: 2px solid var(--taste-soft);
+  outline-offset: 2px;
+}
+
+.empty-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 24px;
+  text-align: center;
+  /* Extra space below shifts the centre without translating the hit targets. */
+  padding: 0 24px 64px;
+}
+.empty-state [data-slot=empty-media] { margin-bottom: 24px; }
+.empty-state [data-slot=empty-media] svg { width: 40px; height: 40px; }
+.empty-actions { display: flex; flex-direction: column; min-width: 144px; gap: 8px; }
+
+.content-grid, .connect-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.connect-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: stretch; }
+.card-surface {
+  min-width: 0;
+  border-radius: 16px;
+  color: var(--taste-ink);
+  background: var(--taste-panel);
+}
+.card-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 16px 16px 12px;
+}
+.card-head:only-child { padding-bottom: 16px; }
+.card-body { min-width: 0; padding: 0 16px 16px; }
+.field-stack, .field-group {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 24px;
+}
+.field-group { gap: 8px; }
+.field-control {
+  min-height: var(--taste-control);
+  padding-inline: 11px;
+  border-radius: var(--taste-radius);
+  border: 1px solid var(--taste-edge);
+  color: var(--taste-ink);
+  background: var(--taste-ground);
+}
+.field-control:hover:not(:disabled) { border-color: var(--taste-soft); }
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-shrink: 0;
+  cursor: pointer;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  border-radius: var(--taste-radius);
+  transition: background-color 120ms var(--taste-ease), color 120ms var(--taste-ease);
+}
+.action-standard { height: var(--taste-control); padding-inline: 11px; }
+.action-compact { height: var(--taste-compact); padding-inline: 9px; gap: 6px; }
+.action-icon { width: var(--taste-compact); padding-inline: 0; }
+.action-primary { background: var(--taste-ink); color: var(--taste-ground); }
+.action-primary:is(:hover, [data-preview=hover]) { background: color-mix(in srgb, var(--taste-ink) 88%, var(--taste-ground)); }
+.action-primary:is(:active, [data-preview=press]) { background: color-mix(in srgb, var(--taste-ink) 76%, var(--taste-ground)); }
+.action-outline {
+  background: var(--taste-ground);
+  color: var(--taste-ink);
+  border-color: var(--taste-edge);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+}
+.action-quiet { color: var(--taste-soft); background: transparent; }
+.action-outline:hover, .action-quiet:hover { background: var(--taste-selected); color: var(--taste-ink); }
+:is(.action-outline, .action-quiet):is(:active, [data-pressed]) {
+  background: color-mix(in srgb, var(--taste-ink) 14%, var(--taste-ground));
+  box-shadow: none;
+}
+.action:disabled, .field-control:disabled { opacity: .5; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .action { transition: none; }
+}

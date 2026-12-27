@@ -34,13 +34,13 @@ export const CLISettings: FC = () => {
   return (
     <div className="field-stack">
       <Field>
-        <div className="flex items-center gap-3">
+        <div className="switch-row">
+          <FieldLabel>{t("终端命令")}</FieldLabel>
           <Switch
             disabled={save.isPending}
             checked={status.data.enabled}
             onCheckedChange={(checked) => save.mutate(checked)}
           />
-          <FieldLabel>{t("终端命令")}</FieldLabel>
         </div>
         <FieldDescription>{t("打开后，终端里可以直接使用 akproxy。关闭后不再安装，并移除已经加上的命令。")}</FieldDescription>
       </Field>

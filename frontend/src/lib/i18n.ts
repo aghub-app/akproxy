@@ -27,6 +27,7 @@ const english: Record<string, string> = {
   "全部订阅": "All subscriptions",
   "固定到侧栏": "Pin to sidebar",
   "已固定": "Pinned",
+  "已绑定账号": "Connected accounts",
   "取消固定": "Unpin",
   "最多固定 4 项，请先取消一项。": "You can pin up to 4 items. Unpin one first.",
   "1 个账号": "1 account",

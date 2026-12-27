@@ -24,7 +24,7 @@ export function Empty({
   return (
     <div
       className={cn(
-        "mt-3 flex min-w-0 flex-1 flex-col items-center justify-center gap-6 text-balance px-6 py-12 text-center md:py-20",
+        "empty-state page-start min-w-0 flex-1 text-balance",
         className,
       )}
       data-slot="empty"
@@ -57,7 +57,7 @@ export function EmptyMedia({
   VariantProps<typeof emptyMediaVariants>): React.ReactElement {
   return (
     <div
-      className={cn("relative mb-6", className)}
+      className={cn("relative", className)}
       data-slot="empty-media"
       data-variant={variant}
       {...props}

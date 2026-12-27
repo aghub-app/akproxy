@@ -164,9 +164,9 @@ const PrefSwitch: FC<{
   onChange: (checked: boolean) => void;
 }> = ({ label, description, checked, onChange }) => (
   <Field>
-    <div className="flex items-center gap-3">
-      <Switch checked={checked} onCheckedChange={onChange} />
+    <div className="switch-row">
       <FieldLabel>{label}</FieldLabel>
+      <Switch checked={checked} onCheckedChange={onChange} />
     </div>
     <FieldDescription>{description}</FieldDescription>
   </Field>

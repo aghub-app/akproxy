@@ -105,7 +105,7 @@ const TemplateLogo: FC<{ templateId: string; name: string; size?: "title" | "md"
   size = "md",
 }) => {
   const [failed, setFailed] = useState(false);
-  const boxClass = size === "title" ? "size-6" : "size-8 rounded-lg bg-background/80";
+  const boxClass = size === "title" ? "size-6" : "size-8";
   const imgClass = size === "title" ? "size-6" : "size-5";
 
   if (failed) {
@@ -370,7 +370,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
       ) : null}
       {supportsUsage && hasSources && usageEnabled ? (
         <Button
-          variant="outline"
+          variant="ghost"
           loading={refreshUsage.isPending}
           onClick={() => refreshUsage.mutate()}
         >
@@ -403,7 +403,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                   : t("先搜索供应商")}
               </DialogDescription>
             </DialogHeader>
-            <div className="flex flex-col gap-3 px-6 pb-6">
+            <div className="dialog-body flex flex-col gap-3">
               <div className="relative">
                 <MagnifyingGlassIcon
                   className="pointer-events-none absolute start-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground"
@@ -411,15 +411,14 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                 />
                 <Input
                   autoFocus
-                  type="text"
+                  type="search"
                   autoComplete="off"
-                  className="ps-6"
                   placeholder={t("搜索提供商名称、ID 或域名…")}
                   value={templateQuery}
                   onChange={(event) => setTemplateQuery(event.target.value)}
                 />
               </div>
-              <div className="h-72 overflow-hidden rounded-lg bg-muted/20">
+              <div className="h-72 overflow-hidden">
                 {templates.isLoading && !templates.data ? (
                   <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
                     {t("正在加载提供商模板…")}
@@ -439,7 +438,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                         <button
                           key={item.id}
                           type="button"
-                          className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="directory-item focus-outline w-full justify-between py-2"
                           onClick={() => {
                             setSelectedTemplateId(item.id);
                             setTemplateAPIKey("");
@@ -449,7 +448,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                           <div className="flex min-w-0 flex-1 items-center gap-3">
                             <TemplateLogo templateId={item.id} name={item.name} />
                             <div className="min-w-0 flex-1">
-                              <div className="truncate text-sm font-medium text-foreground">
+                              <div className="field-label truncate">
                                 {item.name}
                               </div>
                               <div className="truncate font-mono text-xs text-muted-foreground">
@@ -458,7 +457,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                             </div>
                           </div>
                           <div className="flex shrink-0 items-center gap-1.5">
-                            <Badge>{t("{count} 个模型", { count: item.modelCount })}</Badge>
+                            <span className="caption soft whitespace-nowrap">{t("{count} 个模型", { count: item.modelCount })}</span>
                             <CaretRightIcon
                               className="size-4 text-muted-foreground"
                               weight="bold"
@@ -497,11 +496,11 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                 {t("填入 API Key 即可接入，密钥仅保存在本机。")}
               </DialogDescription>
             </DialogHeader>
-            <div className="field-stack px-6 pb-6">
-              <div className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
+            <div className="field-stack dialog-body">
+              <div className="form-notes">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-foreground">Base URL</span>
-                  <Badge>{t("{count} 个模型", { count: selectedTemplate.modelCount })}</Badge>
+                  <span className="caption soft">{t("{count} 个模型", { count: selectedTemplate.modelCount })}</span>
                 </div>
                 <div className="break-all font-mono text-foreground/90">
                   {selectedTemplate.baseUrl}
@@ -598,9 +597,9 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                 : t("使用订阅附带的 API Key，添加后即可使用。")}
             </DialogDescription>
           </DialogHeader>
-          <div className="field-stack px-6 pb-6">
+          <div className="field-stack dialog-body">
             {guide ? (
-              <div className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
+              <div className="form-notes">
                 <ol className="list-decimal space-y-1.5 pl-4">
                   {guide.steps.map((step) => (
                     <li key={step}>{t(step)}</li>
@@ -687,10 +686,10 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
       <>
         <Empty>
           <EmptyHeader>
-            <EmptyMedia><CubeIcon size={40} weight="duotone" /></EmptyMedia>
-            <EmptyTitle>{t("API 来源")}</EmptyTitle>
+            <EmptyMedia><CubeIcon weight="duotone" /></EmptyMedia>
+            <EmptyTitle>{t("接入 API")}</EmptyTitle>
           </EmptyHeader>
-          <div className="flex min-w-36 flex-col gap-2">{actions}</div>
+          <div className="empty-actions">{actions}</div>
         </Empty>
         {templateDialog}
         {addDialog}
@@ -704,9 +703,9 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
         <PageHeader>
           {actions}
           {searchable && (
-            <div className="relative ml-auto w-64 shrink-0">
+            <div className="relative ml-auto w-72 shrink-0">
               <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input type="search" autoComplete="off" className="ps-6" value={search}
+              <Input type="search" autoComplete="off" value={search}
                 aria-label={t("搜索名称、域名或密钥尾号")} placeholder={t("搜索名称、域名或密钥尾号")}
                 onChange={(event) => {
                   setSearch(event.target.value);
@@ -723,7 +722,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
           <Button variant="outline" size="sm" onClick={() => setSearch("")}>{t("清除搜索")}</Button>
         </div>
       )}
-      <ul className="content-grid">
+      <ul className={isCustom ? "content-grid source-list" : "content-grid"}>
         {visible.map((source) => {
           const isPinned = pins.includes(source.id);
           const plan = usageByID.get(source.id)?.plan;
@@ -744,15 +743,21 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                     handle={details}
                     payload={source.id}
                     aria-label={t("查看 {name} 的详情", { name: [titleText, keyLabel].filter(Boolean).join(" · ") })}
-                    className="absolute inset-0 cursor-pointer rounded-[inherit] outline-none transition-colors hover:bg-foreground/4 focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
+                    className="source-open focus-outline"
                   />
                 )}
                 <CardHeader>
-                  <CardTitle>
-                    {isCustom && <SourceIcon size={20} templateId={source.templateId} />}
-                    <span title={titleText} className={isCustom ? "min-w-0 truncate" : "min-w-0 truncate font-mono"}>{titleText}</span>
-                    {plan ? <Badge>{t(plan)}</Badge> : null}
-                  </CardTitle>
+                  <div className="min-w-0">
+                    <CardTitle>
+                      {isCustom && <SourceIcon size={20} templateId={source.templateId} />}
+                      <span title={titleText} className={isCustom ? "truncate" : "truncate font-mono"}>{titleText}</span>
+                      {plan ? <Badge>{t(plan)}</Badge> : null}
+                    </CardTitle>
+                    <div className="source-meta caption soft">
+                      <span className="shrink-0">{source.modelCount === 1 ? t("1 个模型") : t("{count} 个模型", { count: source.modelCount })}</span>
+                      {isCustom && source.keyMask && <span className="truncate font-mono">{keyLabel}</span>}
+                    </div>
+                  </div>
                   <CardAction className="relative">
                     <Button
                       type="button"
@@ -786,12 +791,6 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                     </Menu>
                   </CardAction>
                 </CardHeader>
-                <div className="flex flex-wrap items-center gap-1.5 px-4 pb-4 text-xs text-muted-foreground">
-                  <Badge>{source.modelCount === 1 ? t("1 个模型") : t("{count} 个模型", { count: source.modelCount })}</Badge>
-                  {isCustom && source.keyMask ? (
-                    <span className="truncate font-mono">{keyLabel}</span>
-                  ) : null}
-                </div>
                 {supportsUsage && usageEnabled ? (
                   <UsageBars
                     failed={usage.isError}

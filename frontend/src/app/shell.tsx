@@ -26,8 +26,7 @@ function SideLink({ to, label, active, warning, children }: {
   const viewTransition = shouldStartPageTransition(location, to);
   return (
     <Link to={to} viewTransition={viewTransition} title={label} aria-current={active ? "page" : undefined}
-      className={cn("page-row focus-outline rounded-lg px-3 text-sm",
-        active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60")}>
+      className="nav-item focus-outline">
       <span aria-hidden className="shrink-0">{children}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {warning && <WarningCircleIcon size={15} weight="fill" className="text-destructive-foreground" aria-label={t("账号需要重新授权")} />}
@@ -155,7 +154,7 @@ export const AppLayout: FC = () => {
     <div className="flex h-full flex-col bg-background text-foreground">
       <header className="shrink-0 border-b">
         <div className="flex h-12 items-center gap-3 px-4">
-          <div className="min-w-0 flex-1 truncate text-sm font-medium">akproxy</div>
+          <div className="field-label min-w-0 flex-1 truncate">akproxy</div>
           <span
             className={cn(
               "size-2 shrink-0 rounded-full",
