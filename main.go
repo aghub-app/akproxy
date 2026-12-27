@@ -44,9 +44,12 @@ func main() {
 		DisableResize:         true,
 		MaximiseButtonState:   application.ButtonDisabled,
 		FullscreenButtonState: application.ButtonDisabled,
-		Mac:                   application.MacWindow{CollectionBehavior: application.MacWindowCollectionBehaviorFullScreenNone},
-		BackgroundColour:      windowBackground(darkForTheme(prefs.Theme, app.Env.IsDarkMode())),
-		URL:                   "/",
+		Mac: application.MacWindow{
+			TitleBar:           application.MacTitleBar{HideTitle: true},
+			CollectionBehavior: application.MacWindowCollectionBehaviorFullScreenNone,
+		},
+		BackgroundColour: windowBackground(darkForTheme(prefs.Theme, app.Env.IsDarkMode())),
+		URL:              "/",
 	})
 	window.OnWindowEvent(events.Common.WindowClosing, func(_ *application.WindowEvent) { app.Quit() })
 	app.Event.OnApplicationEvent(events.Common.ThemeChanged, func(_ *application.ApplicationEvent) {
