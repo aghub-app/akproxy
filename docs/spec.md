@@ -32,7 +32,8 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 ### 界面状态动效
 
 - 首页主要状态、新增账号卡片、两项自定义设置字段，以及更新对话框的阶段说明可以用短暂动效提示状态变化；相同状态的后台刷新不得重播。
-- 动效不延迟操作。隐藏中的设置字段立即不可操作或聚焦。系统要求减少动态效果时，不移动或缩放内容，仅保留简短淡入。详见 `docs/prd/interface-state-motion.md` 和 `docs/adr/interface-state-motion.md`。
+- 桌面页面切换期间顶栏与侧栏保持静止，仅主内容区参与转场：顶层同级切换使用极短纯淡入淡出且无位移；订阅总览与已绑定订阅详情进出使用轻度方向感过渡并衔接当前订阅品牌图标；快速连续点击切换不得卡死、阻断交互或残留转场状态，不支持的环境自动即时切换。
+- 动效不延迟操作。隐藏中的设置字段立即不可操作或聚焦。系统要求减少动态效果时（含运行中切换），不移动或缩放内容，也不播放图标位移动效，仅保留简短淡入或即时切换。详见 `docs/prd/interface-state-motion.md` 和 `docs/adr/interface-state-motion.md`。
 
 ### Documentation harness
 

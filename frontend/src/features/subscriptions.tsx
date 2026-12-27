@@ -3,11 +3,35 @@ import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useDirectory } from "@/app/directory";
+import { useSubscriptionIconTransition } from "@/app/view-transition";
 import { PageHeader, ReadStatus } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { errorText } from "@/lib/desktop";
-import { subscriptions, type SubscriptionID } from "@/lib/providers";
+import { subscriptions, type Subscription, type SubscriptionID } from "@/lib/providers";
+import { cn } from "@/lib/utils";
 import { usePresentation } from "@/presentation";
+
+function OwnedSubscriptionCard({ id, icon: Icon, label, summary }: Subscription & {
+  summary: { count: number; warnings: number };
+}) {
+  const { t } = usePresentation();
+  const iconTransition = useSubscriptionIconTransition(id);
+  return (
+    <Link to={`/${id}`} viewTransition className="card-surface focus-outline flex h-20 items-center gap-3 pr-4 pl-3 hover:bg-muted">
+      <span aria-hidden className={cn("inline-flex size-7 shrink-0 items-center justify-center", iconTransition && "vt-subscription-icon")}>
+        <Icon size={28} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="card-title block">{label}</span>
+        <span className="mt-1 block text-xs text-muted-foreground">
+          {t(summary.count === 1 ? "1 个账号" : "{count} 个账号", { count: summary.count })}
+          {summary.warnings > 0 && <span className="text-destructive-foreground"> · {t(summary.warnings === 1 ? "1 个需重新授权" : "{count} 个需重新授权", { count: summary.warnings })}</span>}
+        </span>
+      </span>
+      <CaretRightIcon size={16} className="text-muted-foreground" />
+    </Link>
+  );
+}
 
 export function SubscriptionIndex() {
   const { t } = usePresentation();
@@ -30,18 +54,8 @@ export function SubscriptionIndex() {
         <section className="first:mt-3">
           <h2 className="page-row section-title mb-4">{t("我的订阅")}</h2>
           <div className="content-grid -ml-3">
-            {owned.map(({ id, icon: Icon, label, summary }) => (
-              <Link key={id} to={`/${id}`} className="card-surface focus-outline flex h-20 items-center gap-3 pr-4 pl-3 hover:bg-muted">
-                <span aria-hidden><Icon size={28} /></span>
-                <span className="min-w-0 flex-1">
-                  <span className="card-title block">{label}</span>
-                  <span className="mt-1 block text-xs text-muted-foreground">
-                    {t(summary.count === 1 ? "1 个账号" : "{count} 个账号", { count: summary.count })}
-                    {summary.warnings > 0 && <span className="text-destructive-foreground"> · {t(summary.warnings === 1 ? "1 个需重新授权" : "{count} 个需重新授权", { count: summary.warnings })}</span>}
-                  </span>
-                </span>
-                <CaretRightIcon size={16} className="text-muted-foreground" />
-              </Link>
+            {owned.map((item) => (
+              <OwnedSubscriptionCard key={item.id} {...item} />
             ))}
           </div>
         </section>
@@ -70,10 +84,11 @@ export function SubscriptionHeader({ page, children }: { page: SubscriptionID; c
   const { pins, toggle, saving } = useDirectory();
   const { icon: Icon, label } = subscriptions.find(({ id }) => id === page)!;
   const pinned = pins.includes(page);
+  const iconTransition = useSubscriptionIconTransition(page);
   return (
     <PageHeader navigation={(
       <>
-        <Link to="/subscriptions"
+        <Link to="/subscriptions" viewTransition
           className="group shrink-0 rounded-full text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground">
           <motion.span
             className="flex h-8 items-center gap-1.5 rounded-full bg-foreground/[0.07] px-3 whitespace-nowrap text-foreground group-hover:bg-foreground/[0.12] motion-safe:transition-transform motion-safe:duration-100 motion-safe:group-active:scale-[0.97]"
@@ -97,7 +112,9 @@ export function SubscriptionHeader({ page, children }: { page: SubscriptionID; c
         </Button>
       </>
     )}>
-      <span aria-hidden><Icon size={28} /></span>
+      <span aria-hidden className={cn("inline-flex size-7 shrink-0 items-center justify-center", iconTransition && "vt-subscription-icon")}>
+        <Icon size={28} />
+      </span>
       <h1 className="page-title mr-auto">{label}</h1>
       {children}
     </PageHeader>

@@ -173,8 +173,8 @@ export const HomePage: FC = () => {
           <EmptyTitle>{t("接入提供商")}</EmptyTitle>
         </EmptyHeader>
         <div className="flex min-w-36 flex-col gap-2">
-          <Link to="/subscriptions" className={buttonVariants()}>{t("添加订阅")}</Link>
-          <Link to="/custom" className={buttonVariants({ variant: "outline" })}>{t("接入 API")}</Link>
+          <Link to="/subscriptions" viewTransition className={buttonVariants()}>{t("添加订阅")}</Link>
+          <Link to="/custom" viewTransition className={buttonVariants({ variant: "outline" })}>{t("接入 API")}</Link>
         </div>
       </Empty>
     </motion.section>;

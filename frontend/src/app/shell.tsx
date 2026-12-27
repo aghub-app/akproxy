@@ -3,7 +3,7 @@ import { maskAccountLabel } from "@/lib/livestream";
 import { SourceIcon } from "@/features/source-icon";
 import { CubeIcon, HardDrivesIcon, HouseIcon, PlayIcon, StopIcon, UserCircleIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FC, type ReactNode, useEffect } from "react";
+import { type FC, type ReactNode, useEffect, useRef } from "react";
 import { Link, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Events } from "@wailsio/runtime";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,9 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { toastManager } from "@/components/ui/toast";
 import { api, errorText, type Status } from "@/lib/desktop";
 import { cn } from "@/lib/utils";
+import { pageTransitionKey, shouldStartPageTransition } from "@/lib/view-transition";
 import { controlSuccessToast, serviceBarNotice } from "./service-bar";
+import { usePageViewTransition } from "./view-transition";
 import { usePresentation } from "@/presentation";
 
 let cliInstallToastShown = false;
@@ -20,8 +22,10 @@ function SideLink({ to, label, active, warning, children }: {
   to: string; label: string; active: boolean; warning?: boolean; children: ReactNode;
 }) {
   const { t } = usePresentation();
+  const location = useLocation();
+  const viewTransition = shouldStartPageTransition(location, to);
   return (
-    <Link to={to} title={label} aria-current={active ? "page" : undefined}
+    <Link to={to} viewTransition={viewTransition} title={label} aria-current={active ? "page" : undefined}
       className={cn("page-row focus-outline rounded-lg px-3 text-sm",
         active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60")}>
       <span aria-hidden className="shrink-0">{children}</span>
@@ -76,9 +80,15 @@ export const AppLayout: FC = () => {
   const { t, locale } = usePresentation();
   const client = useQueryClient();
   const navigate = useNavigate();
-  const { pathname, search } = useLocation();
+  const location = useLocation();
+  const { pathname, search } = location;
+  const locationRef = useRef(location);
+  locationRef.current = location;
+  usePageViewTransition();
   useEffect(
-    () => Events.On("app:about", () => navigate("/settings?tab=about")),
+    () => Events.On("app:about", () => navigate("/settings?tab=about", {
+      viewTransition: shouldStartPageTransition(locationRef.current, "/settings?tab=about"),
+    })),
     [navigate],
   );
   useEffect(() => {
@@ -95,7 +105,9 @@ export const AppLayout: FC = () => {
         type: "error",
         actionProps: {
           children: t("打开设置"),
-          onClick: () => navigate("/settings?tab=cli"),
+          onClick: () => navigate("/settings?tab=cli", {
+            viewTransition: shouldStartPageTransition(locationRef.current, "/settings?tab=cli"),
+          }),
         },
       });
     }).catch(() => undefined);
@@ -178,8 +190,8 @@ export const AppLayout: FC = () => {
       <div className="flex min-h-0 flex-1">
         <DirectoryContext.Provider value={directory}>
           <Sidebar />
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <ScrollArea key={pathname + (pathname === "/custom" ? search : "")} stretch>
+          <main className="vt-page-content flex min-h-0 min-w-0 flex-1 flex-col">
+            <ScrollArea key={pageTransitionKey(pathname, search)} stretch>
               <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-6 pb-3">
                 <Outlet />
               </div>
