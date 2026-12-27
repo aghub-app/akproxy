@@ -1,4 +1,5 @@
 import { ArrowLeftIcon, CaretRightIcon, PlusIcon, PushPinIcon } from "@phosphor-icons/react";
+import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useDirectory } from "@/app/directory";
@@ -78,9 +79,23 @@ export function SubscriptionHeader({ page, children }: { page: SubscriptionID; c
   const pinned = pins.includes(page);
   return (
     <div className="sticky top-0 z-10 -mt-6 shrink-0 bg-background pt-6">
-      <div className="-mx-2 mb-[23px] flex items-center justify-between text-[13px] text-muted-foreground">
-        <Link className="flex h-[30px] items-center gap-1.5 rounded-md px-2 hover:bg-accent hover:text-foreground" to="/subscriptions">
-          <ArrowLeftIcon size={16} />{t("全部订阅")}
+      <div className="-mr-2 mb-[23px] flex items-center justify-between text-[13px] text-muted-foreground">
+        <Link to="/subscriptions"
+          className="group shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground">
+          <motion.span
+            className="flex h-[30px] items-center gap-1.5 rounded-full bg-foreground/[0.07] px-3 font-medium whitespace-nowrap text-foreground group-hover:bg-foreground/[0.12] motion-safe:transition-transform motion-safe:duration-100 motion-safe:group-active:scale-[0.97]"
+            whileHover="hover"
+          >
+            <motion.span
+              aria-hidden
+              className="motion-reduce:transform-none!"
+              variants={{ hover: { x: [0, -3, 0] } }}
+              transition={{ duration: 0.2, ease: "easeInOut" }}
+            >
+              <ArrowLeftIcon size={16} weight="bold" />
+            </motion.span>
+            {t("全部订阅")}
+          </motion.span>
         </Link>
         <button className="flex h-[30px] cursor-pointer items-center gap-1.5 rounded-md px-2 hover:bg-accent hover:text-foreground"
           type="button" disabled={saving} aria-pressed={pinned} onClick={() => toggle(page)}
