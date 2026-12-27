@@ -17,7 +17,7 @@ import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
 import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/progress";
-import { toastManager } from "@/components/ui/toast";
+import { addSilentToast, toastManager } from "@/components/ui/toast";
 import { useNavigate } from "react-router";
 import { useDirectory } from "@/app/directory";
 import { ReadError, SubscriptionHeader, SubscriptionIndex } from "@/features/subscriptions";
@@ -200,8 +200,8 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
       setDeviceCode(code);
       setDeviceCopied(null);
       void Clipboard.SetText(code.code).then(
-        () => { setDeviceCopied(true); toastManager.add({ title: t("验证码已复制"), type: "success" }); },
-        () => { setDeviceCopied(false); toastManager.add({ title: t("自动复制失败，请手动复制"), type: "error" }); },
+        () => { setDeviceCopied(true); addSilentToast({ title: t("验证码已复制"), type: "success" }); },
+        () => { setDeviceCopied(false); addSilentToast({ title: t("自动复制失败，请手动复制"), type: "error" }); },
       );
     });
   }, [deviceLogin, t]);
@@ -337,11 +337,11 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
             <code className="block rounded-lg bg-muted px-4 py-3 text-center text-xl tracking-widest select-all">{deviceCode?.code}</code>
           </div>
           <DialogFooter className="border-0">
-            <Button variant="outline" onClick={() => {
+            <Button variant="outline" data-sound="none" onClick={() => {
               if (!deviceCode) return;
               void Clipboard.SetText(deviceCode.code).then(
-                () => { setDeviceCopied(true); toastManager.add({ title: t("验证码已复制"), type: "success" }); },
-                () => toastManager.add({ title: t("复制失败"), type: "error" }),
+                () => { setDeviceCopied(true); addSilentToast({ title: t("验证码已复制"), type: "success" }); },
+                () => addSilentToast({ title: t("复制失败"), type: "error" }),
               );
             }}>{t("复制验证码")}</Button>
             <a href={deviceCode?.url ?? "#"} className={buttonVariants({ variant: "default" })} onClick={(event) => {
