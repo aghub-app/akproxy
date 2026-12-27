@@ -20,7 +20,8 @@ import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/prog
 import { addSilentToast, toastManager } from "@/components/ui/toast";
 import { useNavigate } from "react-router";
 import { useDirectory } from "@/app/directory";
-import { ReadError, SubscriptionHeader, SubscriptionIndex } from "@/features/subscriptions";
+import { ReadStatus } from "@/components/page";
+import { SubscriptionHeader, SubscriptionIndex } from "@/features/subscriptions";
 import { subscriptions, type KeySubscription, type SubscriptionID } from "@/lib/providers";
 import { windowPace } from "@/features/usage-pace";
 import { api, errorText, type Account, type AccountUsage, type AppPrefs, type UsageWindow } from "@/lib/desktop";
@@ -119,7 +120,7 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
     <div className="flex flex-1 flex-col gap-4 px-4 pb-4">
       {usage.error ? <p className="text-xs text-muted-foreground">{localizeErrorMessage(usage.error, locale)}</p> : null}
       {!usage.error && !usage.windows?.length ? (
-        <p className="text-sm text-muted-foreground">{usage.plan === "免费版" ? t("没有 5 小时和每周额度。") : t("暂无额度窗口")}</p>
+        <p className="text-xs text-muted-foreground">{usage.plan === "免费版" ? t("没有 5 小时和每周额度。") : t("暂无额度窗口")}</p>
       ) : null}
       {(usage.windows ?? []).map((window) => {
         const pace = windowPace(window, options.usageAlwaysShowPacing, Date.now(), locale);
@@ -131,12 +132,12 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
         return (
           <div className="flex flex-col gap-2" key={window.kind}>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium">{label}</span>
-              {pace.label ? <span className={`text-right text-xs ${pace.tone === "danger" ? "text-red-600 dark:text-red-400" : "text-muted-foreground"}`}>{pace.label}</span> : null}
+              <span className="shrink-0 text-sm font-medium">{label}</span>
+              {pace.label ? <span className={`text-right text-xs ${pace.tone === "danger" ? "text-destructive-foreground" : "text-muted-foreground"}`}>{pace.label}</span> : null}
             </div>
             <Progress aria-label={t("{label}额度", { label })} value={options.usagePercentMode === "used" ? window.used : 100 - window.used}>
               <ProgressTrack className="relative">
-                <ProgressIndicator className={pace.tone === "danger" ? "bg-red-500" : pace.tone === "warning" ? "bg-amber-500" : "bg-blue-500"} />
+                <ProgressIndicator className={pace.tone === "danger" ? "bg-destructive" : pace.tone === "warning" ? "bg-warning" : "bg-info"} />
                 {pace.tick != null && (options.usageAlwaysShowPacing || pace.tone !== "normal") ? (
                   <span aria-hidden="true" className="absolute inset-y-0 w-0.5 bg-foreground/70" style={{ left: `${options.usagePercentMode === "used" ? pace.tick : 100 - pace.tick}%` }} />
                 ) : null}
@@ -166,7 +167,7 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
 };
 
 export const Badge: FC<{ children: ReactNode }> = ({ children }) => (
-  <span className="shrink-0 whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground text-xs leading-none">
+  <span className="max-w-1/2 shrink-0 rounded-sm bg-muted px-1.5 text-xs leading-4 font-normal wrap-anywhere text-muted-foreground">
     {children}
   </span>
 );
@@ -326,7 +327,7 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
           if (!rows?.length) void navigate("/subscriptions", { replace: true });
         }
       }}>
-        <DialogPopup>
+        <DialogPopup closeProps={{ "aria-label": t("关闭") }}>
           <DialogHeader>
             <DialogTitle>{t(deviceLogin?.title ?? "")}</DialogTitle>
             <DialogDescription>{deviceCopied === true
@@ -336,7 +337,7 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
           <div className="px-6 pb-6">
             <code className="block rounded-lg bg-muted px-4 py-3 text-center text-xl tracking-widest select-all">{deviceCode?.code}</code>
           </div>
-          <DialogFooter className="border-0">
+          <DialogFooter>
             <Button variant="outline" data-sound="none" onClick={() => {
               if (!deviceCode) return;
               void Clipboard.SetText(deviceCode.code).then(
@@ -354,9 +355,9 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
   );
 
   if (accounts.isError && !rows?.length) {
-    return <ReadError error={accounts.error} retry={() => void accounts.refetch()} />;
+    return <ReadStatus page retry={() => void accounts.refetch()}>{errorText(accounts.error, locale)}</ReadStatus>;
   }
-  if (!rows) return <p className="text-muted-foreground text-sm">{t("正在读取账号…")}</p>;
+  if (!rows) return <ReadStatus page>{t("正在读取账号…")}</ReadStatus>;
   if (!rows.length) {
     const close = () => {
       if (signingIn) cancelLogin();
@@ -366,17 +367,17 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
       <>
         <SubscriptionIndex />
         <Dialog open={!deviceCode} onOpenChange={(open) => { if (!open) close(); }}>
-          <DialogPopup className="max-w-[468px]">
+          <DialogPopup closeProps={{ "aria-label": t("关闭") }}>
             <DialogHeader>
-              <DialogTitle className="flex items-center gap-3">
-                <Icon size={27} />{t("添加 {name} 账号", { name: label })}
+              <DialogTitle className="flex items-center gap-2">
+                <Icon size={24} />{t("添加 {name} 账号", { name: label })}
               </DialogTitle>
               <DialogDescription>
                 {signingIn ? t("正在等待授权…") : deviceLogin ? t("使用设备码登录") :
                   page === "kimi" ? t("选择账号所在的站点。") : t("使用已有账号在浏览器中登录。")}
               </DialogDescription>
             </DialogHeader>
-            <DialogFooter variant="bare">
+            <DialogFooter>
               <Button variant="outline" onClick={close}>{t(signingIn ? "取消登录" : "取消")}</Button>
               {!signingIn && logins.map((item, index) => (
                 <Button key={item.id} disabled={loginActive} variant={index === 0 ? "default" : "outline"}
@@ -395,8 +396,8 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
   return (
     <section className="flex flex-col">
       <SubscriptionHeader page={page}>{actions}</SubscriptionHeader>
-      {accounts.isError && <ReadError error={accounts.error} retry={() => void accounts.refetch()} />}
-      <ul className="grid grid-cols-2 items-start gap-3">
+      {accounts.isError && <ReadStatus retry={() => void accounts.refetch()}>{errorText(accounts.error, locale)}</ReadStatus>}
+      <ul className="content-grid">
         {rows.map((account) => (
             <motion.li
               className="min-w-0"
@@ -406,9 +407,9 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
               transition={accountTransition}
               onAnimationComplete={() => enteringAccountIds.current.delete(account.id)}
             >
-              <Card className="border-0 bg-muted/60 shadow-none before:hidden">
-                <CardHeader className="p-4">
-                  <CardTitle className="flex min-w-0 items-center gap-2 self-center text-[15px] leading-snug">
+              <Card>
+                <CardHeader>
+                  <CardTitle>
                     <span className="min-w-0 truncate">{maskAccountLabel(account.label || account.id, livestream)}</span>
                     {usageByID.get(account.id)?.plan ? (
                       <Badge>{t(usageByID.get(account.id)?.plan ?? "")}</Badge>
@@ -436,7 +437,7 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
                 </CardHeader>
                 {running && account.needsReauthorization ? (
                   <div className="flex flex-col items-start gap-2 px-4 pb-4">
-                    <p className="text-sm text-red-600 dark:text-red-400" role="alert">{t("账号需要重新授权")}</p>
+                    <p className="text-sm text-destructive-foreground" role="alert">{t("账号需要重新授权")}</p>
                     <Button size="sm" disabled={loginActive} onClick={() => void login(account.id, true)}>
                       {t("重新授权")}
                     </Button>
@@ -470,7 +471,7 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
               {t("{account} 会从账号目录移除。正在运行的服务也不再使用它。", { account: maskAccountLabel(pendingDelete?.label || pendingDelete?.id || "", livestream) })}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="border-0">
+          <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="outline" />}>{t("取消")}</AlertDialogClose>
             <Button
               variant="destructive"

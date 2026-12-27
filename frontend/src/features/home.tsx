@@ -4,9 +4,11 @@ import { Clipboard } from "@wailsio/runtime";
 import { motion } from "motion/react";
 import { type FC, useRef, useState } from "react";
 import { Link } from "react-router";
+import { PageHeader, ReadStatus } from "@/components/page";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { maskClientKey } from "@/components/client-key-display";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardFrameAction, CardFrameHeader, CardFrameTitle, CardPanel } from "@/components/ui/card";
+import { Card, CardAction, CardHeader, CardTitle, CardPanel } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
@@ -47,7 +49,7 @@ const HomeStopped: FC<HomeEntrance> = ({ enter, transition }) => {
   const { t } = usePresentation();
   return (
     <motion.div className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "none" }} transition={transition}>
-      <Empty className="-translate-y-8">
+      <Empty>
         <EmptyHeader className="relative">
           <EmptyMedia><PlayIcon size={40} weight="duotone" /></EmptyMedia>
           <EmptyTitle>{t("启动服务")}</EmptyTitle>
@@ -78,21 +80,19 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
   const example = sdkExample(sdkOption.id, address, clientKey || "<API_KEY>");
   const visibleExample = sdkExample(sdkOption.id, address, visibleKey);
   return <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-    <Card className="min-w-0 border-0 bg-muted/60 shadow-none before:hidden">
-      <CardFrameHeader className="px-4 pt-3 pb-1">
-        <CardFrameTitle render={<h2 />}>{t("地址")}</CardFrameTitle>
-        <CardFrameAction>
+    <Card>
+      <CardHeader>
+        <CardTitle render={<h2 />}>{t("地址")}</CardTitle>
+        <CardAction>
           <Button variant="outline" size="sm" data-sound="none" disabled={!address} onClick={() => void copyText(address, t("已复制地址"))}>{t("复制")}</Button>
-        </CardFrameAction>
-      </CardFrameHeader>
-      <div className="min-w-0 flex-1 overflow-hidden">
-        <CardPanel className="flex min-w-0 items-center px-4 pt-1 pb-4 font-mono text-sm"><p className="truncate">{address || t("还没有地址")}</p></CardPanel>
-      </div>
+        </CardAction>
+      </CardHeader>
+      <CardPanel className="font-mono text-sm"><p className="truncate">{address || t("还没有地址")}</p></CardPanel>
     </Card>
-    <Card className="min-w-0 border-0 bg-muted/60 shadow-none before:hidden">
-      <CardFrameHeader className="px-4 pt-3 pb-1">
-        <CardFrameTitle render={<h2 />}>{t("密钥")}</CardFrameTitle>
-        <CardFrameAction className="gap-2">
+    <Card>
+      <CardHeader>
+        <CardTitle render={<h2 />}>{t("密钥")}</CardTitle>
+        <CardAction className="gap-2">
           {clientKeys.length > 1 ? <Select value={String(clientKeys.indexOf(clientKey))} onValueChange={(index) => {
             if (typeof index !== "string") return;
             const key = clientKeys[Number(index)];
@@ -103,29 +103,25 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
           </Select> : null}
           <Button type="button" variant="outline" size="sm" aria-pressed={showKey} disabled={!clientKey} onClick={() => setRevealedKey(showKey ? null : clientKey)}>{showKey ? t("隐藏密钥") : t("显示密钥")}</Button>
           <Button variant="outline" size="sm" data-sound="none" disabled={!clientKey} onClick={() => void copyText(clientKey, t("已复制 API key"))}>{t("复制")}</Button>
-        </CardFrameAction>
-      </CardFrameHeader>
-      <div className="min-w-0 flex-1 overflow-hidden">
-        <CardPanel className="flex min-w-0 items-center px-4 pt-1 pb-4 font-mono text-sm">
-          <span className="min-w-0 truncate">{visibleKey}</span>
-        </CardPanel>
-      </div>
+        </CardAction>
+      </CardHeader>
+      <CardPanel className="font-mono text-sm">
+        <span className="wrap-anywhere">{visibleKey}</span>
+      </CardPanel>
     </Card>
-    <Card className="min-w-0 border-0 bg-muted/60 shadow-none before:hidden md:col-span-2">
-      <CardFrameHeader className="px-4 pt-3 pb-1">
-        <CardFrameTitle render={<h2 />}>{t("环境变量")}</CardFrameTitle>
-        <CardFrameAction>
+    <Card className="md:col-span-2">
+      <CardHeader>
+        <CardTitle render={<h2 />}>{t("环境变量")}</CardTitle>
+        <CardAction>
           <Button variant="outline" size="sm" data-sound="none" disabled={!address || !clientKey} onClick={() => void copyText(env, t("已复制环境变量"))}>{t("复制")}</Button>
-        </CardFrameAction>
-      </CardFrameHeader>
-      <div className="min-w-0 overflow-hidden">
-        <CardPanel className="min-w-0 px-4 pt-1 pb-4"><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightCommand(visibleEnv) }} /></pre></CardPanel>
-      </div>
+        </CardAction>
+      </CardHeader>
+      <CardPanel><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightCommand(visibleEnv) }} /></pre></CardPanel>
     </Card>
-    <Card className="min-w-0 border-0 bg-muted/60 shadow-none before:hidden md:col-span-2">
-      <CardFrameHeader className="px-4 pt-3 pb-1">
+    <Card className="md:col-span-2">
+      <CardHeader>
         <div className="flex min-w-0 items-center gap-3">
-          <CardFrameTitle render={<h2 />}>SDK</CardFrameTitle>
+          <CardTitle render={<h2 />}>SDK</CardTitle>
           <Select value={sdk} onValueChange={(value) => { if (isSdkId(value)) setSdk(value); }}>
             <SelectTrigger size="sm" className="w-44" aria-label="SDK">
               <SelectValue>{sdkOption.label}</SelectValue>
@@ -135,13 +131,11 @@ const ConnectPanel: FC<{ address: string; clientKeys: string[]; clientKey: strin
             </SelectPopup>
           </Select>
         </div>
-        <CardFrameAction>
+        <CardAction>
           <Button variant="outline" size="sm" data-sound="none" disabled={!address || !clientKey} onClick={() => void copyText(example, t("已复制示例"))}>{t("复制")}</Button>
-        </CardFrameAction>
-      </CardFrameHeader>
-      <div className="min-w-0 overflow-hidden">
-        <CardPanel className="min-w-0 px-4 pt-1 pb-4"><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightSnippet(visibleExample, sdkOption.lang) }} /></pre></CardPanel>
-      </div>
+        </CardAction>
+      </CardHeader>
+      <CardPanel><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightSnippet(visibleExample, sdkOption.lang) }} /></pre></CardPanel>
     </Card>
   </div>;
 };
@@ -168,15 +162,12 @@ export const HomePage: FC = () => {
   ));
 
   if (home.isError) {
-    return <div role="alert" className="flex flex-col items-start gap-3">
-      <p>{errorText(home.error, locale)}</p>
-      <Button variant="outline" onClick={() => void home.refetch()}>{t("重试")}</Button>
-    </div>;
+    return <ReadStatus page retry={() => void home.refetch()}>{errorText(home.error, locale)}</ReadStatus>;
   }
-  if (!data) return <p className="text-sm text-muted-foreground">{t("正在读取首页…")}</p>;
+  if (!data) return <ReadStatus page>{t("正在读取首页…")}</ReadStatus>;
   if (!data.hasCredentials) {
     return <motion.section className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "none" }} transition={transition}>
-      <Empty className="-translate-y-8">
+      <Empty>
         <EmptyHeader>
           <EmptyMedia><PlugsConnectedIcon size={40} weight="duotone" /></EmptyMedia>
           <EmptyTitle>{t("接入提供商")}</EmptyTitle>
@@ -199,27 +190,27 @@ export const HomePage: FC = () => {
   const commands = curlCommands(data.status.address, clientKey || "<API_KEY>", model);
   const displayed = curlCommands(data.status.address, showKey ? (clientKey || "<API_KEY>") : "••••••••", model);
 
-  return <motion.section className="flex flex-col gap-5" initial={enter} animate={{ opacity: 1, transform: "none" }} transition={transition}>
-    <Tabs className="gap-5" defaultValue="connect">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">{t("首页")}</h1>
-        <TabsList>
+  return <motion.section aria-labelledby="home-title" initial={enter} animate={{ opacity: 1, transform: "none" }} transition={transition}>
+    <h1 className="sr-only" id="home-title">{t("首页")}</h1>
+    <Tabs className="gap-0" defaultValue="connect">
+      <PageHeader>
+        <TabsList aria-labelledby="home-title">
           <TabsTab value="connect">{t("接入")}</TabsTab>
           <TabsTab value="test">{t("测试")}</TabsTab>
         </TabsList>
-      </div>
+      </PageHeader>
       <TabsPanel value="connect">
         <ConnectPanel address={data.status.address} clientKeys={clientKeys} clientKey={clientKey} onSelectKey={(key) => { setSelectedKey(key); setRevealedTestKey(null); }} />
       </TabsPanel>
-      <TabsPanel value="test" className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <label id="home-model-label" className="text-sm font-medium">{t("模型")}</label>
+      <TabsPanel value="test" className="flex flex-col gap-3">
+        <div className="flex items-end gap-2">
+          <Field className="min-w-0 flex-1">
+            <FieldLabel>{t("模型")}</FieldLabel>
             <Select value={model} disabled={available.length === 0} onValueChange={(value) => { if (typeof value === "string") setSelectedModel(value); }}>
-              <SelectTrigger aria-labelledby="home-model-label"><SelectValue>{model}</SelectValue></SelectTrigger>
+              <SelectTrigger><SelectValue>{model}</SelectValue></SelectTrigger>
               <SelectPopup>{available.map((id) => <SelectItem key={id} value={id}>{id}</SelectItem>)}</SelectPopup>
             </Select>
-          </div>
+          </Field>
           <Button variant="outline" aria-pressed={showKey} onClick={() => setRevealedTestKey(showKey ? null : clientKey)}>{showKey ? t("隐藏密钥") : t("显示密钥")}</Button>
         </div>
         {available.length === 0 ? <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground" role="status">
@@ -227,19 +218,17 @@ export const HomePage: FC = () => {
             {models.isFetching ? t("正在读取模型…") : models.isError ? errorText(models.error, locale) : t("暂无可选模型。")}
             {models.isFetching ? "" : t(" 请将命令中的 <MODEL_ID> 替换为模型 ID。")}
           </p>
-          {!models.isFetching ? <Button variant="ghost" size="sm" onClick={() => void models.refetch()}>{t("刷新模型")}</Button> : null}
+          {!models.isFetching ? <Button variant="outline" size="sm" onClick={() => void models.refetch()}>{t("刷新模型")}</Button> : null}
         </div> : null}
         <p className="text-xs text-muted-foreground">{t("复制内容包含所选客户端密钥。模型是否支持对应 API 取决于上游。")}</p>
-        {commands.map(({ title, command }, index) => <Card key={title} className="min-w-0 border-0 bg-muted/60 shadow-none before:hidden">
-          <CardFrameHeader className="px-4 pt-3 pb-1">
-            <CardFrameTitle render={<h2 />}>{t(title)}</CardFrameTitle>
-            <CardFrameAction>
+        {commands.map(({ title, command }, index) => <Card key={title}>
+          <CardHeader>
+            <CardTitle render={<h2 />}>{t(title)}</CardTitle>
+            <CardAction>
               <Button variant="outline" size="sm" data-sound="none" aria-label={t("复制{title}命令", { title: t(title) })} onClick={() => void copyText(command, t("已复制命令"))}>{t("复制")}</Button>
-            </CardFrameAction>
-          </CardFrameHeader>
-          <div className="min-w-0 overflow-hidden">
-            <CardPanel className="min-w-0 px-4 pt-1 pb-4"><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightCommand(displayed[index].command) }} /></pre></CardPanel>
-          </div>
+            </CardAction>
+          </CardHeader>
+          <CardPanel><pre className="sh-code overflow-x-auto text-xs leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightCommand(displayed[index].command) }} /></pre></CardPanel>
         </Card>)}
       </TabsPanel>
     </Tabs>

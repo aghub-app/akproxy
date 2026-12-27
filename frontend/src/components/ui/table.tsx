@@ -5,7 +5,7 @@ import { useRender } from "@base-ui/react/use-render";
 import type React from "react";
 import { cn } from "@/lib/utils";
 
-export type TableVariant = "default" | "card";
+export type TableVariant = "default" | "card" | "plain";
 
 export type TableProps = React.ComponentProps<"table"> & {
   variant?: TableVariant;
@@ -23,13 +23,14 @@ export function Table({
       <table
         className={cn(
           "w-full caption-bottom in-data-[variant=card]:border-separate in-data-[variant=card]:border-spacing-0 text-sm",
+          variant === "plain" && "[&_tr>:first-child]:ps-0 [&_tr>:last-child]:pe-0 [&_tr]:border-0",
           className,
         )}
         data-slot="table"
         {...props}
       />
     ),
-    className: "relative w-full overflow-x-auto",
+    className: cn("relative w-full", variant !== "plain" && "overflow-x-auto"),
     "data-slot": "table-container",
     "data-variant": variant,
   };
@@ -47,7 +48,7 @@ export function TableHeader({
 }: React.ComponentProps<"thead">): React.ReactElement {
   return (
     <thead
-      className={cn("[&_tr]:border-b", className)}
+      className={cn("not-in-data-[variant=plain]:[&_tr]:border-b", className)}
       data-slot="table-header"
       {...props}
     />

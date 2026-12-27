@@ -22,7 +22,7 @@ function SideLink({ to, label, active, warning, children }: {
   const { t } = usePresentation();
   return (
     <Link to={to} title={label} aria-current={active ? "page" : undefined}
-      className={cn("flex h-9 items-center gap-2 rounded-lg px-3 text-sm",
+      className={cn("page-row focus-outline rounded-lg px-3 text-sm",
         active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60")}>
       <span aria-hidden className="shrink-0">{children}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -47,7 +47,7 @@ function Sidebar() {
         <UserCircleIcon size={16} weight="duotone" />
       </SideLink>
       <SideLink to="/custom" label={t("API 来源")} active={page === "custom" && !pinned}><CubeIcon size={16} weight="duotone" /></SideLink>
-      {pins.length > 0 && <div className="mt-[19px] flex flex-col gap-1">
+      {pins.length > 0 && <div className="mt-5 flex flex-col gap-1">
         {pins.map((id) => {
           const service = services.find((item) => item.id === id);
           if (service) {
@@ -180,7 +180,7 @@ export const AppLayout: FC = () => {
           <Sidebar />
           <main className="flex min-h-0 min-w-0 flex-1 flex-col">
             <ScrollArea key={pathname + (pathname === "/custom" ? search : "")} stretch>
-              <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col p-6">
+              <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-6 pb-3">
                 <Outlet />
               </div>
             </ScrollArea>

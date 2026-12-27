@@ -3,6 +3,7 @@ import { GithubLogoIcon } from "@phosphor-icons/react";
 import { Browser } from "@wailsio/runtime";
 import { AnimatePresence } from "motion/react";
 import { type FC, type MouseEvent, useState } from "react";
+import { ReadStatus } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { AnimatedField } from "@/components/animated-field";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
@@ -68,27 +69,30 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
     },
   });
 
+  if (status.isError && !status.data) {
+    return <ReadStatus retry={() => void status.refetch()}>{t("设置暂时读不到")}</ReadStatus>;
+  }
   if (!status.data) {
-    return <p className="text-muted-foreground text-sm">{t("正在读取关于信息…")}</p>;
+    return <ReadStatus>{t("正在读取关于信息…")}</ReadStatus>;
   }
 
   const current = status.data;
   const dev = build?.version === "dev";
   return (
-    <div className="flex flex-col gap-10">
+    <div className="flex flex-col gap-6">
       <div className="flex items-center gap-4">
         <img src={appIcon} alt={t("akproxy 图标")} className="size-16" />
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex items-baseline gap-2">
-            <span className="text-lg font-medium">akproxy</span>
-            {build ? <span className="text-muted-foreground text-sm" title={dev ? build.revision || undefined : undefined}>{build.version}{dev ? ` · ${build.revision ? build.revision.slice(0, 8) : t("不可用")}` : ""}</span> : null}
+            <span className="page-title">akproxy</span>
+            {build ? <span className="text-xs text-muted-foreground" title={dev ? build.revision || undefined : undefined}>{build.version}{dev ? ` · ${build.revision ? build.revision.slice(0, 8) : t("不可用")}` : ""}</span> : null}
           </div>
-          <span className="text-muted-foreground text-sm">{current.platform}</span>
+          <span className="text-xs text-muted-foreground">{current.platform}</span>
           <div className="flex items-center gap-3">
             {current.latestVersion ? (
               <button
                 type="button"
-                className="text-primary text-sm underline-offset-4 hover:underline"
+                className="focus-outline rounded-sm text-left text-sm text-primary underline-offset-4 hover:underline"
                 onClick={() => showNewRelease({ version: current.latestVersion })}
               >
                 {t("发现新版本 v{version}，查看详情", { version: current.latestVersion })}
@@ -112,7 +116,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
           </div>
         </div>
       </div>
-      <div className="flex flex-col gap-5">
+      <div className="field-stack">
         <PrefSwitch
           label={t("自动更新")}
           description={t("自动检查发现新版本后直接下载，下载完成再询问是否重启。关闭时只提示，不下载。")}
@@ -135,16 +139,16 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
           onChange={(hours) => save.mutate({ ...current.prefs, checkIntervalHours: hours })}
         />
       </div>
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-5 text-sm">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
         <span className="flex items-center gap-2 font-medium text-muted-foreground">
-          <GithubLogoIcon size={18} weight="duotone" aria-hidden />
+          <GithubLogoIcon size={16} weight="duotone" aria-hidden />
           MIT
         </span>
         <div className="flex items-center gap-5">
-          <a className="underline underline-offset-4 hover:text-primary" href="https://github.com/aghub-app/akproxy" onClick={openExternalLink}>
+          <a className="focus-outline rounded-sm underline underline-offset-4 hover:text-primary" href="https://github.com/aghub-app/akproxy" onClick={openExternalLink}>
             {t("源代码")}
           </a>
-          <a className="underline underline-offset-4 hover:text-primary" href="https://github.com/aghub-app/akproxy/issues" onClick={openExternalLink}>
+          <a className="focus-outline rounded-sm underline underline-offset-4 hover:text-primary" href="https://github.com/aghub-app/akproxy/issues" onClick={openExternalLink}>
             {t("问题反馈")}
           </a>
         </div>
