@@ -731,7 +731,13 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
           const keyLabel = sourceKeyLabel(source.keyMask, livestream);
           const titleText = maskAccountLabel(source.label || (isCustom ? t("API 来源") : source.keyMask), livestream);
           return (
-            <li className="min-w-0" key={source.id} ref={(item) => {
+            <li className="min-w-0" key={source.id} onFocus={(event) => {
+              // Native focus scrolling can leave a partially visible row under the sticky header.
+              const row = event.currentTarget;
+              if (isCustom && row.contains(event.target) && event.target.matches(":focus-visible")) {
+                row.scrollIntoView({ block: "nearest" });
+              }
+            }} ref={(item) => {
               if (item && addedId.current === source.id) {
                 item.scrollIntoView({ block: "nearest" });
                 addedId.current = null;

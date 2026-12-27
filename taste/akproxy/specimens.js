@@ -92,13 +92,37 @@ function more(root) {
   });
 }
 taste.setup("usage", more);
-taste.setup("provider", root => {
+taste.setup("subscription", root => {
   more(root);
   const [back,pin,add,refresh] = root.querySelectorAll("button");
   pin.onclick = () => toggle(pin,"aria-pressed","已固定","固定到侧栏");
   add.onclick = () => feedback(root,"等待授权 · 演示");
   refresh.onclick = () => feedback(root,"额度已刷新");
   back.onclick = () => feedback(root,"返回订阅总览 · 演示");
+});
+taste.setup("provider", root => {
+  root.host.classList.add("dark");
+  const open = root.querySelector("[aria-haspopup=dialog]");
+  const dialog = root.querySelector("[role=dialog]");
+  const disclosure = root.querySelector("[aria-controls]");
+  const models = root.getElementById(disclosure.getAttribute("aria-controls"));
+  disclosure.onclick = () => { models.hidden = !toggle(disclosure, "aria-expanded"); };
+  function close() {
+    dialog.hidden = true;
+    models.hidden = true;
+    disclosure.setAttribute("aria-expanded", "false");
+    open.hidden = false;
+    open.focus();
+  }
+  root.querySelector(".close").onclick = close;
+  dialog.addEventListener("keydown", event => {
+    if (event.key === "Escape") close();
+  });
+  open.onclick = () => {
+    open.hidden = true;
+    dialog.hidden = false;
+    disclosure.focus();
+  };
 });
 taste.setup("motion", root => {
   root.host.classList.add("dark");

@@ -328,7 +328,7 @@ Avoid: 重复导航标题、填空数据、层层底板、逐行线、无意义�
     <button class="action action-standard action-primary">查看账号</button>
   </div>
 </template>
-<template id="provider" data-name="Application · 已绑定的供应商" data-w="596" data-x="912" data-y="1052">
+<template id="subscription" data-name="Subscription · 已绑定的账号" data-w="596" data-x="912" data-y="1052">
   <style>
     .page-row{justify-content:space-between}
     .brand{display:flex;align-items:center;gap:8px}
@@ -346,6 +346,46 @@ Avoid: 重复导航标题、填空数据、层层底板、逐行线、无意义�
     </div>
     <div class="card-surface account"><div class="card-head"><div class="card-title row">team@example.test<span class="caption soft">Plus</span></div><button aria-label="更多" aria-expanded="false" class="action action-compact action-icon action-quiet">•••</button></div>
     <div class="card-body"><div class="field-label">每周</div><div class="track"></div><div class="caption">62% 剩余</div></div></div>
+  </div>
+</template>
+<template id="provider" data-name="Application · API 供应商详情" data-w="496" data-x="1564" data-y="1052">
+  <style>
+    .pad{display:grid;place-items:center;min-height:362px}
+    .card-surface{position:relative;width:100%;padding:24px;border:1px solid var(--taste-edge)}
+    h2,dd{margin:0}
+    h2 svg{color:#739cff}
+    dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px 24px;align-items:baseline;margin:24px 0 16px}
+    dt{color:var(--taste-soft)}
+    [aria-expanded]{margin-inline-start:-10px}
+    [aria-expanded=true] svg{transform:rotate(90deg)}
+    ul{list-style:none;margin:8px 0 0;padding-inline-start:12px}
+    li+li{margin-top:6px}
+    .close{position:absolute;right:8px;top:8px;width:var(--taste-control);padding:0}
+    [hidden]{display:none}
+  </style>
+  <div class="pad">
+    <button class="action action-primary action-standard" tabindex="0" aria-haspopup="dialog" hidden>查看 Meridian 详情</button>
+    <section class="card-surface" role="dialog" aria-labelledby="name">
+      <h2 class="section-title row" id="name">
+        <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10" transform="rotate(30 12 12)"/><path d="M2 12h20"/></svg>
+        Meridian
+      </h2>
+      <dl>
+        <dt>上游地址</dt><dd class="code-value">https://meridian.example.test/v1</dd>
+        <dt>API Key</dt><dd class="code-value">demo…4100</dd>
+        <dt>最近更新</dt><dd><time datetime="2026-10-10T16:00:00+08:00">2026年10月10日 16:00</time></dd>
+      </dl>
+      <button class="action action-compact action-quiet" tabindex="0" aria-expanded="false" aria-controls="models">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5" stroke="currentColor" stroke-width="2" fill="none"/></svg>
+        3 个模型
+      </button>
+      <ul id="models" class="focus-outline code-value" tabindex="0" aria-label="已同步的模型" hidden>
+        <li>meridian-chat</li><li>meridian-reason</li><li>meridian-mini</li>
+      </ul>
+      <button class="close action action-standard action-quiet" tabindex="0" aria-label="关闭">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="m4 4 8 8M4 12l8-8" stroke="currentColor" stroke-width="1.5"/></svg>
+      </button>
+    </section>
   </div>
 </template>
 <template id="layout" data-name="Layout · 地址与密钥" data-w="768" data-x="0" data-y="1488">
