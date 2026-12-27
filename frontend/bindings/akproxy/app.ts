@@ -19,6 +19,13 @@ import * as desktop$0 from "./internal/desktop/models.js";
 import * as $models from "./models.js";
 
 /**
+ * APISourceDetail reads the selected API source without contacting its upstream.
+ */
+export function APISourceDetail(id: string): $CancellablePromise<desktop$0.APISourceDetail> {
+    return $Call.ByID(1000634171, id);
+}
+
+/**
  * APISources lists masked upstream records for one page or "all".
  */
 export function APISources(page: string): $CancellablePromise<desktop$0.APISource[] | null> {

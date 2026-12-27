@@ -3,6 +3,7 @@
 
 export type {
     APISource,
+    APISourceDetail,
     Account,
     AccountUsage,
     AppPrefs,

@@ -18,6 +18,15 @@ export interface APISource {
 }
 
 /**
+ * APISourceDetail keeps the summary and model IDs from the same local snapshot.
+ */
+export interface APISourceDetail {
+    "source": APISource;
+    "models": string[] | null;
+    "doc"?: string;
+}
+
+/**
  * Account is a browser-login record safe to show in the window.
  */
 export interface Account {
