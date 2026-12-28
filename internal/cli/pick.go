@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/gum/v2/choose"
+	"charm.land/gum/v2/filter"
 	"charm.land/gum/v2/style"
 )
 
@@ -22,25 +22,49 @@ func gumStyle(foreground string) style.Styles {
 	}
 }
 
-// pickWithGum opens gum's choose list with its default colors.
-func pickWithGum(models []string, current string) (string, error) {
-	options := choose.Options{
-		Options:           append([]string(nil), models...),
-		Limit:             1,
-		Height:            10,
-		Cursor:            "> ",
-		ShowHelp:          true,
-		Header:            "Choose:",
-		InputDelimiter:    "\n",
-		OutputDelimiter:   "\n",
-		Padding:           "0 0",
-		CursorStyle:       gumStyle("212"),
-		HeaderStyle:       gumStyle("99"),
-		ItemStyle:         gumStyle(""),
-		SelectedItemStyle: gumStyle("212"),
-	}
+func prioritizeModel(models []string, current string) []string {
+	out := make([]string, 0, len(models))
 	if current != "" {
-		options.Selected = []string{current}
+		for _, id := range models {
+			if id == current {
+				out = append(out, id)
+				break
+			}
+		}
+	}
+	for _, id := range models {
+		if id == current && len(out) > 0 {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
+// pickWithGum opens gum's fuzzy filter list with its default colors.
+func pickWithGum(models []string, current string) (string, error) {
+	options := filter.Options{
+		Options:          prioritizeModel(models, current),
+		Indicator:        "•",
+		IndicatorStyle:   gumStyle("212"),
+		Limit:            1,
+		ShowHelp:         true,
+		Strict:           true,
+		Fuzzy:            true,
+		FuzzySort:        true,
+		Sort:             true,
+		Height:           10,
+		Prompt:           "> ",
+		PromptStyle:      gumStyle("240"),
+		Placeholder:      "Filter...",
+		PlaceholderStyle: gumStyle("240"),
+		HeaderStyle:      gumStyle("99"),
+		TextStyle:        gumStyle(""),
+		CursorTextStyle:  gumStyle("212"),
+		MatchStyle:       gumStyle("212"),
+		InputDelimiter:   "\n",
+		OutputDelimiter:  "\n",
+		Padding:          "0 0",
 	}
 	reader, writer, err := os.Pipe()
 	if err != nil {

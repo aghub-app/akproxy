@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"path/filepath"
 
@@ -10,6 +11,8 @@ import (
 
 // Version is the release injected at build time. Dev builds stay "dev".
 var Version = "dev"
+
+var fetchModels = desktop.FetchModels
 
 // Execute parses args with cobra and runs the command. Help is written to stdout.
 func Execute(stdout io.Writer, paths desktop.Paths, args []string) error {
@@ -67,15 +70,23 @@ func runProvider(paths desktop.Paths, name string, args []string) error {
 	if err := requireApp(paths.Config); err != nil {
 		return err
 	}
-	model, err := ReadModelID(filepath.Join(paths.Root, "cli.json"))
-	if err != nil {
-		return err
-	}
 	base, key, err := desktop.ClientCredential(paths.Config)
 	if err != nil {
 		return err
 	}
-	launch, err := BuildLaunch(name, base, key, model, args)
+	models, err := fetchModels(base, key)
+	if err != nil {
+		return err
+	}
+	if len(models) == 0 {
+		return errors.New("暂无可选模型，请先在 akproxy 中添加订阅或 API 来源")
+	}
+	saved, err := ReadModelID(filepath.Join(paths.Root, "cli.json"))
+	if err != nil && !errors.Is(err, errNoModel) {
+		return err
+	}
+	model := defaultModelFor(name, saved, models)
+	launch, err := BuildLaunch(name, base, key, model, models, args)
 	if err != nil {
 		return err
 	}
