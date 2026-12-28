@@ -37,11 +37,11 @@ type Runtime struct {
 	loginMu     sync.Mutex
 	loginCancel context.CancelFunc
 
-	sourcesMu    sync.Mutex
-	catalog      *ModelsCatalog
-	modelsSync   *modelsDevSync
-	httpClient   *http.Client
-	detectAgents func() []string
+	effectivePath string // guarded by editMu
+	catalog       *ModelsCatalog
+	modelsSync    *modelsDevSync
+	httpClient    *http.Client
+	detectAgents  func() []string
 
 	emit func(event string, data any)
 }
@@ -164,28 +164,32 @@ func (r *Runtime) start() error {
 	}
 	r.mu.Unlock()
 
-	cfg, err := loadConfig(r.paths.Config)
+	// Hold edits until CPA has attached its watcher. A listening socket alone
+	// is too early: an immediate first source update could otherwise be missed.
+	r.editMu.Lock()
+	watcher, cfg, err := r.prepareProjectionLocked()
 	if err != nil {
+		r.editMu.Unlock()
 		return err
 	}
-	cfg.AuthDir = r.paths.Auth
-	if port, ok, err := EnvPort(); ok {
-		if err != nil {
-			return err
-		}
-		cfg.Port = port
+	effectivePath := r.effectivePath
+	ready := make(chan struct{})
+	applied := sync.OnceFunc(func() { close(ready) })
+	if cfg.Home.Enabled { // CPA Home runs without a local watcher.
+		applied()
 	}
-	if err := CheckRunnable(cfg, r.paths.Auth); err != nil {
-		return err
-	}
+	listen := SavedListen(cfg)
 	manager := coreauth.NewManager(r.accountStore(), authSelector(cfg), nil)
 	svc, err := cliproxy.NewBuilder().
 		WithConfig(cfg).
-		WithConfigPath(r.paths.Config).
+		WithConfigPath(effectivePath).
+		WithHooks(cliproxy.Hooks{OnConfigApplied: func(*cliproxy.Service, *config.Config) { applied() }}).
 		WithCoreAuthManager(manager).
 		WithServerOptions(sdkapi.WithRouterConfigurator(registerOpenAPIRoutes)).
 		Build()
 	if err != nil {
+		r.closeProjectionLocked(watcher, effectivePath)
+		r.editMu.Unlock()
 		return fmt.Errorf("服务无法创建: %w", err)
 	}
 
@@ -194,7 +198,19 @@ func (r *Runtime) start() error {
 	runErr := make(chan error, 1)
 	go func() {
 		defer close(done)
+		defer func() {
+			cancel()
+			r.editMu.Lock()
+			r.closeProjectionLocked(watcher, effectivePath)
+			r.editMu.Unlock()
+		}()
+		go r.watchConfig(ctx, watcher)
 		err := svc.Run(ctx)
+		// The SDK registry is process-wide. Do not carry stopped routes into
+		// the next run if the user changes or deletes a source while stopped.
+		for _, a := range manager.List() {
+			cliproxy.GlobalModelRegistry().UnregisterClient(a.ID)
+		}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			runErr <- err
 			return
@@ -202,8 +218,9 @@ func (r *Runtime) start() error {
 		runErr <- nil
 	}()
 
-	listen := SavedListen(cfg)
-	if err := waitUntilListening(ctx, listen, runErr); err != nil {
+	err = waitUntilListening(ctx, listen, ready, runErr)
+	r.editMu.Unlock()
+	if err != nil {
 		classified := ClassifyError(err)
 		if classified.Code == ErrCodePortInUse && classified.Params["port"] == "" && listen.Port > 0 {
 			classified = portInUseError(listen.Port, err)
@@ -393,7 +410,14 @@ func (r *Runtime) watchExit(done chan struct{}, runErr chan error) {
 	r.emit("server:status", mustStatus(r))
 }
 
-func waitUntilListening(ctx context.Context, listen Listen, runErr chan error) error {
+func waitUntilListening(ctx context.Context, listen Listen, ready <-chan struct{}, runErr chan error) error {
+	select {
+	case <-ready:
+	case err := <-runErr:
+		return fmt.Errorf("服务启动失败: %w", err)
+	case <-time.After(20 * time.Second):
+		return fmt.Errorf("服务启动超时")
+	}
 	address, _ := ClientURL(listen)
 	target := strings.TrimPrefix(strings.TrimPrefix(address, "https://"), "http://")
 	deadline := time.Now().Add(20 * time.Second)

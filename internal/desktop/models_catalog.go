@@ -507,12 +507,7 @@ func (c *ModelsCatalog) saveToDisk(cache ModelsCatalogCache) error {
 	if err != nil {
 		return fmt.Errorf("序列化模型缓存失败: %w", err)
 	}
-	tmp := c.cachePath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return fmt.Errorf("写入模型缓存失败: %w", err)
-	}
-	if err := os.Rename(tmp, c.cachePath); err != nil {
-		_ = os.Remove(tmp)
+	if err := writeAtomic(c.cachePath, data); err != nil {
 		return fmt.Errorf("保存模型缓存失败: %w", err)
 	}
 	return nil

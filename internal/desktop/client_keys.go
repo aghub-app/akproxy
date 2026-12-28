@@ -58,7 +58,7 @@ func writeClientKeyMeta(root string, meta map[string]clientKeyMeta) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(root, clientKeysMetaFile), append(body, '\n'), 0o600)
+	return writeAtomic(filepath.Join(root, clientKeysMetaFile), append(body, '\n'))
 }
 
 // buildClientKeyEntries pairs raw config keys with their stored label and creation timestamp.

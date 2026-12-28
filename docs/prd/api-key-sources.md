@@ -10,7 +10,7 @@
 
 - OpenCode Go 与 Command Code Goat 归入「订阅」。旧路径 `/opencode-go` 与 `/commandcode` 均转到 `/subscriptions`。原「自定义」改为「API 来源」（`/custom`），保留模板和手动添加的网关。
 - 首页无凭据时分别提供「添加订阅」和「接入 API」。添加任意一项后，首页即判定存在上游凭据，按服务状态显示启动提示或接入与测试；修改设置或其他页面不得删除这些上游配置。
-- 添加、刷新模型或删除操作直接写入配置文件并在服务运行中热重载生效，无需重启服务。
+- 添加、刷新模型或删除只提交 `sources.json`，不改变 `config.yaml` 的任何字节。运行中的服务自动热重载。升级时保留原文件中的旧上游，确认过的旧副本不重复使用。
 
 ### 2. `models.dev` 目录同步
 
@@ -24,7 +24,7 @@
 - 添加弹窗仅包含 **API Key** 一个输入框，并在输入框上方提供清晰的分步获取指引及可点击的控制台外链（在系统默认浏览器打开）：
   - **OpenCode Go**：引导前往 OpenCode Console（`https://opencode.ai/console`）选择工作区、确认 Go 订阅，从账号菜单进入「API keys」（所有者/管理员亦可经侧边栏「API › API keys」）点击「Create API key」创建个人 API Key（`oc_sk_...`）。
   - **Command Code Goat**：引导前往 Command Code「API keys」页面（`https://commandcode.ai/settings/keys`）确认 GOAT 或更高套餐，点击「Generate API key」生成 User API Key（`CMD_API_KEY`）。
-- 提交时先校验 API Key 可用性（鉴权失败直接拒绝添加并给出明确错误），再结合 `models.dev` 目录按原模型名写入配置。
+- 提交时先校验 API Key 可用性（鉴权失败直接拒绝添加并给出明确错误），再结合 `models.dev` 目录按原模型名保存端点。
 - 接入现有 `AccountUsage`、后台 60 秒轮询与设置 → 通用中的额度显示开关：
   - **OpenCode Go**：查询用量接口（`opencode.ai/zen/go/v1/usage`，兼容 `/inference/go/v1/usage`）展示 5 小时滚动、每周与每月窗口。
   - **Command Code Goat**：查询 `api.commandcode.ai/alpha/billing/credits` 与 `api.commandcode.ai/alpha/billing/subscriptions` 展示 5 小时、每周窗口、套餐名及明确返回的积分余额。
@@ -51,7 +51,7 @@
   - `Base URL` 具备极致防呆解析：自动去除首尾空白、缺失协议时自动补全 `https://`（本地地址 `localhost`/`127.0.0.1`/`::1` 补 `http://`）、容错末尾 `/`、兼容带或不带 `/v1`，以及自动剥离误粘的 `/chat/completions`、`/completions`、`/responses`、`/messages`、`/messages/count_tokens`、`/models` 等后缀。
   - 提交时**并发探测** OpenAI 格式与 Anthropic（`/v1/messages`）格式；两者均成功时优先稳定结果（默认优先 OpenAI；若用户明确粘贴了 `/messages` 路径则优先 Anthropic）。
   - 探测不到任何可用模型或鉴权/连接失败时直接拒绝添加并给出明确错误原因。
-  - 探测成功后按原模型名写入 `CLIProxyAPI` 配置（`openai-compatibility` 或 `claude-api-key`）并热重载生效。
+  - 探测成功后按原模型名保存到 `sources.json`，运行中的代理通过 `openai-compatibility` 或 `claude-api-key` 热重载生效。
 
 ### 5. 极简卡片交互
 
@@ -83,3 +83,5 @@
 7. Key 订阅校验返回 401 时在弹窗显示错误，允许更正后重试。失败不增加来源或改变首页状态。成功后仅在对应订阅中显示该账号。
 8. 在中英文和明暗外观下，用鼠标和键盘打开、关闭模板和手动来源。离线从列表分别打开同模板两把 Key，清单各自匹配上次同步结果，长清单能滚到末项。刷新和删除不打开详情。
 9. 含凭据的地址、未通过校验的文档链接和完整密钥不出现在详情中。无本地模板缓存时仍能查看来源与模型。
+10. 没有手写上游时，三种协议的受管模型均可列出和对话。刷新替换旧模型，删除后不再路由。检查每次操作前后用户 YAML 字节相同。
+11. 旧记录只恢复唯一匹配的绑定。手写和有歧义的上游保持原样，删除或刷新已迁移的卡片后旧模型不会重新出现。来源文件损坏时提示错误并保留原文件。无效投影或写入失败不改变可用来源。

@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -108,6 +109,7 @@ func TestAPISourcesLifecycleAndConfigPreservation(t *testing.T) {
 		t.Fatalf("seed manual config failed: %v", err)
 	}
 
+	before := sha256.Sum256(sourceBytes(t, rt.paths.Config))
 	// 1. Add custom source.
 	customDTO, err := rt.AddCustomSource("sk-custom-secret-123456", customSrv.URL)
 	if err != nil {
@@ -138,6 +140,9 @@ func TestAPISourcesLifecycleAndConfigPreservation(t *testing.T) {
 		t.Fatalf("unexpected commandcode DTO: %+v", ccDTO)
 	}
 
+	if sha256.Sum256(sourceBytes(t, rt.paths.Config)) != before {
+		t.Fatal("manual or catalog source rewrote config.yaml")
+	}
 	// 4. Verify Home() reports credentials and SaveService preserves all entries.
 	home, err := rt.Home()
 	if err != nil || !home.HasCredentials {
@@ -152,7 +157,7 @@ func TestAPISourcesLifecycleAndConfigPreservation(t *testing.T) {
 		t.Fatalf("SaveService failed: %v", err)
 	}
 
-	cfg, err := loadConfig(rt.paths.Config)
+	_, cfg, err := rt.projectLocked()
 	if err != nil {
 		t.Fatalf("loadConfig failed: %v", err)
 	}
@@ -345,6 +350,7 @@ func TestAddAndRefreshTemplateSourceProbeAndCatalogFallback(t *testing.T) {
 		}),
 	}
 
+	before := sha256.Sum256(sourceBytes(t, rt.paths.Config))
 	// 1. 401 auth failure must be rejected (no silent fallback).
 	if _, err := rt.AddTemplateSource("deepseek", "ds-bad-key"); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("expected 401 error for bad DeepSeek key, got %v", err)
@@ -373,7 +379,7 @@ func TestAddAndRefreshTemplateSourceProbeAndCatalogFallback(t *testing.T) {
 		t.Fatalf("expected second key for same template to succeed, got %v", err)
 	}
 
-	cfg, err := loadConfig(rt.paths.Config)
+	_, cfg, err := rt.projectLocked()
 	if err != nil {
 		t.Fatalf("loadConfig failed: %v", err)
 	}
@@ -397,7 +403,7 @@ func TestAddAndRefreshTemplateSourceProbeAndCatalogFallback(t *testing.T) {
 	if mmDTO.Label != "MiniMax (minimax.cn)" || mmDTO.Protocol != protocolAnthropic || mmDTO.ModelCount != 1 {
 		t.Fatalf("unexpected MiniMax DTO: %+v", mmDTO)
 	}
-	cfg, err = loadConfig(rt.paths.Config)
+	_, cfg, err = rt.projectLocked()
 	if err != nil {
 		t.Fatalf("loadConfig after minimax failed: %v", err)
 	}
@@ -420,6 +426,9 @@ func TestAddAndRefreshTemplateSourceProbeAndCatalogFallback(t *testing.T) {
 		if err := rt.DeleteAPISource(id); err != nil {
 			t.Fatalf("DeleteAPISource(%s) failed: %v", id, err)
 		}
+	}
+	if sha256.Sum256(sourceBytes(t, rt.paths.Config)) != before {
+		t.Fatal("template mutations rewrote config.yaml")
 	}
 }
 

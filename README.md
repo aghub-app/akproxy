@@ -75,7 +75,7 @@ macOS 发布流程会对包签名并公证。自己在本地构建的是 ad-hoc 
 - **监听地址或端口**：修改后要重启服务才会使用新地址
 - **退出应用**：服务一起停。没有菜单栏常驻
 
-数据在系统用户配置目录的 `akproxy/` 里。macOS 是 `~/Library/Application Support/akproxy`：`config.yaml` 是配置，`auths/` 是登录账号。
+数据在系统用户配置目录的 `akproxy/` 里。macOS 是 `~/Library/Application Support/akproxy`：`config.yaml` 保存服务设置和手写上游，`sources.json` 保存 Key 订阅和 API 来源，`auths/` 保存登录账号。
 
 ## 开发
 

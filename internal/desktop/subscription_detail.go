@@ -41,8 +41,9 @@ func (r *Runtime) SubscriptionAccountDetail(page, id string) (SubscriptionAccoun
 			return SubscriptionAccountDetail{}, errors.New("账号不存在")
 		}
 		rec := records[idx]
-		models := make([]APISourceModel, 0, len(rec.Models))
-		for _, modelID := range rec.Models {
+		ids := rec.modelIDs()
+		models := make([]APISourceModel, 0, len(ids))
+		for _, modelID := range ids {
 			cleaned := rec.displayText(modelID)
 			if cleaned == "" {
 				continue
