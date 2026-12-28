@@ -3,9 +3,11 @@ package updates
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -35,17 +37,55 @@ func (t releaseListTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	resp, err := base.RoundTrip(req)
-	if err != nil || resp.StatusCode != http.StatusOK || !strings.HasSuffix(req.URL.Path, "/releases") {
-		return resp, err
+	if !strings.HasSuffix(req.URL.Path, "/releases") {
+		return base.RoundTrip(req)
 	}
-	defer resp.Body.Close()
+	// Wails requests only ten items. Keep the original origin, transport
+	// and check deadline across pages. A partial feed can't decide a winner.
+	var best releaseCandidate
+	for page := 1; ; page++ {
+		next := req.Clone(req.Context())
+		query := next.URL.Query()
+		query.Set("per_page", "100")
+		query.Set("page", strconv.Itoa(page))
+		next.URL.RawQuery = query.Encode()
+		resp, err := base.RoundTrip(next)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			if page == 1 {
+				return resp, nil
+			}
+			resp.Body.Close()
+			return nil, fmt.Errorf("github: releases page %d: HTTP %d", page, resp.StatusCode)
+		}
+		err = best.consider(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		if strings.Contains(resp.Header.Get("Link"), `rel="next"`) {
+			continue
+		}
+		body := append(append([]byte{'['}, best.raw...), ']')
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		resp.ContentLength = int64(len(body))
+		resp.Header.Del("Content-Length")
+		return resp, nil
+	}
+}
+
+type releaseCandidate struct {
+	tag string
+	raw json.RawMessage
+}
+
+func (best *releaseCandidate) consider(body io.Reader) error {
 	var list []json.RawMessage
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return nil, err
+	if err := json.NewDecoder(body).Decode(&list); err != nil {
+		return err
 	}
-	var best json.RawMessage
-	var version string
 	for _, raw := range list {
 		var r struct {
 			Tag        string `json:"tag_name"`
@@ -53,19 +93,15 @@ func (t releaseListTransport) RoundTrip(req *http.Request) (*http.Response, erro
 			Draft      bool   `json:"draft"`
 		}
 		if err := json.Unmarshal(raw, &r); err != nil {
-			return nil, err
+			return err
 		}
 		kind := "stable"
 		if r.Prerelease {
 			kind = "prerelease"
 		}
-		if !r.Draft && acceptsRelease("rc", r.Tag, kind) && semver.Compare(r.Tag, version) > 0 {
-			best, version = raw, r.Tag
+		if !r.Draft && acceptsRelease("rc", r.Tag, kind) && semver.Compare(r.Tag, best.tag) > 0 {
+			best.raw, best.tag = raw, r.Tag
 		}
 	}
-	body := append(append([]byte{'['}, best...), ']')
-	resp.Body = io.NopCloser(bytes.NewReader(body))
-	resp.ContentLength = int64(len(body))
-	resp.Header.Del("Content-Length")
-	return resp, nil
+	return nil
 }

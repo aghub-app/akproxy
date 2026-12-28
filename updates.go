@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"runtime"
 	"time"
@@ -48,6 +49,15 @@ func platformLabel() string {
 	}
 }
 
+type installedUpdater struct {
+	*updater.Updater
+	paths desktop.Paths
+}
+
+func (u installedUpdater) Restart(ctx context.Context, target string) error {
+	return u.paths.RestartForUpdate(target, func() error { return u.Updater.Restart(ctx) })
+}
+
 func configureUpdates(app *application.App) error {
 	paths, err := desktop.Resolve()
 	if err != nil {
@@ -73,7 +83,7 @@ func configureUpdates(app *application.App) error {
 	}
 	scheduler = newUpdateScheduler(func(event string, data any) {
 		app.Event.Emit(event, data)
-	}, app.Updater, p.SetChannel)
+	}, installedUpdater{app.Updater, paths}, p.SetChannel)
 	scheduler.Start()
 	app.OnShutdown(func() {
 		scheduler.Stop()

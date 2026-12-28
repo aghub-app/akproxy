@@ -40,7 +40,7 @@ func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) 
 	}
 	a.desktop = service
 	a.syncCLIInstall()
-	a.desktop.StartAuto()
+	a.desktop.StartAuto(version)
 	return nil
 }
 
