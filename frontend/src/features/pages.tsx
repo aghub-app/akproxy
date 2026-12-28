@@ -6,7 +6,7 @@ import { ClientKeyDisplay } from "@/components/client-key-display";
 import { AnimatedField } from "@/components/animated-field";
 import { useSearchParams } from "react-router";
 import { PageHeader, ReadStatus } from "@/components/page";
-import { MoreHorizontal, SquarePen, Trash } from "kubai-icons-react/duotone";
+import { Info, KeyRound, MoreHorizontal, Server, Sliders, SquarePen, Trash } from "kubai-icons-react/duotone";
 import { Plus } from "kubai-icons-react/line";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/table";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import {
   Select,
   SelectItem,
@@ -32,9 +33,9 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { addSilentToast, toastManager } from "@/components/ui/toast";
 import { AboutTab } from "@/features/about";
-import { api, errorText, type AppPrefs, type ClientKeyEntry, type ServiceSettings } from "@/lib/desktop";
+import { api, errorText, type AppPrefs, type ClientKeyEntry, type ServiceSettings, type UpdatePrefsStatus } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
-import { setUiSoundsEnabled } from "@/lib/ui-sounds";
+import { playUiSound, setUiSoundsEnabled } from "@/lib/ui-sounds";
 import { usePresentation } from "@/presentation";
 
 const strategies = [
@@ -42,12 +43,6 @@ const strategies = [
   { value: "weighted-round-robin", label: "加权轮询" },
   { value: "fill-first", label: "填满优先" },
 ];
-
-const listenLabels: Record<string, string> = {
-  local: "只本机",
-  all: "所有网络接口",
-  custom: "自定义地址",
-};
 
 const strategyLabels = Object.fromEntries(strategies.map((item) => [item.value, item.label]));
 
@@ -77,6 +72,20 @@ const GeneralSettings: FC = () => {
   const status = useQuery({ queryKey: ["update-prefs"], queryFn: api.updatePrefStatus });
   const save = useMutation({
     mutationFn: (prefs: AppPrefs) => api.saveUpdatePrefs(prefs),
+    onMutate: async (prefs) => {
+      await client.cancelQueries({ queryKey: ["update-prefs"] });
+      const previous = client.getQueryData<UpdatePrefsStatus>(["update-prefs"]);
+      if (previous) {
+        client.setQueryData<UpdatePrefsStatus>(["update-prefs"], { ...previous, prefs });
+      }
+      return { previous };
+    },
+    onError: (_error, _prefs, context) => {
+      if (context?.previous) {
+        setUiSoundsEnabled(context.previous.prefs.soundEnabled);
+        client.setQueryData(["update-prefs"], context.previous);
+      }
+    },
     onSuccess: (next) => {
       client.setQueryData(["update-prefs"], next);
       void client.invalidateQueries({ queryKey: ["account-usage"] });
@@ -95,7 +104,7 @@ const GeneralSettings: FC = () => {
             <FieldLabel>{t("界面语言")}</FieldLabel>
           </div>
           <div className="setting-row-control">
-            <Select disabled={save.isPending} value={prefs.language} onValueChange={(language) => {
+            <Select value={prefs.language} onValueChange={(language) => {
               if (language === "system" || language === "zh-CN" || language === "en") save.mutate({ ...prefs, language });
             }}>
               <SelectTrigger className="setting-control-select"><SelectValue>{(value) => value === "zh-CN" ? t("简体中文") : value === "en" ? "English" : t("跟随系统")}</SelectValue></SelectTrigger>
@@ -112,16 +121,18 @@ const GeneralSettings: FC = () => {
             <FieldLabel>{t("明暗模式")}</FieldLabel>
           </div>
           <div className="setting-row-control">
-            <Select disabled={save.isPending} value={prefs.theme} onValueChange={(theme) => {
-              if (theme === "system" || theme === "light" || theme === "dark") save.mutate({ ...prefs, theme });
-            }}>
-              <SelectTrigger className="setting-control-select"><SelectValue>{(value) => value === "light" ? t("浅色") : value === "dark" ? t("深色") : t("跟随系统")}</SelectValue></SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="system">{t("跟随系统")}</SelectItem>
-                <SelectItem value="light">{t("浅色")}</SelectItem>
-                <SelectItem value="dark">{t("深色")}</SelectItem>
-              </SelectPopup>
-            </Select>
+            <SegmentedControl
+              size="sm"
+              aria-label={t("明暗模式")}
+              value={prefs.theme}
+              onValueChange={(theme) => {
+                if (theme === "system" || theme === "light" || theme === "dark") save.mutate({ ...prefs, theme });
+              }}
+            >
+              <SegmentedControlItem value="system">{t("跟随系统")}</SegmentedControlItem>
+              <SegmentedControlItem value="light" data-sound="theme-light">{t("浅色")}</SegmentedControlItem>
+              <SegmentedControlItem value="dark" data-sound="theme-dark">{t("深色")}</SegmentedControlItem>
+            </SegmentedControl>
           </div>
         </Field>
         <Field className="setting-row">
@@ -131,7 +142,6 @@ const GeneralSettings: FC = () => {
           </div>
           <div className="setting-row-control">
             <Switch
-              disabled={save.isPending}
               checked={prefs.livestream}
               onCheckedChange={(checked) => save.mutate({ ...prefs, livestream: checked })}
             />
@@ -143,7 +153,6 @@ const GeneralSettings: FC = () => {
           </div>
           <div className="setting-row-control">
             <Switch
-              disabled={save.isPending}
               checked={prefs.soundEnabled}
               onCheckedChange={(checked) => {
                 setUiSoundsEnabled(checked);
@@ -160,7 +169,6 @@ const GeneralSettings: FC = () => {
           </div>
           <div className="setting-row-control">
             <Switch
-              disabled={save.isPending}
               checked={prefs.usageEnabled}
               onCheckedChange={(checked) => save.mutate({ ...prefs, usageEnabled: checked })}
             />
@@ -172,15 +180,18 @@ const GeneralSettings: FC = () => {
               <FieldLabel>{t("百分比显示")}</FieldLabel>
             </div>
             <div className="setting-row-control">
-              <Select disabled={!prefs.usageEnabled || save.isPending} value={prefs.usagePercentMode} onValueChange={(value) => {
-                if (value === "left" || value === "used") save.mutate({ ...prefs, usagePercentMode: value });
-              }}>
-                <SelectTrigger className="setting-control-select"><SelectValue>{(value) => value === "used" ? t("已用") : t("剩余")}</SelectValue></SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value="left">{t("剩余")}</SelectItem>
-                  <SelectItem value="used">{t("已用")}</SelectItem>
-                </SelectPopup>
-              </Select>
+              <SegmentedControl
+                size="sm"
+                aria-label={t("百分比显示")}
+                disabled={!prefs.usageEnabled}
+                value={prefs.usagePercentMode}
+                onValueChange={(value) => {
+                  if (value === "left" || value === "used") save.mutate({ ...prefs, usagePercentMode: value });
+                }}
+              >
+                <SegmentedControlItem value="left">{t("剩余")}</SegmentedControlItem>
+                <SegmentedControlItem value="used">{t("已用")}</SegmentedControlItem>
+              </SegmentedControl>
             </div>
           </Field>
           <Field className="setting-row">
@@ -188,15 +199,18 @@ const GeneralSettings: FC = () => {
               <FieldLabel>{t("重置时间")}</FieldLabel>
             </div>
             <div className="setting-row-control">
-              <Select disabled={!prefs.usageEnabled || save.isPending} value={prefs.usageResetMode} onValueChange={(value) => {
-                if (value === "countdown" || value === "exact") save.mutate({ ...prefs, usageResetMode: value });
-              }}>
-                <SelectTrigger className="setting-control-select"><SelectValue>{(value) => value === "exact" ? t("具体时间") : t("倒计时")}</SelectValue></SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value="countdown">{t("倒计时")}</SelectItem>
-                  <SelectItem value="exact">{t("具体时间")}</SelectItem>
-                </SelectPopup>
-              </Select>
+              <SegmentedControl
+                size="sm"
+                aria-label={t("重置时间")}
+                disabled={!prefs.usageEnabled}
+                value={prefs.usageResetMode}
+                onValueChange={(value) => {
+                  if (value === "countdown" || value === "exact") save.mutate({ ...prefs, usageResetMode: value });
+                }}
+              >
+                <SegmentedControlItem value="countdown">{t("倒计时")}</SegmentedControlItem>
+                <SegmentedControlItem value="exact">{t("具体时间")}</SegmentedControlItem>
+              </SegmentedControl>
             </div>
           </Field>
         </fieldset>
@@ -258,6 +272,33 @@ const ClientKeysTable: FC<{
   const rows = entries
     .map((entry) => ({ ...entry, key: entry.key.trim(), label: entry.label.trim() }))
     .filter((entry) => entry.key !== "");
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+
+  function handleDelete(entry: ClientKeyEntry, index: number) {
+    if (rows.length <= 1) return;
+    onChange(rows.filter((item) => item.key !== entry.key));
+    const toastId = toastManager.add({
+      title: t("已删除密钥"),
+      description: entry.label || undefined,
+      timeout: 5000,
+      actionProps: {
+        children: t("撤销"),
+        onClick: () => {
+          playUiSound("undo");
+          const current = rowsRef.current;
+          if (current.some((item) => item.key === entry.key)) {
+            toastManager.close(toastId);
+            return;
+          }
+          const restored = [...current];
+          restored.splice(Math.min(index, restored.length), 0, entry);
+          onChange(restored);
+          toastManager.close(toastId);
+        },
+      },
+    });
+  }
 
   function handleCreate(event: FormEvent) {
     event.preventDefault();
@@ -289,7 +330,13 @@ const ClientKeysTable: FC<{
 
   return (
     <div className="w-full">
-      <Table variant="plain">
+      <Table variant="plain" className="client-keys-table">
+        <colgroup>
+          <col className="w-[24%]" />
+          <col className="w-[38%]" />
+          <col className="w-[20%]" />
+          <col className="w-[18%]" />
+        </colgroup>
         <TableHeader>
           <TableRow>
             <TableHead>{t("名称")}</TableHead>
@@ -307,19 +354,27 @@ const ClientKeysTable: FC<{
                   <Plus size={15} trigger="auto" />
                   {t("新建 API key")}
                 </PopoverTrigger>
-                <PopoverPopup align="end" sideOffset={6} className="w-72">
-                  <form className="flex items-center gap-2" onSubmit={handleCreate}>
-                    <Input
-                      autoFocus
-                      size="sm"
-                      className="min-w-0 flex-1"
-                      maxLength={80}
-                      aria-label={t("名称")}
-                      placeholder={t("输入密钥名称（可选）")}
-                      value={newLabel}
-                      onChange={(event) => setNewLabel(event.target.value)}
-                    />
-                    <Button type="submit" size="sm">{t("创建")}</Button>
+                <PopoverPopup align="end" sideOffset={8} flush className="w-96">
+                  <form onSubmit={handleCreate}>
+                    <div className="flex flex-col gap-4 p-5">
+                      <div className="card-title">{t("新建 API key")}</div>
+                      <Field>
+                        <FieldLabel>{t("名称")}</FieldLabel>
+                        <Input
+                          autoFocus
+                          maxLength={80}
+                          placeholder={t("例如 Claude Code、个人脚本（可选）")}
+                          value={newLabel}
+                          onChange={(event) => setNewLabel(event.target.value)}
+                        />
+                      </Field>
+                    </div>
+                    <div className="popover-actions">
+                      <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+                        {t("取消")}
+                      </Button>
+                      <Button type="submit">{t("创建")}</Button>
+                    </div>
                   </form>
                 </PopoverPopup>
               </Popover>
@@ -334,7 +389,7 @@ const ClientKeysTable: FC<{
               </TableCell>
             </TableRow>
           ) : (
-            rows.map((entry) => {
+            rows.map((entry, index) => {
               const created = formatKeyCreatedAt(entry.createdAt, locale);
               const isEditing = editingKey === entry.key;
               return (
@@ -398,7 +453,10 @@ const ClientKeysTable: FC<{
                         data-sound="none"
                         onClick={() => {
                           void Clipboard.SetText(entry.key).then(
-                            () => addSilentToast({ title: t("已复制 API key"), type: "success" }),
+                            () => {
+                              playUiSound("copy");
+                              addSilentToast({ title: t("已复制 API key"), type: "success" });
+                            },
                             (error: unknown) => addSilentToast({ title: errorText(error), type: "error" }),
                           );
                         }}
@@ -413,7 +471,12 @@ const ClientKeysTable: FC<{
                           <MenuItem onClick={() => startRename(entry)}>
                             <SquarePen size={15} trigger="auto" />{t("重命名")}
                           </MenuItem>
-                          <MenuItem variant="destructive" onClick={() => onChange(rows.filter((item) => item.key !== entry.key))}>
+                          <MenuItem
+                            variant="destructive"
+                            data-sound="delete"
+                            disabled={rows.length <= 1}
+                            onClick={() => handleDelete(entry, index)}
+                          >
                             <Trash size={15} trigger="auto" />{t("删除")}
                           </MenuItem>
                         </MenuPopup>
@@ -434,6 +497,10 @@ const ServiceForm: FC<{ initial: ServiceSettings }> = ({ initial }) => {
   const { t } = usePresentation();
   const client = useQueryClient();
   const [form, setForm] = useState(initial);
+  const [listenModeUi, setListenModeUi] = useState(initial.listenMode);
+  const [customHostDraft, setCustomHostDraft] = useState(initial.customHost);
+  const [customHostError, setCustomHostError] = useState(false);
+  const [customHostSaving, setCustomHostSaving] = useState(false);
   const latest = useRef(initial);
   const seq = useRef(0);
   const timer = useRef<number | null>(null);
@@ -491,6 +558,64 @@ const ServiceForm: FC<{ initial: ServiceSettings }> = ({ initial }) => {
     setForm(next);
     persist(next, immediate);
   }
+  const portInvalid = !Number.isInteger(form.port) || form.port < 1 || form.port > 65535;
+  const customHostUnchanged =
+    form.listenMode === "custom" && customHostDraft.trim() === form.customHost.trim();
+
+  function handleSaveCustomHost(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = customHostDraft.trim();
+    if (!trimmed) {
+      setCustomHostError(true);
+      return;
+    }
+    setCustomHostError(false);
+    const next: ServiceSettings = {
+      ...latest.current,
+      listenMode: "custom",
+      customHost: trimmed,
+    };
+    if (!canPersistService(next)) {
+      return;
+    }
+    latest.current = next;
+    setForm(next);
+    setCustomHostDraft(trimmed);
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    const id = ++seq.current;
+    setCustomHostSaving(true);
+    writes.current = writes.current
+      .then(() => api.saveService(next))
+      .then(async () => {
+        if (id === seq.current) {
+          await client.invalidateQueries({ queryKey: ["status"] });
+          await client.invalidateQueries({ queryKey: ["home"] });
+        }
+        addSilentToast({ title: t("已保存"), type: "success" });
+      })
+      .catch((error: unknown) => notifyAppError(error, { client }))
+      .finally(() => setCustomHostSaving(false));
+  }
+
+  useEffect(() => {
+    if (tab !== "service" && listenModeUi === "custom" && form.listenMode !== "custom") {
+      setListenModeUi(form.listenMode);
+      setCustomHostDraft(form.customHost);
+      setCustomHostError(false);
+    }
+  }, [tab, listenModeUi, form.listenMode, form.customHost]);
+
+  function revertUnsavedCustomHost() {
+    if (listenModeUi === "custom" && form.listenMode !== "custom" && !customHostSaving) {
+      setListenModeUi(form.listenMode);
+      setCustomHostDraft(form.customHost);
+      setCustomHostError(false);
+    }
+  }
+
   return (
     <Tabs
       className="settings gap-0"
@@ -499,55 +624,116 @@ const ServiceForm: FC<{ initial: ServiceSettings }> = ({ initial }) => {
     >
       <PageHeader>
         <TabsList aria-label={t("设置")}>
-          <TabsTab value="service">{t("服务")}</TabsTab>
-          <TabsTab value="clients">{t("密钥")}</TabsTab>
-          <TabsTab value="general">{t("通用")}</TabsTab>
-          <TabsTab value="about">{t("关于")}</TabsTab>
+          <TabsTab value="service">
+            <Server size={16} trigger="auto" />
+            {t("服务")}
+          </TabsTab>
+          <TabsTab value="clients">
+            <KeyRound size={16} trigger="auto" />
+            {t("密钥")}
+          </TabsTab>
+          <TabsTab value="general">
+            <Sliders size={16} trigger="auto" />
+            {t("通用")}
+          </TabsTab>
+          <TabsTab value="about">
+            <Info size={16} trigger="auto" />
+            {t("关于")}
+          </TabsTab>
         </TabsList>
       </PageHeader>
       <TabsPanel value="service" className="flex flex-col gap-5">
         <div className="settings-section">
-          <Field className="setting-row-column">
+          <Field
+            className="setting-row-column"
+            onBlur={(event) => {
+              const nextFocus = event.relatedTarget as Node | null;
+              if (nextFocus && event.currentTarget.contains(nextFocus)) {
+                return;
+              }
+              if (
+                listenModeUi === "custom" &&
+                form.listenMode !== "custom" &&
+                !customHostSaving &&
+                (customHostDraft.trim() === "" || customHostDraft.trim() === form.customHost.trim())
+              ) {
+                revertUnsavedCustomHost();
+              }
+            }}
+          >
             <div className="setting-row-main">
               <div className="setting-row-copy">
                 <FieldLabel>{t("监听范围")}</FieldLabel>
-                {form.listenMode === "all" ? (
+                {listenModeUi === "all" ? (
                   <FieldDescription>
                     {t("同一网络上的其他设备也能连接。")}
                   </FieldDescription>
                 ) : null}
               </div>
               <div className="setting-row-control">
-                <Select
-                  value={form.listenMode}
+                <SegmentedControl
+                  size="sm"
+                  aria-label={t("监听范围")}
+                  value={listenModeUi}
                   onValueChange={(value) => {
-                    if (value === "local" || value === "all" || value === "custom") {
+                    if (value === "local" || value === "all") {
+                      setListenModeUi(value);
+                      setCustomHostError(false);
                       edit({ listenMode: value }, true);
+                    } else if (value === "custom") {
+                      setListenModeUi("custom");
+                      setCustomHostError(false);
                     }
                   }}
                 >
-                  <SelectTrigger className="setting-control-select">
-                    <SelectValue>
-                      {(value) => (typeof value === "string" ? t(listenLabels[value]) : null)}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    <SelectItem value="local">{t("只本机")}</SelectItem>
-                    <SelectItem value="all">{t("所有网络接口")}</SelectItem>
-                    <SelectItem value="custom">{t("自定义地址")}</SelectItem>
-                  </SelectPopup>
-                </Select>
+                  <SegmentedControlItem value="local">{t("仅本机")}</SegmentedControlItem>
+                  <SegmentedControlItem value="all">{t("全部接口")}</SegmentedControlItem>
+                  <SegmentedControlItem value="custom">{t("自定义")}</SegmentedControlItem>
+                </SegmentedControl>
               </div>
             </div>
             <AnimatePresence initial={false}>
-              {form.listenMode === "custom" ? (
+              {listenModeUi === "custom" ? (
                 <AnimatedField key="custom-host">
-                  {(present) => <Input
-                    value={form.customHost}
-                    placeholder="192.168.1.8"
-                    disabled={!present}
-                    onChange={(event) => edit({ customHost: event.target.value })}
-                  />}
+                  {(present) => (
+                    <form className="flex flex-col gap-1.5 pt-2.5" onSubmit={handleSaveCustomHost}>
+                      <div className="flex items-center gap-2">
+                        <Input
+                          autoFocus={form.listenMode !== "custom"}
+                          className="min-w-0 flex-1"
+                          value={customHostDraft}
+                          placeholder="192.168.1.8"
+                          aria-label={t("自定义地址")}
+                          aria-invalid={customHostError || undefined}
+                          disabled={!present || customHostSaving}
+                          onChange={(event) => {
+                            setCustomHostDraft(event.target.value);
+                            if (customHostError && event.target.value.trim() !== "") {
+                              setCustomHostError(false);
+                            }
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape" && form.listenMode !== "custom") {
+                              event.preventDefault();
+                              revertUnsavedCustomHost();
+                            }
+                          }}
+                        />
+                        <Button
+                          type="submit"
+                          disabled={!present || customHostUnchanged}
+                          loading={customHostSaving}
+                        >
+                          {t("保存")}
+                        </Button>
+                      </div>
+                      {customHostError ? (
+                        <p role="alert" className="caption text-destructive-foreground">
+                          {t("请填写自定义监听地址")}
+                        </p>
+                      ) : null}
+                    </form>
+                  )}
                 </AnimatedField>
               ) : null}
             </AnimatePresence>
@@ -555,6 +741,11 @@ const ServiceForm: FC<{ initial: ServiceSettings }> = ({ initial }) => {
           <Field className="setting-row">
             <div className="setting-row-copy">
               <FieldLabel>{t("端口")}</FieldLabel>
+              {portInvalid ? (
+                <FieldDescription role="alert" className="text-destructive-foreground">
+                  {t("请填写 1 到 65535 之间的端口")}
+                </FieldDescription>
+              ) : null}
             </div>
             <div className="setting-row-control">
               <Input
@@ -563,6 +754,7 @@ const ServiceForm: FC<{ initial: ServiceSettings }> = ({ initial }) => {
                 min={1}
                 max={65535}
                 step={1}
+                aria-invalid={portInvalid || undefined}
                 value={form.port || ""}
                 onChange={(event) => {
                   const raw = event.target.value;

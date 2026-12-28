@@ -10,6 +10,7 @@ import {
   ChevronUpIcon,
 } from "kubai-icons-react/line";
 import type * as React from "react";
+import { useOverlaySound } from "@/hooks/use-overlay-sound";
 import { cn } from "@/lib/utils";
 
 export const Select: typeof SelectPrimitive.Root = SelectPrimitive.Root;
@@ -114,6 +115,7 @@ export function SelectPopup({
   alignItemWithTrigger = true,
   anchor,
   portalProps,
+  ref,
   ...props
 }: SelectPrimitive.Popup.Props & {
   portalProps?: SelectPrimitive.Portal.Props;
@@ -124,6 +126,7 @@ export function SelectPopup({
   alignItemWithTrigger?: SelectPrimitive.Positioner.Props["alignItemWithTrigger"];
   anchor?: SelectPrimitive.Positioner.Props["anchor"];
 }): React.ReactElement {
+  const popupRef = useOverlaySound(ref);
   return (
     <SelectPrimitive.Portal {...portalProps}>
       <SelectPrimitive.Positioner
@@ -131,13 +134,15 @@ export function SelectPopup({
         alignItemWithTrigger={alignItemWithTrigger}
         alignOffset={alignOffset}
         anchor={anchor}
-        className="z-50 select-none"
+        collisionPadding={{ top: 68, right: 16, bottom: 16, left: 16 }}
+        className="z-50 select-none data-anchor-hidden:pointer-events-none data-anchor-hidden:invisible"
         data-slot="select-positioner"
         side={side}
         sideOffset={sideOffset}
       >
         <SelectPrimitive.Popup
-          className="origin-(--transform-origin) text-foreground outline-none"
+          ref={popupRef}
+          className="origin-(--transform-origin) text-foreground outline-none transition-[scale,opacity] duration-(--duration-sm) ease-(--ease-out-strong) data-starting-style:scale-96 data-starting-style:opacity-0 data-ending-style:scale-96 data-ending-style:opacity-0 data-ending-style:duration-(--duration-out-sm) data-ending-style:ease-(--ease-in)"
           data-slot="select-popup"
           {...props}
         >

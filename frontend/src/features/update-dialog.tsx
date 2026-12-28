@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/progress";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { toastManager } from "@/components/ui/toast";
 import { api, rawErrorText } from "@/lib/desktop";
 import { currentLocale, localizeErrorMessage, translate } from "@/lib/i18n";
@@ -217,13 +218,17 @@ export const UpdateDialog: FC = () => {
             </div>
           ) : null}
           {phase !== "downloading" && notes ? (
-            <div className="max-h-40 overflow-auto dialog-body text-sm wrap-anywhere [&_a]:text-primary [&_a]:underline [&_h2]:mt-3 [&_h2]:font-medium [&_h2]:text-sm [&_li]:ml-5 [&_ol]:list-decimal [&_ul]:list-disc [&_p]:my-2 [&_img]:max-w-full">
-              <Markdown
-                remarkPlugins={[remarkGfm]}
-                components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> }}
-              >
-                {notes}
-              </Markdown>
+            <div className="dialog-body">
+              <ScrollArea className="w-auto -me-3.5 max-h-44" scrollFade scrollbarGutter overscrollContain>
+                <div className="text-sm wrap-anywhere [&_a]:text-primary [&_a]:underline [&_h2]:mt-3 [&_h2]:font-medium [&_h2]:text-sm [&_li]:ml-5 [&_ol]:list-decimal [&_ul]:list-disc [&_p]:my-2 [&_img]:max-w-full">
+                  <Markdown
+                    remarkPlugins={[remarkGfm]}
+                    components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> }}
+                  >
+                    {notes}
+                  </Markdown>
+                </div>
+              </ScrollArea>
             </div>
           ) : null}
         </motion.div>

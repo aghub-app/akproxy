@@ -3,14 +3,17 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { useRouteError } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { formatAppError } from "@/lib/errors";
+import { formatAppError, parseAppError } from "@/lib/errors";
 import { currentLocale, translate } from "@/lib/i18n";
 
 function ErrorFallbackView({ error, onReset }: { error: unknown; onReset?: () => void }) {
   const locale = currentLocale();
   const t = (source: string) => translate(source, locale);
+  const parsed = parseAppError(error);
   const formatted = formatAppError(error, locale);
-  const detail = error instanceof Error ? error.message : typeof error === "string" ? error : formatted.detail;
+  const description = parsed && parsed.code !== "UNKNOWN"
+    ? formatted.title
+    : t("本地配置与已添加的账号不会丢失，重新加载通常可以恢复。");
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center bg-background p-6 text-foreground">
@@ -20,9 +23,7 @@ function ErrorFallbackView({ error, onReset }: { error: unknown; onReset?: () =>
             <CircleAlert size={40} trigger="none" className="text-destructive-foreground" />
           </EmptyMedia>
           <EmptyTitle>{t("页面遇到一点问题")}</EmptyTitle>
-          <EmptyDescription>
-            {detail && detail !== "操作失败" ? detail : formatted.title}
-          </EmptyDescription>
+          <EmptyDescription>{description}</EmptyDescription>
         </EmptyHeader>
         <div className="empty-actions">
           <Button

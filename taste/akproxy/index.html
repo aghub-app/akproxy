@@ -39,18 +39,38 @@
   font-family: var(--taste-sans);
   font-weight: 500;
   letter-spacing: normal;
+  text-wrap: balance;
 }
 .page-title { font-size: 20px; line-height: 28px; }
 .section-title { font-size: 18px; line-height: 24px; }
 .card-title { font-size: 16px; line-height: 22px; }
 .body-copy, .field-label, .action, .nav-item, .field-control {
-  font: 400 14px/20px var(--taste-sans);
+  font-family: var(--taste-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
   letter-spacing: normal;
 }
 .field-label, .action, .nav-item[aria-current=page] { font-weight: 500; }
-.caption { font: 400 12px/16px var(--taste-sans); }
-.code-value { font: 400 14px/20px var(--taste-mono); }
-.code-block { font: 400 12px/20px var(--taste-mono); overflow-x: auto; }
+.caption {
+  font-family: var(--taste-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+}
+.code-value {
+  font-family: var(--taste-mono);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+}
+.code-block {
+  font-family: var(--taste-mono);
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 400;
+  overflow-x: auto;
+}
 .soft { color: var(--taste-soft); }
 
 .page-row, .nav-item {
@@ -81,8 +101,7 @@
 .nav-item:not([aria-current]):hover, .directory-item:hover { background: var(--taste-selected); }
 .nav-item:active, .directory-item:active { background: color-mix(in srgb, var(--taste-ink) 7%, transparent); }
 .focus-outline:focus-visible, .action:focus-visible, .field-control:focus-visible {
-  outline: 2px solid var(--taste-soft);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .empty-state {

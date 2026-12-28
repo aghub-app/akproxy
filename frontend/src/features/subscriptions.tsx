@@ -1,11 +1,10 @@
 import {
   ExternalLink,
   MoreHorizontal,
-  RotateCw,
   Trash,
   UserRound,
 } from "kubai-icons-react/duotone";
-import { ArrowLeft, Plus } from "kubai-icons-react/line";
+import { ArrowLeft, ArrowRight, Plus } from "kubai-icons-react/line";
 import { Browser, Clipboard, Events } from "@wailsio/runtime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
@@ -14,6 +13,7 @@ import { Link, useSearchParams } from "react-router";
 import { useDirectory } from "@/app/directory";
 import { useSubscriptionIconTransition } from "@/app/view-transition";
 import { PageHeader, ReadStatus } from "@/components/page";
+import { RefreshButton, RefreshIcon } from "@/components/refresh-button";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -27,18 +27,19 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
   Dialog,
-  DialogCreateHandle,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogPopup,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
+import { useCardMorph } from "@/hooks/use-card-morph";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { addSilentToast, toastManager } from "@/components/ui/toast";
 import {
   defaultUsageOptions,
@@ -52,7 +53,7 @@ import { api, errorText, type Account, type APISource } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
 import { subscriptions, usesKey, type KeySubscription, type Subscription, type SubscriptionID } from "@/lib/providers";
-import { useUIMotion } from "@/lib/ui-motion";
+import { playUiSound } from "@/lib/ui-sounds";
 import { cn } from "@/lib/utils";
 import { usePresentation } from "@/presentation";
 
@@ -69,18 +70,18 @@ export function SubscriptionIndex() {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
   const { services, accounts, sources, usageQueriesByService, running, prefs } = useDirectory();
-  const { reduced, transition: accountTransition } = useUIMotion(0.2);
 
   const statusQuery = useQuery({ queryKey: ["status"], queryFn: api.status });
   const [addOpen, setAddOpen] = useState(false);
   const [selectedServiceId, setSelectedServiceId] = useState<SubscriptionID | null>(null);
+  const [kimiSite, setKimiSite] = useState<"kimi" | "kimi-ai">("kimi");
   const [signingIn, setSigningIn] = useState(false);
   const [deviceCode, setDeviceCode] = useState<{ serviceId: SubscriptionID; code: string; url: string } | null>(null);
   const [deviceCopied, setDeviceCopied] = useState<boolean | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [keyError, setKeyError] = useState("");
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
-  const [details] = useState(() => DialogCreateHandle<{ page: SubscriptionID; id: string }>());
+  const details = useCardMorph<{ page: SubscriptionID; id: string }>((payload) => `${payload.page}:${payload.id}`);
   const deviceLoginServiceRef = useRef<SubscriptionID | null>(null);
   const seenIdsRef = useRef<Set<string> | null>(null);
   const enteringIdsRef = useRef(new Set<string>());
@@ -114,7 +115,7 @@ export function SubscriptionIndex() {
         setDeviceCode({ serviceId, code: code.code, url: code.url });
         setDeviceCopied(null);
         void Clipboard.SetText(code.code).then(
-          () => { setDeviceCopied(true); addSilentToast({ title: t("验证码已复制"), type: "success" }); },
+          () => { setDeviceCopied(true); playUiSound("copy"); addSilentToast({ title: t("验证码已复制"), type: "success" }); },
           () => { setDeviceCopied(false); addSilentToast({ title: t("自动复制失败，请手动复制"), type: "error" }); },
         );
       });
@@ -137,7 +138,7 @@ export function SubscriptionIndex() {
   }
 
   const itemKeys = items.map((item) => (item.kind === "oauth" ? item.account.id : item.source.id));
-  if (accounts.isSuccess || sources.isSuccess) {
+  if (accounts.isSuccess && sources.isSuccess) {
     if (seenIdsRef.current === null) {
       seenIdsRef.current = new Set(itemKeys);
     } else {
@@ -157,7 +158,7 @@ export function SubscriptionIndex() {
   const refreshAllUsage = useMutation({
     mutationFn: async () => {
       const activeIds = services
-        .filter((s) => s.id !== "copilot" && (s.summary?.count ?? 0) > 0)
+        .filter((s) => (s.summary?.count ?? 0) > 0)
         .map((s) => s.id);
       await Promise.all(
         activeIds.map(async (id) => {
@@ -289,6 +290,7 @@ export function SubscriptionIndex() {
       toastManager.add({ title: t(reauthorize ? "重新授权完成" : "登录完成"), type: "success" });
     } catch (error) {
       setDeviceCode(null);
+      setSelectedServiceId(null);
       notifyAppError(error, { client, locale });
     } finally {
       deviceLoginServiceRef.current = null;
@@ -343,37 +345,46 @@ export function SubscriptionIndex() {
       >
         {selectedService === null ? (
           <>
-            <DialogHeader>
+            <DialogHeader className="pb-4">
               <DialogTitle>{t("添加订阅")}</DialogTitle>
               <DialogDescription>{t("选择要接入的订阅服务。")}</DialogDescription>
             </DialogHeader>
             <div className="dialog-body">
-              <div className="content-grid">
-                {subscriptions.map(({ id, icon: Icon, label }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className="directory-item focus-outline field-label min-h-14 w-full"
-                    onClick={() => {
-                      setSelectedServiceId(id);
-                      setApiKey("");
-                      setKeyError("");
-                    }}
-                  >
-                    <span aria-hidden className="inline-flex size-7 shrink-0 items-center justify-center">
-                      <Icon size={28} />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">{label}</span>
-                    <Plus size={16} trigger="auto" className="shrink-0 text-muted-foreground" />
-                  </button>
-                ))}
+              <div className="picker-grid">
+                {services.map(({ id, icon: Icon, label, summary }) => {
+                  const count = summary?.count ?? 0;
+                  const immediateLogin = !usesKey(id) && id !== "kimi";
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      disabled={immediateLogin && loginActive}
+                      className="picker-service-item"
+                      onClick={() => {
+                        setSelectedServiceId(id);
+                        setKimiSite("kimi");
+                        setApiKey("");
+                        setKeyError("");
+                        if (immediateLogin) {
+                          void runLogin(id, id);
+                        }
+                      }}
+                    >
+                      <span aria-hidden className="picker-icon-tile">
+                        <Icon size={20} />
+                      </span>
+                      <span className="field-label min-w-0 flex-1 truncate">{label}</span>
+                      {count > 0 ? (
+                        <span className="caption soft shrink-0 tabular-nums">
+                          {t("已接入 {count} 个", { count })}
+                        </span>
+                      ) : null}
+                      <ArrowRight size={14} trigger="none" className="picker-item-arrow" />
+                    </button>
+                  );
+                })}
               </div>
             </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={closeAddDialog}>
-                {t("取消")}
-              </Button>
-            </DialogFooter>
           </>
         ) : selectedKeyGuide ? (
           <form onSubmit={handleKeySubmit}>
@@ -428,7 +439,7 @@ export function SubscriptionIndex() {
             <DialogFooter className="sm:justify-between">
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 disabled={addCatalogKey.isPending}
                 onClick={() => {
                   setSelectedServiceId(null);
@@ -457,43 +468,59 @@ export function SubscriptionIndex() {
               </DialogTitle>
               <DialogDescription>
                 {signingIn
-                  ? t("正在等待授权…")
-                  : selectedDeviceLogin
-                    ? t("使用设备码登录")
-                    : selectedService.id === "kimi"
-                      ? t("选择账号所在的站点。")
-                      : t("使用已有账号在浏览器中登录。")}
+                  ? selectedDeviceLogin
+                    ? t("正在获取验证码…")
+                    : t("正在等待授权…")
+                  : selectedService.id === "kimi"
+                    ? t("选择账号所在的站点。")
+                    : t("使用已有账号在浏览器中登录。")}
               </DialogDescription>
             </DialogHeader>
-            <DialogFooter className="sm:justify-between">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={signingIn}
-                onClick={() => setSelectedServiceId(null)}
-              >
-                <ArrowLeft size={15} trigger="auto" />
-                {t("返回")}
-              </Button>
+            {selectedService.id === "kimi" ? (
+              <div className="dialog-body">
+                <Field>
+                  <FieldLabel>{t("账号站点")}</FieldLabel>
+                  <SegmentedControl
+                    disabled={signingIn}
+                    aria-label={t("账号站点")}
+                    value={kimiSite}
+                    onValueChange={(value) => {
+                      if (value === "kimi" || value === "kimi-ai") setKimiSite(value);
+                    }}
+                  >
+                    <SegmentedControlItem value="kimi">{t("中文站")}</SegmentedControlItem>
+                    <SegmentedControlItem value="kimi-ai">{t("国际站")}</SegmentedControlItem>
+                  </SegmentedControl>
+                </Field>
+              </div>
+            ) : null}
+            <DialogFooter className={signingIn ? undefined : "sm:justify-between"}>
+              {!signingIn ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setSelectedServiceId(null)}
+                >
+                  <ArrowLeft size={15} trigger="auto" />
+                  {t("返回")}
+                </Button>
+              ) : null}
               <div className="flex flex-col-reverse gap-2 sm:flex-row">
                 <Button type="button" variant="outline" onClick={closeAddDialog}>
                   {t(signingIn ? "取消登录" : "取消")}
                 </Button>
                 {!signingIn && (
-                  selectedService.id === "kimi" ? (
-                    <>
-                      <Button disabled={loginActive} variant="default" onClick={() => void runLogin("kimi", "kimi")}>
-                        {t("中文站")}
-                      </Button>
-                      <Button disabled={loginActive} variant="outline" onClick={() => void runLogin("kimi-ai", "kimi")}>
-                        {t("国际站")}
-                      </Button>
-                    </>
-                  ) : (
-                    <Button disabled={loginActive} onClick={() => void runLogin(selectedService.id, selectedService.id)}>
-                      {t("登录")}
-                    </Button>
-                  )
+                  <Button
+                    disabled={loginActive}
+                    onClick={() =>
+                      void runLogin(
+                        selectedService.id === "kimi" ? kimiSite : selectedService.id,
+                        selectedService.id,
+                      )
+                    }
+                  >
+                    {t("登录")}
+                  </Button>
                 )}
               </div>
             </DialogFooter>
@@ -510,6 +537,8 @@ export function SubscriptionIndex() {
       onOpenChange={(open) => {
         if (!open && deviceCode) {
           setDeviceCode(null);
+          setAddOpen(false);
+          setSelectedServiceId(null);
           cancelLogin();
         }
       }}
@@ -535,7 +564,7 @@ export function SubscriptionIndex() {
             onClick={() => {
               if (!deviceCode) return;
               void Clipboard.SetText(deviceCode.code).then(
-                () => { setDeviceCopied(true); addSilentToast({ title: t("验证码已复制"), type: "success" }); },
+                () => { setDeviceCopied(true); playUiSound("copy"); addSilentToast({ title: t("验证码已复制"), type: "success" }); },
                 () => addSilentToast({ title: t("复制失败"), type: "error" }),
               );
             }}
@@ -585,6 +614,7 @@ export function SubscriptionIndex() {
           <AlertDialogClose render={<Button variant="outline" />}>{t("取消")}</AlertDialogClose>
           <Button
             variant="destructive"
+            data-sound="delete"
             loading={removeAccount.isPending}
             onClick={() => { if (pendingDelete) removeAccount.mutate(pendingDelete); }}
           >
@@ -600,208 +630,227 @@ export function SubscriptionIndex() {
   const failure = queries.find((query) => query.isError);
   const pending = queries.some((query) => query.isPending);
 
+  let content: ReactNode;
   if (failure && items.length === 0) {
-    return (
-      <>
-        <ReadStatus page retry={() => queries.forEach((query) => {
-          if (query.isError) void query.refetch();
-        })}>{errorText(failure.error, locale)}</ReadStatus>
-        {addDialog}
-        {deviceDialog}
-      </>
+    content = (
+      <ReadStatus page retry={() => queries.forEach((query) => {
+        if (query.isError) void query.refetch();
+      })}>{errorText(failure.error, locale)}</ReadStatus>
     );
-  }
-  if (pending && items.length === 0) {
-    return <ReadStatus page>{t("正在读取账号…")}</ReadStatus>;
-  }
-  if (items.length === 0) {
-    return (
-      <>
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia><UserRound size={40} trigger="none" /></EmptyMedia>
-            <EmptyTitle>{t("接入订阅")}</EmptyTitle>
-          </EmptyHeader>
-          <div className="empty-actions">
-            <Button onClick={openAddDialog}>
-              <Plus size={15} trigger="auto" />
-              {t("添加订阅")}
+  } else if (pending && items.length === 0) {
+    content = <ReadStatus page>{t("正在读取账号…")}</ReadStatus>;
+  } else if (items.length === 0) {
+    content = (
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia><UserRound size={40} trigger="none" /></EmptyMedia>
+          <EmptyTitle>{t("接入订阅")}</EmptyTitle>
+        </EmptyHeader>
+        <div className="empty-actions">
+          <Button onClick={openAddDialog}>
+            <Plus size={15} trigger="auto" />
+            {t("添加订阅")}
+          </Button>
+        </div>
+      </Empty>
+    );
+  } else {
+    content = (
+      <section className="flex flex-col">
+        <PageHeader>
+          <Button onClick={openAddDialog}>
+            <Plus size={15} trigger="auto" />
+            {t("添加订阅")}
+          </Button>
+          {loginActive ? (
+            <Button variant="outline" onClick={cancelLogin}>
+              {t("取消登录")}
             </Button>
-          </div>
-        </Empty>
-        {addDialog}
-        {deviceDialog}
-      </>
+          ) : null}
+          {prefs.isError && hasUsageAccounts ? (
+            <Button variant="outline" onClick={() => void prefs.refetch()}>
+              {t("重试读取用量设置")}
+            </Button>
+          ) : null}
+          {usageEnabled && hasUsageAccounts ? (
+            <RefreshButton
+              variant="ghost"
+              refreshing={refreshAllUsage.isPending}
+              failed={refreshAllUsage.isError}
+              onClick={() => refreshAllUsage.mutate()}
+            >
+              {t("刷新额度")}
+            </RefreshButton>
+          ) : null}
+        </PageHeader>
+        {failure ? (
+          <ReadStatus retry={() => queries.forEach((query) => {
+            if (query.isError) void query.refetch();
+          })}>{errorText(failure.error, locale)}</ReadStatus>
+        ) : null}
+        <ul className="content-grid subscription-grid">
+          {items.map((item) => {
+            const id = item.kind === "oauth" ? item.account.id : item.source.id;
+            const Icon = item.service.icon;
+            const usageState = usageQueriesByService.get(item.service.id);
+            const usageItem = usageEnabled
+              ? usageState?.data?.find((entry) => entry.id === id)
+              : undefined;
+            const usageLoading = (usageState?.isLoading ?? false)
+              || (!usageItem && (usageState?.isFetching ?? false));
+            const plan = usageItem?.plan?.trim() || "";
+            const needsReauth = item.kind === "oauth" && running && item.account.needsReauthorization;
+            const showUsage = usageEnabled && !needsReauth && (
+              item.kind === "key" || sessionLimitProviders.has(item.account.provider)
+            );
+            const titleText = item.kind === "oauth"
+              ? maskAccountLabel(item.account.label || item.account.id, livestream)
+              : maskAccountLabel(sourceKeyLabel(item.source.keyMask, livestream), livestream);
+            const isRefreshingKey = item.kind === "key"
+              && refreshKeyModels.isPending
+              && refreshKeyModels.variables === item.source.id;
+            const metaParts = [
+              item.service.label,
+              plan ? t(plan) : "",
+              item.kind === "key"
+                ? (item.source.modelCount === 1 ? t("1 个模型") : t("{count} 个模型", { count: item.source.modelCount }))
+                : "",
+            ].filter(Boolean);
+
+            const cardKey = `${item.service.id}:${id}`;
+            const isMorphHidden = details.canMorph && details.activeKey === cardKey;
+            const isEntering = enteringIdsRef.current.has(id);
+
+            return (
+              <li
+                className={cn("flex min-w-0", isEntering && "card-enter")}
+                key={id}
+                onAnimationEnd={() => enteringIdsRef.current.delete(id)}
+              >
+                <Card
+                  data-morph-card={cardKey}
+                  className={cn("flex-1", isMorphHidden && "invisible")}
+                >
+                  <button
+                    type="button"
+                    data-sound="none"
+                    aria-label={t("查看 {name} 的详情", { name: [item.service.label, titleText].filter(Boolean).join(" · ") })}
+                    className="source-open focus-outline"
+                    onClick={() => details.open({ page: item.service.id, id })}
+                  />
+                  <div className="card-head-aligned" data-slot="card-header">
+                    <span aria-hidden data-morph-icon={cardKey} className="card-head-icon">
+                      <Icon size={26} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className={cn("card-title truncate", item.kind === "key" && "font-mono")}>
+                        <span data-morph-title={cardKey} className="inline-block max-w-full truncate align-bottom">
+                          {titleText}
+                        </span>
+                      </div>
+                      <div className="caption soft mt-0.5 truncate tabular-nums">
+                        {metaParts.join(" · ")}
+                      </div>
+                    </div>
+                    <div className="card-head-action-optical" data-slot="card-action">
+                      {item.kind === "key" ? (
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                data-sound="refresh"
+                                aria-label={t("刷新模型")}
+                                disabled={refreshKeyModels.isPending}
+                                onClick={() => refreshKeyModels.mutate(item.source.id)}
+                              />
+                            }
+                          >
+                            <RefreshIcon
+                              size={15}
+                              refreshing={isRefreshingKey}
+                              failed={refreshKeyModels.isError && refreshKeyModels.variables === item.source.id}
+                            />
+                          </TooltipTrigger>
+                          <TooltipPopup>{t("刷新模型")}</TooltipPopup>
+                        </Tooltip>
+                      ) : null}
+                      <Menu>
+                        <MenuTrigger
+                          aria-label={t("更多")}
+                          className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+                        >
+                          <MoreHorizontal size={16} trigger="auto" />
+                        </MenuTrigger>
+                        <MenuPopup align="end">
+                          <MenuItem
+                            variant="destructive"
+                            data-sound="none"
+                            onClick={() =>
+                              setPendingDelete(
+                                item.kind === "oauth"
+                                  ? { kind: "oauth", account: item.account }
+                                  : { kind: "key", source: item.source },
+                              )
+                            }
+                          >
+                            <Trash size={15} trigger="auto" />
+                            {t("删除")}
+                          </MenuItem>
+                        </MenuPopup>
+                      </Menu>
+                    </div>
+                  </div>
+                  {needsReauth ? (
+                    <div className="flex flex-1 flex-col items-start gap-2 card-body">
+                      <p className="text-sm text-destructive-foreground" role="alert">
+                        {t("账号需要重新授权")}
+                      </p>
+                      <Button
+                        size="sm"
+                        className="mt-auto"
+                        disabled={loginActive}
+                        onClick={() => void runLogin(item.account.id, item.service.id, true)}
+                      >
+                        {t("重新授权")}
+                      </Button>
+                    </div>
+                  ) : null}
+                  {showUsage ? (
+                    <UsageBars
+                      failed={usageState?.isError ?? false}
+                      loading={usageLoading}
+                      usage={usageItem}
+                      options={usageOptions}
+                    />
+                  ) : null}
+                </Card>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
     );
   }
 
   return (
-    <section className="flex flex-col">
-      <PageHeader>
-        <Button onClick={openAddDialog}>
-          <Plus size={15} trigger="auto" />
-          {t("添加订阅")}
-        </Button>
-        {loginActive ? (
-          <Button variant="outline" onClick={cancelLogin}>
-            {t("取消登录")}
-          </Button>
-        ) : null}
-        {prefs.isError && hasUsageAccounts ? (
-          <Button variant="outline" onClick={() => void prefs.refetch()}>
-            {t("重试读取用量设置")}
-          </Button>
-        ) : null}
-        {usageEnabled && hasUsageAccounts ? (
-          <Button
-            variant="ghost"
-            loading={refreshAllUsage.isPending}
-            onClick={() => refreshAllUsage.mutate()}
-          >
-            <RotateCw size={15} trigger="auto" />
-            {t("刷新额度")}
-          </Button>
-        ) : null}
-      </PageHeader>
-      {failure ? (
-        <ReadStatus retry={() => queries.forEach((query) => {
-          if (query.isError) void query.refetch();
-        })}>{errorText(failure.error, locale)}</ReadStatus>
-      ) : null}
-      <ul className="content-grid subscription-grid">
-        {items.map((item) => {
-          const id = item.kind === "oauth" ? item.account.id : item.source.id;
-          const Icon = item.service.icon;
-          const usageState = usageQueriesByService.get(item.service.id);
-          const usageItem = usageEnabled
-            ? usageState?.data?.find((entry) => entry.id === id)
-            : undefined;
-          const plan = usageItem?.plan?.trim() || "";
-          const needsReauth = item.kind === "oauth" && running && item.account.needsReauthorization;
-          const showUsage = usageEnabled && !needsReauth && (
-            item.kind === "key" || sessionLimitProviders.has(item.account.provider)
+    <>
+      {content}
+      <Dialog
+        open={details.active !== null}
+        onOpenChange={(open) => {
+          if (!open) details.close();
+        }}
+      >
+        {details.active ? (() => {
+          const payload = details.active;
+          const item = items.find((entry) =>
+            entry.service.id === payload.page
+            && (entry.kind === "oauth" ? entry.account.id : entry.source.id) === payload.id,
           );
-          const titleText = item.kind === "oauth"
-            ? maskAccountLabel(item.account.label || item.account.id, livestream)
-            : maskAccountLabel(sourceKeyLabel(item.source.keyMask, livestream), livestream);
-          const isRefreshingKey = item.kind === "key"
-            && refreshKeyModels.isPending
-            && refreshKeyModels.variables === item.source.id;
-          const metaParts = [
-            item.service.label,
-            plan ? t(plan) : "",
-            item.kind === "key"
-              ? (item.source.modelCount === 1 ? t("1 个模型") : t("{count} 个模型", { count: item.source.modelCount }))
-              : "",
-          ].filter(Boolean);
-
-          return (
-            <motion.li
-              className="flex min-w-0"
-              key={id}
-              initial={enteringIdsRef.current.has(id) && !document.hidden ? { opacity: 0, transform: reduced ? "none" : "scale(.97)" } : false}
-              animate={{ opacity: 1, transform: "none" }}
-              transition={accountTransition}
-              onAnimationComplete={() => enteringIdsRef.current.delete(id)}
-            >
-              <Card className="flex-1">
-                <DialogTrigger
-                  handle={details}
-                  payload={{ page: item.service.id, id }}
-                  aria-label={t("查看 {name} 的详情", { name: [item.service.label, titleText].filter(Boolean).join(" · ") })}
-                  className="source-open focus-outline"
-                />
-                <div className="card-head-aligned" data-slot="card-header">
-                  <span aria-hidden className="card-head-icon">
-                    <Icon size={26} />
-                  </span>
-                  <div className="min-w-0">
-                    <div className={cn("card-title truncate", item.kind === "key" && "font-mono")} title={titleText}>
-                      {titleText}
-                    </div>
-                    <div className="caption soft mt-0.5 truncate" title={metaParts.join(" · ")}>
-                      {metaParts.join(" · ")}
-                    </div>
-                  </div>
-                  <div className="card-head-action-optical" data-slot="card-action">
-                    {item.kind === "key" ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("刷新模型")}
-                        title={t("刷新模型")}
-                        disabled={refreshKeyModels.isPending}
-                        onClick={() => refreshKeyModels.mutate(item.source.id)}
-                      >
-                        <RotateCw
-                          size={15}
-                          trigger="auto"
-                          className={isRefreshingKey ? "animate-spin" : undefined}
-                        />
-                      </Button>
-                    ) : null}
-                    <Menu>
-                      <MenuTrigger
-                        aria-label={t("更多")}
-                        className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
-                      >
-                        <MoreHorizontal size={16} trigger="auto" />
-                      </MenuTrigger>
-                      <MenuPopup align="end">
-                        <MenuItem
-                          variant="destructive"
-                          onClick={() =>
-                            setPendingDelete(
-                              item.kind === "oauth"
-                                ? { kind: "oauth", account: item.account }
-                                : { kind: "key", source: item.source },
-                            )
-                          }
-                        >
-                          <Trash size={15} trigger="auto" />
-                          {t("删除")}
-                        </MenuItem>
-                      </MenuPopup>
-                    </Menu>
-                  </div>
-                </div>
-                {needsReauth ? (
-                  <div className="flex flex-col items-start gap-2 card-body">
-                    <p className="text-sm text-destructive-foreground" role="alert">
-                      {t("账号需要重新授权")}
-                    </p>
-                    <Button
-                      size="sm"
-                      disabled={loginActive}
-                      onClick={() => void runLogin(item.account.id, item.service.id, true)}
-                    >
-                      {t("重新授权")}
-                    </Button>
-                  </div>
-                ) : null}
-                {showUsage ? (
-                  <UsageBars
-                    failed={usageState?.isError ?? false}
-                    loading={usageState?.isLoading ?? false}
-                    usage={usageItem}
-                    options={usageOptions}
-                  />
-                ) : null}
-              </Card>
-            </motion.li>
-          );
-        })}
-      </ul>
-      <Dialog handle={details}>
-        {({ payload }) => {
-          const item = payload
-            ? items.find((entry) =>
-                entry.service.id === payload.page
-                && (entry.kind === "oauth" ? entry.account.id : entry.source.id) === payload.id,
-              )
-            : undefined;
-          if (!payload || !item) {
+          if (!item) {
             return (
               <DialogPopup closeProps={{ "aria-label": t("关闭") }}>
                 <DialogHeader><DialogTitle>{t("账号不存在")}</DialogTitle></DialogHeader>
@@ -813,6 +862,8 @@ export function SubscriptionIndex() {
           const usageItem = usageEnabled
             ? usageState?.data?.find((entry) => entry.id === itemId)
             : undefined;
+          const usageLoading = (usageState?.isLoading ?? false)
+            || (!usageItem && (usageState?.isFetching ?? false));
           const needsReauth = item.kind === "oauth" && running && item.account.needsReauthorization;
           const showUsage = usageEnabled && !needsReauth && (
             item.kind === "key" || sessionLimitProviders.has(item.account.provider)
@@ -821,7 +872,11 @@ export function SubscriptionIndex() {
             ? (item.account.label || item.account.id)
             : item.source.keyMask;
           return (
-            <DialogPopup className="h-144 max-w-4xl overflow-hidden" closeProps={{ "aria-label": t("关闭") }}>
+            <DialogPopup
+              morph={details.canMorph}
+              className="h-144 max-w-4xl overflow-hidden"
+              closeProps={{ "aria-label": t("关闭") }}
+            >
               <SubscriptionDetails
                 key={`${payload.page}:${payload.id}`}
                 page={payload.page}
@@ -831,13 +886,17 @@ export function SubscriptionIndex() {
                 usageEnabled={usageEnabled}
                 showUsage={showUsage}
                 usage={usageItem}
-                usageLoading={usageState?.isLoading ?? false}
+                usageLoading={usageLoading}
                 usageFailed={usageState?.isError ?? false}
                 usageOptions={usageOptions}
                 needsReauth={needsReauth}
                 loginActive={loginActive}
                 refreshing={
                   refreshSubscriptionDetail.isPending
+                  && refreshSubscriptionDetail.variables?.id === payload.id
+                }
+                refreshFailed={
+                  refreshSubscriptionDetail.isError
                   && refreshSubscriptionDetail.variables?.id === payload.id
                 }
                 onRefresh={() =>
@@ -850,7 +909,7 @@ export function SubscriptionIndex() {
                 }
                 onReauthorize={item.kind === "oauth" ? () => void runLogin(item.account.id, item.service.id, true) : undefined}
                 onDelete={() => {
-                  details.close();
+                  details.close({ instant: true });
                   setPendingDelete(
                     item.kind === "oauth"
                       ? { kind: "oauth", account: item.account }
@@ -860,12 +919,12 @@ export function SubscriptionIndex() {
               />
             </DialogPopup>
           );
-        }}
+        })() : null}
       </Dialog>
       {addDialog}
       {deviceDialog}
       {deleteDialog}
-    </section>
+    </>
   );
 }
 
@@ -879,7 +938,7 @@ export function SubscriptionHeader({ page, children }: { page: SubscriptionID; c
   const iconTransition = useSubscriptionIconTransition(page);
   const backLink = (
     <Link to="/subscriptions" viewTransition
-      className="group shrink-0 rounded-full text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground">
+      className="group shrink-0 rounded-full text-sm font-medium">
       <motion.span
         className="flex h-(--taste-control) items-center gap-1.5 rounded-full bg-(--taste-selected) px-3 whitespace-nowrap text-foreground group-hover:bg-foreground/[0.12] motion-safe:transition-transform motion-safe:duration-100 motion-safe:group-active:scale-[0.97]"
         whileHover="hover"

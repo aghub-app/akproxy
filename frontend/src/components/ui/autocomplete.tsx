@@ -234,7 +234,7 @@ export function AutocompleteList({
     <ScrollArea overscrollContain scrollbarGutter scrollFade>
       <AutocompletePrimitive.List
         className={cn(
-          "not-empty:scroll-py-1 not-empty:p-1 in-data-has-overflow-y:pe-3",
+          "not-empty:scroll-py-1 not-empty:p-1",
           className,
         )}
         data-slot="autocomplete-list"

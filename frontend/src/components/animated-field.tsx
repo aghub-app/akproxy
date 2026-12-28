@@ -4,15 +4,21 @@ import { useUIMotion } from "@/lib/ui-motion";
 
 export function AnimatedField({ children }: { children: (present: boolean) => ReactNode }) {
   const present = useIsPresent();
-  const { reduced, transition } = useUIMotion(0.16);
-  const hidden = { opacity: 0, transform: reduced ? "none" : "translateY(-4px)" };
+  const { reduced, transition } = useUIMotion(0.2);
+  const collapsed = reduced
+    ? { opacity: 0 }
+    : { height: 0, opacity: 0, y: -4 };
+  const expanded = reduced
+    ? { opacity: 1 }
+    : { height: "auto", opacity: 1, y: 0 };
 
   return (
     <motion.div
-      initial={hidden}
-      animate={{ opacity: 1, transform: "none" }}
-      exit={hidden}
+      initial={collapsed}
+      animate={expanded}
+      exit={collapsed}
       transition={transition}
+      className="overflow-hidden"
       inert={!present}
       aria-hidden={!present}
     >

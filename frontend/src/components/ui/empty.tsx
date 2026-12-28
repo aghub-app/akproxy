@@ -1,35 +1,30 @@
-import { cva, type VariantProps } from "class-variance-authority";
-import type React from "react";
+import * as React from "react";
 import { cn } from "@/lib/utils";
 
-const emptyMediaVariants = cva(
-  "flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0",
-  {
-    defaultVariants: {
-      variant: "default",
-    },
-    variants: {
-      variant: {
-        default: "bg-transparent",
-        icon: "relative flex size-9 shrink-0 items-center justify-center rounded-md border bg-card not-dark:bg-clip-padding text-foreground shadow-sm/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)] [&_svg:not([class*='size-'])]:size-4.5",
-      },
-    },
-  },
-);
+export type EmptySize = "page" | "panel" | "card";
+
+const EmptySizeContext = React.createContext<EmptySize>("page");
+
+const emptySizeClassNames: Record<EmptySize, string> = {
+  page: "empty-state page-start min-w-0 flex-1 text-balance",
+  panel: "flex min-w-0 flex-1 flex-col items-center justify-center gap-3 px-4 py-12 text-center text-balance",
+  card: "flex min-w-0 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-balance",
+};
 
 export function Empty({
   className,
+  size = "page",
   ...props
-}: React.ComponentProps<"div">): React.ReactElement {
+}: React.ComponentProps<"div"> & { size?: EmptySize }): React.ReactElement {
   return (
-    <div
-      className={cn(
-        "empty-state page-start min-w-0 flex-1 text-balance",
-        className,
-      )}
-      data-slot="empty"
-      {...props}
-    />
+    <EmptySizeContext.Provider value={size}>
+      <div
+        className={cn(emptySizeClassNames[size], className)}
+        data-size={size}
+        data-slot="empty"
+        {...props}
+      />
+    </EmptySizeContext.Provider>
   );
 }
 
@@ -51,40 +46,18 @@ export function EmptyHeader({
 
 export function EmptyMedia({
   className,
-  variant = "default",
   ...props
-}: React.ComponentProps<"div"> &
-  VariantProps<typeof emptyMediaVariants>): React.ReactElement {
+}: React.ComponentProps<"div">): React.ReactElement {
   return (
     <div
-      className={cn("relative", className)}
-      data-slot="empty-media"
-      data-variant={variant}
-      {...props}
-    >
-      {variant === "icon" && (
-        <>
-          <div
-            aria-hidden="true"
-            className={cn(
-              emptyMediaVariants({ className, variant }),
-              "pointer-events-none absolute bottom-px origin-bottom-left -translate-x-0.5 -rotate-10 scale-84 shadow-none",
-            )}
-          />
-          <div
-            aria-hidden="true"
-            className={cn(
-              emptyMediaVariants({ className, variant }),
-              "pointer-events-none absolute bottom-px origin-bottom-right translate-x-0.5 rotate-10 scale-84 shadow-none",
-            )}
-          />
-        </>
+      aria-hidden="true"
+      className={cn(
+        "flex shrink-0 items-center justify-center bg-transparent [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        className,
       )}
-      <div
-        className={cn(emptyMediaVariants({ className, variant }))}
-        {...props}
-      />
-    </div>
+      data-slot="empty-media"
+      {...props}
+    />
   );
 }
 
@@ -92,9 +65,10 @@ export function EmptyTitle({
   className,
   ...props
 }: React.ComponentProps<"div">): React.ReactElement {
+  const size = React.useContext(EmptySizeContext);
   return (
     <div
-      className={cn("page-title", className)}
+      className={cn(size === "page" ? "page-title" : "field-label", className)}
       data-slot="empty-title"
       {...props}
     />
@@ -106,7 +80,7 @@ export function EmptyDescription({
   ...props
 }: React.ComponentProps<"p">): React.ReactElement {
   return (
-    <div
+    <p
       className={cn(
         "text-muted-foreground text-sm [&>a:hover]:text-primary [&>a]:underline [&>a]:underline-offset-4 [[data-slot=empty-title]+&]:mt-1",
         className,

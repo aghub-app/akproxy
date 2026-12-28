@@ -4,6 +4,7 @@ import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import type * as React from "react";
+import { useDelayedFlag } from "@/hooks/use-delayed-flag";
 import { cn } from "@/lib/utils";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -58,6 +59,7 @@ export function Button({
   disabled: disabledProp,
   ...props
 }: ButtonProps): React.ReactElement {
+  const showSpinner = useDelayedFlag(loading);
   const isDisabled: boolean = Boolean(loading || disabledProp);
   const typeValue: React.ButtonHTMLAttributes<HTMLButtonElement>["type"] =
     render ? undefined : "button";
@@ -66,7 +68,7 @@ export function Button({
     children: (
       <>
         {children}
-        {loading && (
+        {showSpinner && (
           <Spinner
             className="pointer-events-none absolute"
             data-slot="button-loading-indicator"
@@ -75,8 +77,9 @@ export function Button({
       </>
     ),
     className: cn(buttonVariants({ className, size, variant })),
+    "aria-busy": loading || undefined,
     "aria-disabled": loading || undefined,
-    "data-loading": loading ? "" : undefined,
+    "data-loading": showSpinner ? "" : undefined,
     "data-slot": "button",
     disabled: isDisabled,
     type: typeValue,

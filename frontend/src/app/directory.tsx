@@ -32,9 +32,8 @@ export function useDirectoryState(running: boolean) {
     return { ...service, rows, summary, query };
   });
 
-  const usageServices = services.filter(({ id }) => id !== "copilot");
   const usageQueries = useQueries({
-    queries: usageServices.map(({ id, summary }) => ({
+    queries: services.map(({ id, summary }) => ({
       ...background,
       queryKey: ["account-usage", id],
       queryFn: () => api.accountUsage(id),
@@ -42,11 +41,12 @@ export function useDirectoryState(running: boolean) {
     })),
   });
   const usageQueriesByService = new Map(
-    usageServices.map(({ id }, index) => [
+    services.map(({ id }, index) => [
       id,
       {
         data: usageQueries[index]?.data,
         isLoading: usageQueries[index]?.isLoading ?? false,
+        isFetching: usageQueries[index]?.isFetching ?? false,
         isError: usageQueries[index]?.isError ?? false,
       },
     ]),

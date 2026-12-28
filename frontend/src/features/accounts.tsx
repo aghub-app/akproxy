@@ -1,7 +1,6 @@
-import { MoreHorizontal, RotateCw, Trash } from "kubai-icons-react/duotone";
+import { MoreHorizontal, Trash } from "kubai-icons-react/duotone";
 import { Browser, Clipboard, Events } from "@wailsio/runtime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { motion } from "motion/react";
 import { type FC, type ReactNode, useEffect, useRef, useState } from "react";
 import {
   AlertDialog,
@@ -17,18 +16,21 @@ import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from "@/components/ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
 import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import { addSilentToast, toastManager } from "@/components/ui/toast";
 import { useNavigate } from "react-router";
 import { useDirectory } from "@/app/directory";
 import { ReadStatus } from "@/components/page";
+import { RefreshButton } from "@/components/refresh-button";
 import { SubscriptionAddPage, SubscriptionHeader } from "@/features/subscriptions";
 import { subscriptions, type KeySubscription, type SubscriptionID } from "@/lib/providers";
 import { windowPace } from "@/features/usage-pace";
 import { api, errorText, type Account, type AccountUsage, type AppPrefs, type UsageWindow } from "@/lib/desktop";
 import { localizeErrorMessage, translate, type Locale } from "@/lib/i18n";
 import { maskAccountLabel } from "@/lib/livestream";
+import { cn } from "@/lib/utils";
 import { usePresentation } from "@/presentation";
-import { useUIMotion } from "@/lib/ui-motion";
+import { playUiSound } from "@/lib/ui-sounds";
 
 const windowLabel: Record<UsageWindow["kind"], string> = {
   "5h": "5 小时",
@@ -41,10 +43,13 @@ const windowLabel: Record<UsageWindow["kind"], string> = {
   gemini_weekly: "每周",
   claude_5h: "Claude 5 小时",
   claude_weekly: "Claude 每周",
+  copilot_premium: "高级请求",
+  copilot_chat: "Chat",
+  copilot_completions: "代码补全",
   rolling: "滚动窗口",
 };
 
-export const sessionLimitProviders = new Set(["codex", "claude", "xai", "devin", "antigravity", "kimi", "kimi-ai", "kimi.ai", "meta"]);
+export const sessionLimitProviders = new Set(["codex", "claude", "xai", "devin", "antigravity", "kimi", "kimi-ai", "kimi.ai", "meta", "copilot"]);
 
 export const deviceLoginConfig: Record<string, { event: string; title: string }> = {
   meta: { event: "login:meta-code", title: "授权 Meta 账号" },
@@ -103,7 +108,27 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
   const { t, locale } = usePresentation();
   if (!usage) {
     if (loading) {
-      return <p className="card-body text-muted-foreground text-xs">{t("正在读取额度…")}</p>;
+      return (
+        <div
+          className="flex flex-1 flex-col gap-4 card-body"
+          aria-busy="true"
+          aria-label={t("正在读取额度…")}
+        >
+          {[0, 1].map((index) => (
+            <div className="flex flex-col gap-2" key={index}>
+              <div className="flex items-center justify-between gap-2">
+                <Skeleton className="h-3.5 w-16" />
+                <Skeleton className="h-3 w-12" />
+              </div>
+              <Skeleton className="h-1.5 w-full rounded-full" />
+              <div className="flex items-center justify-between gap-2">
+                <Skeleton className="h-3 w-14" />
+                <Skeleton className="h-3 w-20" />
+              </div>
+            </div>
+          ))}
+        </div>
+      );
     }
     if (failed) {
       return <p className="card-body text-muted-foreground text-xs">{t("额度暂时读不到")}</p>;
@@ -128,7 +153,7 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
           : t(windowLabel[window.kind] ?? window.kind);
         return (
           <div className="flex flex-col gap-2" key={window.kind}>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-baseline justify-between gap-2">
               <span className="field-label shrink-0">{label}</span>
               {pace.label ? <span className={`text-right text-xs ${pace.tone === "danger" ? "text-destructive-foreground" : "text-muted-foreground"}`}>{pace.label}</span> : null}
             </div>
@@ -140,23 +165,27 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
                 ) : null}
               </ProgressTrack>
             </Progress>
-            <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+            <div className="flex items-baseline justify-between gap-2 text-xs tabular-nums">
               <span>{Math.round(options.usagePercentMode === "used" ? window.used : 100 - window.used)}% {options.usagePercentMode === "used" ? t("已用") : t("剩余")}</span>
               {window.resetsAt ? <span className="text-right text-muted-foreground">{resetLabel(window.resetsAt, options.usageResetMode, locale)}</span> : null}
             </div>
           </div>
         );
       })}
-      {usage.extra ? (
-        <div className="flex items-center justify-between gap-2 text-sm">
-          <span>{usage.extra.kind === "cap" || usage.extra.kind === "disabled" ? t("按量付费") : t("额外额度")}</span>
-          <span className="text-right tabular-nums text-muted-foreground">{extraLabel(usage.extra, locale)}</span>
-        </div>
-      ) : null}
-      {usage.resetCredits != null ? (
-        <div className="flex items-center justify-between gap-2 text-sm">
-          <span>{t("额度重置次数")}</span>
-          <span className="tabular-nums text-muted-foreground">{t("{count} 次可用", { count: usage.resetCredits })}</span>
+      {(usage.extra || usage.resetCredits != null) ? (
+        <div className="mt-auto flex flex-col gap-2">
+          {usage.extra ? (
+            <div className="flex items-baseline justify-between gap-2 text-sm">
+              <span>{usage.extra.kind === "cap" || usage.extra.kind === "disabled" ? t("按量付费") : t("额外额度")}</span>
+              <span className="text-right tabular-nums text-muted-foreground">{extraLabel(usage.extra, locale)}</span>
+            </div>
+          ) : null}
+          {usage.resetCredits != null ? (
+            <div className="flex items-baseline justify-between gap-2 text-sm">
+              <span>{t("额度重置次数")}</span>
+              <span className="tabular-nums text-muted-foreground">{t("{count} 次可用", { count: usage.resetCredits })}</span>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -211,7 +240,7 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
       setDeviceCode(code);
       setDeviceCopied(null);
       void Clipboard.SetText(code.code).then(
-        () => { setDeviceCopied(true); addSilentToast({ title: t("验证码已复制"), type: "success" }); },
+        () => { setDeviceCopied(true); playUiSound("copy"); addSilentToast({ title: t("验证码已复制"), type: "success" }); },
         () => { setDeviceCopied(false); addSilentToast({ title: t("自动复制失败，请手动复制"), type: "error" }); },
       );
     });
@@ -223,7 +252,6 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
   const usageOptions = prefs.data?.prefs ?? defaultUsageOptions;
   const previousAccountIds = useRef<Set<string> | null>(null);
   const enteringAccountIds = useRef(new Set<string>());
-  const { reduced, transition: accountTransition } = useUIMotion(0.2);
   if (rows) {
     const currentIds = new Set(rows.map((account) => account.id));
     if (previousAccountIds.current) {
@@ -313,14 +341,14 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
         <Button variant="outline" onClick={() => void prefs.refetch()}>{t("重试读取用量设置")}</Button>
       ) : null}
       {hasSessionLimit && usageEnabled ? (
-        <Button
+        <RefreshButton
           variant="ghost"
-          loading={refresh.isPending}
+          refreshing={refresh.isPending}
+          failed={refresh.isError}
           onClick={() => refresh.mutate()}
         >
-          <RotateCw size={15} trigger="auto" />
           {t("刷新额度")}
-        </Button>
+        </RefreshButton>
       ) : null}
     </>
   );
@@ -356,7 +384,7 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
             <Button variant="outline" data-sound="none" onClick={() => {
               if (!deviceCode) return;
               void Clipboard.SetText(deviceCode.code).then(
-                () => { setDeviceCopied(true); addSilentToast({ title: t("验证码已复制"), type: "success" }); },
+                () => { setDeviceCopied(true); playUiSound("copy"); addSilentToast({ title: t("验证码已复制"), type: "success" }); },
                 () => addSilentToast({ title: t("复制失败"), type: "error" }),
               );
             }}>{t("复制验证码")}</Button>
@@ -424,13 +452,10 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
       {accounts.isError && <ReadStatus retry={() => void accounts.refetch()}>{errorText(accounts.error, locale)}</ReadStatus>}
       <ul className="content-grid">
         {rows.map((account) => (
-            <motion.li
-              className="min-w-0"
+            <li
+              className={cn("min-w-0", enteringAccountIds.current.has(account.id) && "card-enter")}
               key={account.id}
-              initial={enteringAccountIds.current.has(account.id) && !document.hidden ? { opacity: 0, transform: reduced ? "none" : "scale(.97)" } : false}
-              animate={{ opacity: 1, transform: "none" }}
-              transition={accountTransition}
-              onAnimationComplete={() => enteringAccountIds.current.delete(account.id)}
+              onAnimationEnd={() => enteringAccountIds.current.delete(account.id)}
             >
               <Card>
                 <CardHeader>
@@ -451,6 +476,7 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
                       <MenuPopup align="end">
                         <MenuItem
                           variant="destructive"
+                          data-sound="none"
                           onClick={() => setPendingDelete(account)}
                         >
                           <Trash size={15} trigger="auto" />
@@ -471,13 +497,13 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
                 {usageEnabled && sessionLimitProviders.has(account.provider) && !(running && account.needsReauthorization) ? (
                   <UsageBars
                     failed={usage.isError}
-                    loading={usage.isLoading}
+                    loading={usage.isLoading || (!usageByID.get(account.id) && usage.isFetching)}
                     usage={usageByID.get(account.id)}
                     options={usageOptions}
                   />
                 ) : null}
               </Card>
-            </motion.li>
+            </li>
           ))}
         </ul>
       {deviceDialog}
@@ -500,6 +526,7 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
             <AlertDialogClose render={<Button variant="outline" />}>{t("取消")}</AlertDialogClose>
             <Button
               variant="destructive"
+              data-sound="delete"
               loading={remove.isPending}
               onClick={() => {
                 if (pendingDelete) {

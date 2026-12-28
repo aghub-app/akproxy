@@ -1,17 +1,21 @@
-import { RotateCw, Search, Trash } from "kubai-icons-react/duotone";
+import { Search, Trash } from "kubai-icons-react/duotone";
 import { useQuery } from "@tanstack/react-query";
 import { Clipboard } from "@wailsio/runtime";
 import { useId, useMemo, useState } from "react";
 import { ReadStatus } from "@/components/page";
+import { RefreshButton } from "@/components/refresh-button";
 import { Button } from "@/components/ui/button";
 import { DialogTitle } from "@/components/ui/dialog";
+import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Skeleton } from "@/components/ui/skeleton";
 import { addSilentToast } from "@/components/ui/toast";
 import { UsageBars, type UsageOptions } from "@/features/accounts";
 import { api, errorText, type AccountUsage } from "@/lib/desktop";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
 import { subscriptions, usesKey, type SubscriptionID } from "@/lib/providers";
+import { playUiSound } from "@/lib/ui-sounds";
 import { usePresentation } from "@/presentation";
 
 const SEARCHABLE_MODEL_THRESHOLD = 6;
@@ -68,6 +72,7 @@ export function SubscriptionDetails({
   needsReauth,
   loginActive,
   refreshing,
+  refreshFailed = false,
   onRefresh,
   onReauthorize,
   onDelete,
@@ -85,6 +90,7 @@ export function SubscriptionDetails({
   needsReauth: boolean;
   loginActive: boolean;
   refreshing: boolean;
+  refreshFailed?: boolean;
   onRefresh: () => void;
   onReauthorize?: () => void;
   onDelete: () => void;
@@ -150,28 +156,34 @@ export function SubscriptionDetails({
 
   function copyModelId(modelId: string) {
     void Clipboard.SetText(modelId).then(
-      () => addSilentToast({ title: t("已复制模型 ID"), type: "success" }),
+      () => {
+        playUiSound("copy");
+        addSilentToast({ title: t("已复制模型 ID"), type: "success" });
+      },
       () => addSilentToast({ title: t("复制失败，请重试"), type: "error" }),
     );
   }
 
   return (
-    <div className="body-copy flex min-h-0 flex-1 flex-col gap-8 p-6 sm:flex-row">
-      <aside className="flex min-h-0 shrink-0 flex-col gap-5 sm:w-64">
+    <div className="body-copy detail-layout">
+      <aside className="detail-aside">
         <DialogTitle className="flex items-center gap-2.5">
-          <span className="shrink-0" aria-hidden>
+          <span className="inline-flex size-6 shrink-0 items-center justify-center" data-morph-modal-icon="" aria-hidden>
             <Icon size={24} />
           </span>
-          <span className={isKeySub ? "min-w-0 font-mono wrap-anywhere" : "min-w-0 wrap-anywhere"}>
+          <span
+            data-morph-modal-title=""
+            className={isKeySub ? "inline-block min-w-0 max-w-full font-mono wrap-anywhere" : "inline-block min-w-0 max-w-full wrap-anywhere"}
+          >
             {displayLabel}
           </span>
         </DialogTitle>
-        <ScrollArea className="min-h-0 flex-1" overscrollContain scrollFade>
-          <div className="flex flex-col gap-5 pe-2">
-            <dl className="flex flex-col gap-3.5">
+        <ScrollArea className="w-auto -me-3.5 min-h-0 flex-1" overscrollContain scrollFade scrollbarGutter>
+          <div className="flex flex-col gap-5">
+            <dl className="detail-meta-grid">
               <div className="min-w-0">
                 <dt className="caption soft">{t("服务")}</dt>
-                <dd className="mt-0.5">
+                <dd className="mt-0.5 wrap-anywhere">
                   {service.label}{plan ? ` · ${t(plan)}` : ""}
                 </dd>
               </div>
@@ -191,7 +203,7 @@ export function SubscriptionDetails({
                   <dd className="mt-0.5">
                     <time dateTime={detail.data?.updatedAt}>
                       {new Intl.DateTimeFormat(locale, {
-                        dateStyle: "medium",
+                        dateStyle: "short",
                         timeStyle: "short",
                       }).format(updated)}
                     </time>
@@ -217,12 +229,11 @@ export function SubscriptionDetails({
               {t("重新授权")}
             </Button>
           ) : (
-            <Button size="sm" variant="outline" loading={refreshing} onClick={onRefresh}>
-              <RotateCw size={14} trigger="auto" />
+            <RefreshButton size="sm" variant="outline" refreshing={refreshing} failed={refreshFailed} onClick={onRefresh}>
               {t("刷新")}
-            </Button>
+            </RefreshButton>
           )}
-          <Button size="sm" variant="ghost" className="text-destructive-foreground" onClick={onDelete}>
+          <Button size="sm" variant="ghost" data-sound="none" className="text-destructive-foreground" onClick={onDelete}>
             <Trash size={14} trigger="auto" />
             {t("删除")}
           </Button>
@@ -230,7 +241,7 @@ export function SubscriptionDetails({
       </aside>
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex shrink-0 flex-wrap items-center gap-3 pe-10">
+        <div className="flex min-h-7 shrink-0 flex-wrap items-center gap-3 pe-10">
           <div className="flex items-baseline gap-2">
             <h3 className="card-title">{t("模型")}</h3>
             <span className="caption soft tabular-nums">
@@ -262,16 +273,50 @@ export function SubscriptionDetails({
           {detail.isError ? (
             <ReadStatus retry={() => void detail.refetch()}>{errorText(detail.error, locale)}</ReadStatus>
           ) : detail.isPending && !detail.data ? (
-            <p className="caption soft py-8 text-center">{t("正在读取模型…")}</p>
+            <div
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+              aria-busy="true"
+              aria-label={t("正在读取模型…")}
+            >
+              {Array.from({ length: 6 }, (_, index) => (
+                <div key={index} className="model-tile flex flex-col gap-2 px-3.5 py-3">
+                  <Skeleton className="h-4 w-3/4" />
+                  <Skeleton className="h-3 w-1/2" />
+                  <Skeleton className="mt-1 h-3 w-2/3" />
+                </div>
+              ))}
+            </div>
           ) : models.length === 0 ? (
-            <p className="caption soft py-8 text-center">{t("暂无可用模型")}</p>
+            <Empty size="panel">
+              <EmptyHeader>
+                <EmptyTitle className="soft">{t("暂无可用模型")}</EmptyTitle>
+              </EmptyHeader>
+            </Empty>
           ) : filteredModels.length === 0 ? (
-            <p className="caption soft py-8 text-center">{t("未找到匹配的模型")}</p>
+            <Empty size="panel" role="status" aria-live="polite">
+              <EmptyHeader>
+                <EmptyTitle className="soft">
+                  {t("没有匹配「{query}」的结果", { query: modelQuery.trim() })}
+                </EmptyTitle>
+              </EmptyHeader>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setModelQuery("");
+                  setVisibleLimit(INITIAL_MODEL_LIMIT);
+                }}
+              >
+                {t("清除搜索")}
+              </Button>
+            </Empty>
           ) : (
             <ScrollArea
-              className="min-h-0 flex-1"
+              className="w-auto -me-3.5 min-h-0 flex-1"
               overscrollContain
               scrollFade
+              scrollbarGutter
               onScrollCapture={(event) => {
                 if (remainingCount <= 0) return;
                 const target = event.target as HTMLElement | null;
@@ -285,7 +330,7 @@ export function SubscriptionDetails({
                 id={listId}
                 tabIndex={0}
                 aria-label={t("可用模型")}
-                className="focus-outline grid grid-cols-1 gap-2.5 pe-2 sm:grid-cols-2"
+                className="focus-outline grid grid-cols-1 gap-2.5 sm:grid-cols-2"
               >
                 {visibleModels.map((model) => {
                   const idText = maskAccountLabel(model.id, livestream);

@@ -8,7 +8,7 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
 import appIcon from "@/assets/images/appicon.png";
 import { beginManualUpdateCheck, finishManualUpdateCheck, showNewRelease } from "@/features/update-dialog";
-import { api, type BuildInfo } from "@/lib/desktop";
+import { api, type AppPrefs, type BuildInfo, type UpdatePrefsStatus } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
 import { usePresentation } from "@/presentation";
 
@@ -28,12 +28,24 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
     },
   });
   const save = useMutation({
-    mutationFn: api.saveUpdatePrefs,
+    mutationFn: (prefs: AppPrefs) => api.saveUpdatePrefs(prefs),
+    onMutate: async (prefs) => {
+      await client.cancelQueries({ queryKey: ["update-prefs"] });
+      const previous = client.getQueryData<UpdatePrefsStatus>(["update-prefs"]);
+      if (previous) {
+        client.setQueryData<UpdatePrefsStatus>(["update-prefs"], { ...previous, prefs });
+      }
+      return { previous };
+    },
     onSuccess: (next) => {
       client.setQueryData(["update-prefs"], next);
     },
-    onError: () => {
-      void client.invalidateQueries({ queryKey: ["update-prefs"] });
+    onError: (_error, _prefs, context) => {
+      if (context?.previous) {
+        client.setQueryData(["update-prefs"], context.previous);
+      } else {
+        void client.invalidateQueries({ queryKey: ["update-prefs"] });
+      }
     },
   });
 
@@ -80,6 +92,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
         <Button
           variant="outline"
           size="sm"
+          data-sound="refresh"
           loading={check.isPending}
           onClick={() => {
             beginManualUpdateCheck();
@@ -97,7 +110,6 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
           </div>
           <div className="setting-row-control">
             <Switch
-              disabled={save.isPending}
               checked={autoUpdateEnabled}
               onCheckedChange={(enabled) =>
                 save.mutate({

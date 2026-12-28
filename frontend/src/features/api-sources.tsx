@@ -2,12 +2,11 @@ import {
   Cube,
   ExternalLink,
   MoreHorizontal,
-  RotateCw,
   Search,
   SquarePen,
   Trash,
 } from "kubai-icons-react/duotone";
-import { ArrowLeft, Check, Plus } from "kubai-icons-react/line";
+import { ArrowLeft, ArrowRight, Check, Plus, XIcon } from "kubai-icons-react/line";
 import { Browser } from "@wailsio/runtime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FC, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -24,25 +23,26 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
-  DialogCreateHandle,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogPopup,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
+import { useCardMorph } from "@/hooks/use-card-morph";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toastManager } from "@/components/ui/toast";
 import { Badge, defaultUsageOptions, UsageBars } from "@/features/accounts";
 import { useNavigate } from "react-router";
 import { useDirectory } from "@/app/directory";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { PageHeader, ReadStatus } from "@/components/page";
+import { RefreshButton, RefreshIcon } from "@/components/refresh-button";
 import { SubscriptionAddPage, SubscriptionHeader } from "@/features/subscriptions";
 import { SourceIcon } from "@/features/source-icon";
 import { SourceDetails } from "@/features/source-details";
@@ -136,23 +136,22 @@ const TemplateLogo: FC<{ templateId: string; name: string; size?: "title" | "md"
   size = "md",
 }) => {
   const [failed, setFailed] = useState(false);
-  const boxClass = size === "title" ? "size-6" : "size-6";
-  const imgClass = size === "title" ? "size-6" : "size-5";
+  const isTitle = size === "title";
 
   if (failed) {
     return (
       <span
-        className={`flex shrink-0 items-center justify-center text-muted-foreground ${boxClass}`}
+        className={isTitle ? "flex size-6 shrink-0 items-center justify-center text-muted-foreground" : "palette-icon-tile text-muted-foreground"}
         aria-hidden="true"
       >
-        <SourceIcon templateId={templateId} size={size === "title" ? 24 : 18} />
+        <SourceIcon templateId={templateId} size={isTitle ? 24 : 16} />
       </span>
     );
   }
 
   return (
     <span
-      className={`flex shrink-0 items-center justify-center ${boxClass}`}
+      className={isTitle ? "flex size-6 shrink-0 items-center justify-center" : "palette-icon-tile"}
       aria-hidden="true"
     >
       <img
@@ -160,7 +159,7 @@ const TemplateLogo: FC<{ templateId: string; name: string; size?: "title" | "md"
         alt={name}
         loading="lazy"
         decoding="async"
-        className={`${imgClass} object-contain dark:invert`}
+        className={isTitle ? "size-6 object-contain dark:invert" : "size-4 object-contain dark:invert"}
         onError={() => setFailed(true)}
       />
     </span>
@@ -177,14 +176,16 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
   const [templateQuery, setTemplateQuery] = useState("");
+  const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
+  const paletteListRef = useRef<HTMLDivElement | null>(null);
   const [templateAPIKey, setTemplateAPIKey] = useState("");
   const [templateError, setTemplateError] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [baseURL, setBaseURL] = useState("");
   const [formError, setFormError] = useState("");
   const [pendingDelete, setPendingDelete] = useState<APISource | null>(null);
-  const [details] = useState(() => DialogCreateHandle<string>());
+  const details = useCardMorph<string>((id) => id);
   const addedId = useRef<string | null>(null);
 
   const isCustom = page === "custom";
@@ -246,6 +247,66 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
     () => groupTemplates(filteredTemplates),
     [filteredTemplates],
   );
+  const orderedTemplates = useMemo(
+    () => (templateQuery.trim() ? filteredTemplates : groupedTemplates.flatMap((section) => section.items)),
+    [templateQuery, filteredTemplates, groupedTemplates],
+  );
+  const effectiveActiveTemplateId =
+    activeTemplateId && orderedTemplates.some((item) => item.id === activeTemplateId)
+      ? activeTemplateId
+      : (orderedTemplates[0]?.id ?? null);
+
+  function selectTemplate(id: string) {
+    setSelectedTemplateId(id);
+    setTemplateAPIKey("");
+    setTemplateError("");
+  }
+
+  function moveActiveTemplate(delta: 1 | -1) {
+    if (orderedTemplates.length === 0) return;
+    const currentIndex = orderedTemplates.findIndex((item) => item.id === effectiveActiveTemplateId);
+    const nextIndex = currentIndex === -1
+      ? 0
+      : (currentIndex + delta + orderedTemplates.length) % orderedTemplates.length;
+    const nextItem = orderedTemplates[nextIndex];
+    setActiveTemplateId(nextItem.id);
+    const el = paletteListRef.current?.querySelector<HTMLElement>(`[data-template-id="${CSS.escape(nextItem.id)}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+  }
+
+  function renderTemplateRow(item: ProviderTemplate) {
+    const added = addedTemplateIds.has(item.id);
+    const isActive = effectiveActiveTemplateId === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        role="option"
+        aria-selected={isActive}
+        data-active={isActive ? "true" : undefined}
+        data-template-id={item.id}
+        className="palette-row"
+        onMouseMove={() => {
+          if (activeTemplateId !== item.id) {
+            setActiveTemplateId(item.id);
+          }
+        }}
+        onClick={() => selectTemplate(item.id)}
+      >
+        <TemplateLogo templateId={item.id} name={item.name} />
+        <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
+          <span className="field-label max-w-[48%] shrink-0 truncate">{item.name}</span>
+          <span className="caption soft palette-host min-w-0 flex-1 truncate">{displayHost(item.baseUrl)}</span>
+        </div>
+        <span className="caption soft shrink-0 whitespace-nowrap tabular-nums">
+          {t("{count} 个模型", { count: item.modelCount })}
+        </span>
+        {added ? (
+          <Check size={14} trigger="none" className="shrink-0 text-success-foreground" />
+        ) : null}
+      </button>
+    );
+  }
 
   const hasSources = (rows?.length ?? 0) > 0;
   const usage = useQuery({
@@ -356,6 +417,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
 
   function openTemplateDialog() {
     setTemplateQuery("");
+    setActiveTemplateId(null);
     setSelectedTemplateId(null);
     setTemplateAPIKey("");
     setTemplateError("");
@@ -417,14 +479,14 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
         </Button>
       ) : null}
       {supportsUsage && hasSources && usageEnabled ? (
-        <Button
+        <RefreshButton
           variant="ghost"
-          loading={refreshUsage.isPending}
+          refreshing={refreshUsage.isPending}
+          failed={refreshUsage.isError}
           onClick={() => refreshUsage.mutate()}
         >
-          <RotateCw size={15} trigger="auto" />
           {t("刷新额度")}
-        </Button>
+        </RefreshButton>
       ) : null}
     </>
   );
@@ -441,141 +503,127 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
       }}
     >
       <DialogPopup
-        className={selectedTemplate === null ? "max-w-xl" : undefined}
+        className={selectedTemplate === null ? "max-w-xl overflow-hidden" : undefined}
+        showCloseButton={selectedTemplate !== null}
         closeProps={{ "aria-label": t("关闭") }}
       >
         {selectedTemplate === null ? (
           <>
-            <DialogHeader>
-              <DialogTitle>{t("从模板添加")}</DialogTitle>
-              <DialogDescription>
-                {templates.data
-                  ? t("先搜索供应商（{count} 家）", { count: filteredTemplates.length })
-                  : t("先搜索供应商")}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="dialog-body flex flex-col gap-3">
-              <InputGroup>
-                <InputGroupAddon align="inline-start">
-                  <Search size={15} trigger="none" className="text-muted-foreground" />
-                </InputGroupAddon>
-                <InputGroupInput
-                  autoFocus
-                  type="search"
-                  autoComplete="off"
-                  placeholder={t("搜索提供商名称、ID 或域名…")}
-                  value={templateQuery}
-                  onChange={(event) => setTemplateQuery(event.target.value)}
-                />
-              </InputGroup>
-              <div className="h-92 overflow-hidden">
-                {templates.isLoading && !templates.data ? (
-                  <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-                    {t("正在加载提供商模板…")}
-                  </div>
-                ) : templates.isError && !templates.data ? (
-                  <div className="flex h-full items-center justify-center px-4">
-                    <ReadStatus retry={() => void templates.refetch()}>{errorText(templates.error, locale)}</ReadStatus>
-                  </div>
-                ) : filteredTemplates.length === 0 ? (
-                  <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-                    {t("未找到匹配的提供商模板")}
-                  </div>
-                ) : (
-                  <ScrollArea className="h-full" overscrollContain scrollFade>
-                    <div className="py-1">
-                      {templateQuery.trim() ? (
-                        <div className="template-list">
-                          {filteredTemplates.map((item) => {
-                            const added = addedTemplateIds.has(item.id);
-                            return (
-                              <button
-                                key={item.id}
-                                type="button"
-                                className={`template-row focus-outline ${added ? "template-row-done" : ""}`}
-                                onClick={() => {
-                                  setSelectedTemplateId(item.id);
-                                  setTemplateAPIKey("");
-                                  setTemplateError("");
-                                }}
-                              >
-                                <TemplateLogo templateId={item.id} name={item.name} />
-                                <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                                  <span className="field-label shrink-0">{item.name}</span>
-                                  <span className="caption soft min-w-0 truncate">{displayHost(item.baseUrl)}</span>
-                                </div>
-                                <span className="caption soft shrink-0 tabular-nums">
-                                  {t("{count} 个模型", { count: item.modelCount })}
-                                </span>
-                                {added ? (
-                                  <Check size={14} trigger="none" className="shrink-0 text-success-foreground" />
-                                ) : null}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <>
-                          {groupedTemplates.map((section) => (
-                            <div className="template-group" key={section.label}>
-                              <div className="template-group-label caption soft">{t(section.label)}</div>
-                              <div className="template-list">
-                                {section.items.map((item) => {
-                                  const added = addedTemplateIds.has(item.id);
-                                  return (
-                                    <button
-                                      key={item.id}
-                                      type="button"
-                                      className={`template-row focus-outline ${added ? "template-row-done" : ""}`}
-                                      onClick={() => {
-                                        setSelectedTemplateId(item.id);
-                                        setTemplateAPIKey("");
-                                        setTemplateError("");
-                                      }}
-                                    >
-                                      <TemplateLogo templateId={item.id} name={item.name} />
-                                      <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                                        <span className="field-label shrink-0">{item.name}</span>
-                                        <span className="caption soft min-w-0 truncate">{displayHost(item.baseUrl)}</span>
-                                      </div>
-                                      <span className="caption soft shrink-0 tabular-nums">
-                                        {t("{count} 个模型", { count: item.modelCount })}
-                                      </span>
-                                      {added ? (
-                                        <Check size={14} trigger="none" className="shrink-0 text-success-foreground" />
-                                      ) : null}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          ))}
-                        </>
-                      )}
-                    </div>
-                  </ScrollArea>
-                )}
-              </div>
-            </div>
-            <DialogFooter className="sm:justify-between">
+            <DialogTitle className="sr-only">{t("从模板添加")}</DialogTitle>
+            <div className="palette-header">
+              <Search size={16} trigger="none" className="shrink-0 text-muted-foreground" />
+              <input
+                autoFocus
+                type="search"
+                autoComplete="off"
+                className="palette-input"
+                aria-label={t("从模板添加")}
+                placeholder={
+                  templates.data
+                    ? t("搜索 {count} 家提供商名称、ID 或域名…", { count: templates.data.length })
+                    : t("搜索提供商名称、ID 或域名…")
+                }
+                value={templateQuery}
+                onChange={(event) => {
+                  setTemplateQuery(event.target.value);
+                  setActiveTemplateId(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    moveActiveTemplate(1);
+                  } else if (event.key === "ArrowUp") {
+                    event.preventDefault();
+                    moveActiveTemplate(-1);
+                  } else if (event.key === "Enter" && effectiveActiveTemplateId) {
+                    event.preventDefault();
+                    selectTemplate(effectiveActiveTemplateId);
+                  }
+                }}
+              />
+              {templateQuery.trim() && templates.data ? (
+                <span className="caption soft shrink-0 tabular-nums">
+                  {t("{matched} / {total}", { matched: filteredTemplates.length, total: templates.data.length })}
+                </span>
+              ) : null}
               <Button
                 type="button"
                 variant="ghost"
+                size="icon-sm"
+                data-slot="dialog-close"
+                aria-label={t("关闭")}
+                onClick={() => setTemplateDialogOpen(false)}
+              >
+                <XIcon size={15} trigger="none" />
+              </Button>
+            </div>
+            <div className="palette-body" ref={paletteListRef}>
+              {templates.isLoading && !templates.data ? (
+                <div
+                  className="palette-list"
+                  aria-busy="true"
+                  aria-label={t("正在加载提供商模板…")}
+                >
+                  {Array.from({ length: 8 }, (_, index) => (
+                    <div key={index} className="palette-row pointer-events-none">
+                      <Skeleton className="size-7 shrink-0 rounded-md" />
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <Skeleton className="h-3.5 w-28" />
+                        <Skeleton className="h-3 w-36" />
+                      </div>
+                      <Skeleton className="h-3 w-12 shrink-0" />
+                    </div>
+                  ))}
+                </div>
+              ) : templates.isError && !templates.data ? (
+                <div className="flex h-full items-center justify-center px-4">
+                  <ReadStatus retry={() => void templates.refetch()}>{errorText(templates.error, locale)}</ReadStatus>
+                </div>
+              ) : orderedTemplates.length === 0 ? (
+                <Empty size="panel" className="h-full" role="status" aria-live="polite">
+                  <EmptyHeader>
+                    <EmptyTitle className="soft">
+                      {templateQuery.trim()
+                        ? t("没有匹配「{query}」的结果", { query: templateQuery.trim() })
+                        : t("未找到匹配的提供商模板")}
+                    </EmptyTitle>
+                  </EmptyHeader>
+                  {templateQuery.trim() ? (
+                    <Button type="button" variant="outline" size="sm" onClick={() => setTemplateQuery("")}>
+                      {t("清除搜索")}
+                    </Button>
+                  ) : null}
+                </Empty>
+              ) : (
+                <ScrollArea className="h-full" overscrollContain scrollFade scrollbarGutter>
+                  <div className="palette-list" role="listbox" aria-label={t("从模板添加")}>
+                    {templateQuery.trim() ? (
+                      orderedTemplates.map((item) => renderTemplateRow(item))
+                    ) : (
+                      groupedTemplates.map((section) => (
+                        <div className="palette-group" key={section.label}>
+                          <div className="palette-group-label caption soft">{t(section.label)}</div>
+                          {section.items.map((item) => renderTemplateRow(item))}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </ScrollArea>
+              )}
+            </div>
+            <div className="palette-footer">
+              <button
+                type="button"
+                className="palette-footer-action caption"
                 onClick={() => {
                   setTemplateDialogOpen(false);
                   openAddDialog();
                 }}
               >
-                {t("没找到？手动添加")}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setTemplateDialogOpen(false)}
-              >
-                {t("取消")}
-              </Button>
-            </DialogFooter>
+                <span>{t("没找到？手动添加")}</span>
+                <ArrowRight size={13} trigger="none" />
+              </button>
+            </div>
           </>
         ) : (
           <form onSubmit={handleTemplateSubmit}>
@@ -597,9 +645,9 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
               <div className="form-notes">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-foreground">Base URL</span>
-                  <span className="caption soft">{t("{count} 个模型", { count: selectedTemplate.modelCount })}</span>
+                  <span className="caption soft tabular-nums">{t("{count} 个模型", { count: selectedTemplate.modelCount })}</span>
                 </div>
-                <div className="break-all font-mono text-foreground/90">
+                <div className="wrap-anywhere font-mono text-foreground/90">
                   {selectedTemplate.baseUrl}
                 </div>
                 {selectedTemplate.doc ? (
@@ -641,7 +689,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
             <DialogFooter className="sm:justify-between">
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 disabled={addTemplateSource.isPending}
                 onClick={() => {
                   setSelectedTemplateId(null);
@@ -820,10 +868,16 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
       ) : <SubscriptionHeader page={page}>{actions}</SubscriptionHeader>}
       {sources.isError && <ReadStatus retry={() => void sources.refetch()}>{errorText(sources.error, locale)}</ReadStatus>}
       {visible.length === 0 && (
-        <div className="flex flex-col items-center gap-3 py-16 text-sm text-muted-foreground" role="status">
-          {t("没有匹配的结果")}
+        <Empty size="panel" role="status" aria-live="polite">
+          <EmptyHeader>
+            <EmptyTitle className="soft">
+              {search.trim()
+                ? t("没有匹配「{query}」的结果", { query: search.trim() })
+                : t("没有匹配的结果")}
+            </EmptyTitle>
+          </EmptyHeader>
           <Button variant="outline" size="sm" onClick={() => setSearch("")}>{t("清除搜索")}</Button>
-        </div>
+        </Empty>
       )}
       <ul className={isCustom ? "content-grid source-list" : "content-grid"}>
         {visible.map((source) => {
@@ -832,6 +886,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
           const isManualCustom = isCustom && !source.templateId;
           const keyLabel = sourceKeyLabel(source.keyMask, livestream);
           const titleText = maskAccountLabel(source.label || (isCustom ? t("API 来源") : source.keyMask), livestream);
+          const isMorphHidden = isCustom && details.canMorph && details.activeKey === source.id;
           return (
             <li className="min-w-0" key={source.id} onFocus={(event) => {
               // Native focus scrolling can leave a partially visible row under the sticky header.
@@ -845,49 +900,63 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                 addedId.current = null;
               }
             }}>
-              <Card>
+              <Card
+                data-morph-card={isCustom ? source.id : undefined}
+                className={isMorphHidden ? "invisible" : undefined}
+              >
                 {isCustom && (
-                  <DialogTrigger
-                    handle={details}
-                    payload={source.id}
+                  <button
+                    type="button"
+                    data-sound="none"
                     aria-label={t("查看 {name} 的详情", { name: [titleText, keyLabel].filter(Boolean).join(" · ") })}
                     className="source-open focus-outline"
+                    onClick={() => details.open(source.id)}
                   />
                 )}
                 {isCustom ? (
                   <div className="card-head-aligned" data-slot="card-header">
-                    <span aria-hidden className="card-head-icon">
+                    <span aria-hidden data-morph-icon={source.id} className="card-head-icon">
                       <SourceIcon size={24} templateId={source.templateId} />
                     </span>
                     <div className="min-w-0">
-                      <div className="card-title truncate" title={titleText}>{titleText}</div>
-                      <div className="caption soft mt-0.5 flex items-baseline gap-2">
-                        <span className="shrink-0">{source.modelCount === 1 ? t("1 个模型") : t("{count} 个模型", { count: source.modelCount })}</span>
-                        {source.keyMask && <span className="truncate font-mono">{keyLabel}</span>}
+                      <div className="card-title truncate">
+                        <span data-morph-title={source.id} className="inline-block max-w-full truncate align-bottom">
+                          {titleText}
+                        </span>
+                      </div>
+                      <div className="caption soft mt-0.5 truncate tabular-nums">
+                        {source.modelCount === 1 ? t("1 个模型") : t("{count} 个模型", { count: source.modelCount })}
                       </div>
                     </div>
                     <div className="card-head-action-optical relative" data-slot="card-action">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={isManualCustom ? t("重新探测模型") : t("刷新模型")}
-                        title={isManualCustom ? t("重新探测模型") : t("刷新模型")}
-                        disabled={refreshModels.isPending}
-                        onClick={() => refreshModels.mutate(source.id)}
-                      >
-                        <RotateCw
-                          size={15}
-                          trigger="auto"
-                          className={isRefreshing ? "animate-spin" : undefined}
-                        />
-                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              data-sound="refresh"
+                              aria-label={isManualCustom ? t("重新探测模型") : t("刷新模型")}
+                              disabled={refreshModels.isPending}
+                              onClick={() => refreshModels.mutate(source.id)}
+                            />
+                          }
+                        >
+                          <RefreshIcon
+                            size={15}
+                            refreshing={isRefreshing}
+                            failed={refreshModels.isError && refreshModels.variables === source.id}
+                          />
+                        </TooltipTrigger>
+                        <TooltipPopup>{isManualCustom ? t("重新探测模型") : t("刷新模型")}</TooltipPopup>
+                      </Tooltip>
                       <Menu>
                         <MenuTrigger aria-label={t("更多")} className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
                           <MoreHorizontal size={16} trigger="auto" />
                         </MenuTrigger>
                         <MenuPopup align="end">
-                          <MenuItem variant="destructive" onClick={() => setPendingDelete(source)}>
+                          <MenuItem variant="destructive" data-sound="none" onClick={() => setPendingDelete(source)}>
                             <Trash size={15} trigger="auto" />{t("删除")}
                           </MenuItem>
                         </MenuPopup>
@@ -906,27 +975,34 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                       </div>
                     </div>
                     <CardAction className="relative">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("刷新模型")}
-                        title={t("刷新模型")}
-                        disabled={refreshModels.isPending}
-                        onClick={() => refreshModels.mutate(source.id)}
-                      >
-                        <RotateCw
-                          size={15}
-                          trigger="auto"
-                          className={isRefreshing ? "animate-spin" : undefined}
-                        />
-                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              data-sound="refresh"
+                              aria-label={t("刷新模型")}
+                              disabled={refreshModels.isPending}
+                              onClick={() => refreshModels.mutate(source.id)}
+                            />
+                          }
+                        >
+                          <RefreshIcon
+                            size={15}
+                            refreshing={isRefreshing}
+                            failed={refreshModels.isError && refreshModels.variables === source.id}
+                          />
+                        </TooltipTrigger>
+                        <TooltipPopup>{t("刷新模型")}</TooltipPopup>
+                      </Tooltip>
                       <Menu>
                         <MenuTrigger aria-label={t("更多")} className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
                           <MoreHorizontal size={16} trigger="auto" />
                         </MenuTrigger>
                         <MenuPopup align="end">
-                          <MenuItem variant="destructive" onClick={() => setPendingDelete(source)}>
+                          <MenuItem variant="destructive" data-sound="none" onClick={() => setPendingDelete(source)}>
                             <Trash size={15} trigger="auto" />{t("删除")}
                           </MenuItem>
                         </MenuPopup>
@@ -948,17 +1024,27 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
         })}
       </ul>
       {isCustom && (
-        <Dialog handle={details}>
-          {({ payload: sourceId }) => {
-            const source = rows.find((row) => row.id === sourceId);
+        <Dialog
+          open={details.active !== null}
+          onOpenChange={(open) => {
+            if (!open) details.close();
+          }}
+        >
+          {details.active ? (() => {
+            const source = rows.find((row) => row.id === details.active);
             return (
-              <DialogPopup className="h-144 max-w-4xl overflow-hidden" closeProps={{ "aria-label": t("关闭") }}>
+              <DialogPopup
+                morph={details.canMorph}
+                className="h-144 max-w-4xl overflow-hidden"
+                closeProps={{ "aria-label": t("关闭") }}
+              >
                 {source ? (
                   <SourceDetails
                     key={source.id}
                     source={source}
                     livestream={livestream}
                     refreshing={refreshModels.isPending && refreshModels.variables === source.id}
+                    refreshFailed={refreshModels.isError && refreshModels.variables === source.id}
                     onRefresh={() => refreshModels.mutate(source.id)}
                   />
                 ) : (
@@ -966,7 +1052,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
                 )}
               </DialogPopup>
             );
-          }}
+          })() : null}
         </Dialog>
       )}
       {templateDialog}
@@ -995,6 +1081,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
             <AlertDialogClose render={<Button variant="outline" />}>{t("取消")}</AlertDialogClose>
             <Button
               variant="destructive"
+              data-sound="delete"
               loading={removeSource.isPending}
               onClick={() => {
                 if (pendingDelete) {

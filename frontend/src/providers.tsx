@@ -1,6 +1,7 @@
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { ToastProvider } from "@/components/ui/toast";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { UpdateDialog } from "@/features/update-dialog";
 import { api, type Status, type UpdatePrefsStatus } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
@@ -88,10 +89,12 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={client}>
       <PresentationProvider>
-        <ToastProvider position="bottom-center">
-          {children}
-          <UpdateDialog />
-        </ToastProvider>
+        <TooltipProvider delay={450} closeDelay={0} timeout={400}>
+          <ToastProvider position="bottom-center">
+            {children}
+            <UpdateDialog />
+          </ToastProvider>
+        </TooltipProvider>
       </PresentationProvider>
     </QueryClientProvider>
   );

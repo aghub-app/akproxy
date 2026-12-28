@@ -1,16 +1,20 @@
-import { ExternalLink, RotateCw, Search } from "kubai-icons-react/duotone";
+import { ExternalLink, Search } from "kubai-icons-react/duotone";
 import { useQuery } from "@tanstack/react-query";
 import { Browser, Clipboard } from "@wailsio/runtime";
 import { useId, useMemo, useState } from "react";
 import { ReadStatus } from "@/components/page";
+import { RefreshButton } from "@/components/refresh-button";
 import { Button } from "@/components/ui/button";
 import { DialogTitle } from "@/components/ui/dialog";
+import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Skeleton } from "@/components/ui/skeleton";
 import { addSilentToast, toastManager } from "@/components/ui/toast";
 import { SourceIcon } from "@/features/source-icon";
 import { api, errorText, type APISource } from "@/lib/desktop";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
+import { playUiSound } from "@/lib/ui-sounds";
 import { usePresentation } from "@/presentation";
 
 const SEARCHABLE_MODEL_THRESHOLD = 6;
@@ -51,11 +55,13 @@ export function SourceDetails({
   source,
   livestream,
   refreshing = false,
+  refreshFailed = false,
   onRefresh,
 }: {
   source: APISource;
   livestream: boolean;
   refreshing?: boolean;
+  refreshFailed?: boolean;
   onRefresh?: () => void;
 }) {
   const { t, locale } = usePresentation();
@@ -110,13 +116,13 @@ export function SourceDetails({
   }
 
   return (
-    <div className="body-copy flex min-h-0 flex-1 flex-col gap-8 p-6 sm:flex-row">
-      <aside className="flex shrink-0 flex-col gap-5 sm:w-60">
+    <div className="body-copy detail-layout">
+      <aside className="detail-aside">
         <DialogTitle className="flex items-center gap-2.5">
-          <span className="shrink-0" aria-hidden>
+          <span className="inline-flex size-6 shrink-0 items-center justify-center" data-morph-modal-icon="" aria-hidden>
             <SourceIcon templateId={current.templateId} size={24} />
           </span>
-          <span className="min-w-0 wrap-anywhere">
+          <span data-morph-modal-title="" className="inline-block min-w-0 max-w-full wrap-anywhere">
             {maskAccountLabel(current.label, livestream) || t("API 来源")}
           </span>
         </DialogTitle>
@@ -145,10 +151,9 @@ export function SourceDetails({
         {(onRefresh || doc) && (
           <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
             {onRefresh && (
-              <Button size="sm" variant="outline" loading={refreshing} onClick={onRefresh}>
-                <RotateCw size={14} trigger="auto" />
+              <RefreshButton size="sm" variant="outline" refreshing={refreshing} failed={refreshFailed} onClick={onRefresh}>
                 {t("刷新")}
-              </Button>
+              </RefreshButton>
             )}
             {doc && (
               <Button
@@ -165,7 +170,7 @@ export function SourceDetails({
       </aside>
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex shrink-0 flex-wrap items-center gap-3 pe-10">
+        <div className="flex min-h-7 shrink-0 flex-wrap items-center gap-3 pe-10">
           <div className="flex items-baseline gap-2">
             <h3 className="card-title">{t("模型")}</h3>
             <span className="caption soft tabular-nums">
@@ -197,16 +202,50 @@ export function SourceDetails({
           {detail.isError ? (
             <ReadStatus retry={() => void detail.refetch()}>{t("无法读取来源详情")}</ReadStatus>
           ) : detail.isPending && !detail.data ? (
-            <p className="caption soft py-8 text-center">{t("正在读取模型…")}</p>
+            <div
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+              aria-busy="true"
+              aria-label={t("正在读取模型…")}
+            >
+              {Array.from({ length: 6 }, (_, index) => (
+                <div key={index} className="model-tile flex flex-col gap-2 px-3.5 py-3">
+                  <Skeleton className="h-4 w-3/4" />
+                  <Skeleton className="h-3 w-1/2" />
+                  <Skeleton className="mt-1 h-3 w-2/3" />
+                </div>
+              ))}
+            </div>
           ) : models.length === 0 ? (
-            <p className="caption soft py-8 text-center">{t("暂无已同步的模型")}</p>
+            <Empty size="panel">
+              <EmptyHeader>
+                <EmptyTitle className="soft">{t("暂无已同步的模型")}</EmptyTitle>
+              </EmptyHeader>
+            </Empty>
           ) : filteredModels.length === 0 ? (
-            <p className="caption soft py-8 text-center">{t("未找到匹配的模型")}</p>
+            <Empty size="panel" role="status" aria-live="polite">
+              <EmptyHeader>
+                <EmptyTitle className="soft">
+                  {t("没有匹配「{query}」的结果", { query: modelQuery.trim() })}
+                </EmptyTitle>
+              </EmptyHeader>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setModelQuery("");
+                  setVisibleLimit(INITIAL_MODEL_LIMIT);
+                }}
+              >
+                {t("清除搜索")}
+              </Button>
+            </Empty>
           ) : (
             <ScrollArea
-              className="min-h-0 flex-1"
+              className="w-auto -me-3.5 min-h-0 flex-1"
               overscrollContain
               scrollFade
+              scrollbarGutter
               onScrollCapture={(event) => {
                 if (remainingCount <= 0) return;
                 const target = event.target as HTMLElement | null;
@@ -220,7 +259,7 @@ export function SourceDetails({
                 id={listId}
                 tabIndex={0}
                 aria-label={t("已同步的模型")}
-                className="focus-outline grid select-text grid-cols-1 gap-2.5 pe-2 sm:grid-cols-2"
+                className="focus-outline grid select-text grid-cols-1 gap-2.5 sm:grid-cols-2"
               >
                 {visibleModels.map((model) => {
                   const idText = maskAccountLabel(model.id, livestream);
@@ -235,7 +274,10 @@ export function SourceDetails({
                         className="model-tile focus-outline flex h-full w-full min-w-0 flex-col gap-1 px-3.5 py-3"
                         onClick={() => {
                           void Clipboard.SetText(model.id).then(
-                            () => addSilentToast({ title: t("已复制模型 ID"), type: "success" }),
+                            () => {
+                              playUiSound("copy");
+                              addSilentToast({ title: t("已复制模型 ID"), type: "success" });
+                            },
                             () => addSilentToast({ title: t("复制失败，请重试"), type: "error" }),
                           );
                         }}

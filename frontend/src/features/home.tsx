@@ -2,7 +2,7 @@ import ClaudeColor from "@lobehub/icons/es/Claude/components/Color";
 import CodexColor from "@lobehub/icons/es/Codex/components/Color";
 import OpenCodeMono from "@lobehub/icons/es/OpenCode/components/Mono";
 import PiMono from "@lobehub/icons/es/Pi/components/Mono";
-import { Copy, Eye, EyeOff, Plug } from "kubai-icons-react/duotone";
+import { Code, Copy, Cpu, Eye, EyeOff, Gauge, Plug, Terminal } from "kubai-icons-react/duotone";
 import { ArrowUpRight, Check } from "kubai-icons-react/line";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Browser, Clipboard } from "@wailsio/runtime";
@@ -13,6 +13,7 @@ import { PageHeader, ReadStatus } from "@/components/page";
 import { maskClientKey } from "@/components/client-key-display";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { addSilentToast } from "@/components/ui/toast";
@@ -23,6 +24,7 @@ import { highlightCommand, highlightSnippet } from "@/lib/highlight-command";
 import { sdkExample, type SdkId } from "@/lib/sdk-examples";
 import { api, errorText } from "@/lib/desktop";
 import { currentLocale, translate } from "@/lib/i18n";
+import { playUiSound } from "@/lib/ui-sounds";
 import { usePresentation } from "@/presentation";
 import { homeModelsQueryOptions, homeQueryOptions } from "@/requests/home";
 import { useUIMotion } from "@/lib/ui-motion";
@@ -85,6 +87,7 @@ function isApiExampleTabId(value: unknown): value is ApiExampleTabId {
 async function copyText(value: string, title: string): Promise<boolean> {
   try {
     await Clipboard.SetText(value);
+    playUiSound("copy");
     addSilentToast({ title, type: "success" });
     return true;
   } catch {
@@ -117,6 +120,7 @@ const CopyButton: FC<{
       type="button"
       variant="ghost"
       size="sm"
+      className="stable-inline-btn"
       data-sound="none"
       disabled={disabled}
       aria-label={ariaLabel}
@@ -154,6 +158,7 @@ export const HomePage: FC = () => {
     readStored(storageKeys.apiExample, isApiExampleTabId, "env"),
   );
   const [copiedToolId, setCopiedToolId] = useState<string | null>(null);
+  const [showAllAgents, setShowAllAgents] = useState(false);
   const [selectedKey, setSelectedKey] = useState("");
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const toolCopyTimer = useRef<number | null>(null);
@@ -179,7 +184,7 @@ export const HomePage: FC = () => {
   }
   const animateState = enteredState.current === state;
   const { reduced, transition } = useUIMotion(0.18);
-  const enter = animateState ? { opacity: 0, transform: reduced ? "none" : "translateY(6px)" } : false;
+  const enter = animateState ? { opacity: 0, transform: reduced ? "translateY(0px)" : "translateY(6px)" } : false;
   const models = useQuery(homeModelsQueryOptions(
     !home.isError && data?.hasCredentials && data.status.running ? data.status.address : null,
   ));
@@ -191,7 +196,7 @@ export const HomePage: FC = () => {
   if (!data) return <ReadStatus page>{t("正在读取接入信息…")}</ReadStatus>;
   if (!data.hasCredentials) {
     return (
-      <motion.section className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "none" }} transition={transition}>
+      <motion.section className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "translateY(0px)" }} transition={transition}>
         <Empty>
           <EmptyHeader>
             <EmptyMedia><Plug size={40} trigger="none" /></EmptyMedia>
@@ -211,7 +216,7 @@ export const HomePage: FC = () => {
       const formatted = formatAppError(data.status.errorDetail ?? data.status.error, locale);
       if (formatted.fix) {
         return (
-          <motion.section className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "none" }} transition={transition}>
+          <motion.section className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "translateY(0px)" }} transition={transition}>
             <Empty>
               <EmptyHeader>
                 <EmptyMedia><Plug size={40} trigger="none" /></EmptyMedia>
@@ -236,7 +241,7 @@ export const HomePage: FC = () => {
       );
     }
     return (
-      <motion.section className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "none" }} transition={transition}>
+      <motion.section className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "translateY(0px)" }} transition={transition}>
         <Empty>
           <EmptyHeader>
             <EmptyMedia><Plug size={40} trigger="none" /></EmptyMedia>
@@ -264,6 +269,14 @@ export const HomePage: FC = () => {
   const realKey = clientKey || "<API_KEY>";
 
   const model = available[0] ?? "<MODEL_ID>";
+  const installedAgentSet = data.installedAgents ? new Set(data.installedAgents) : null;
+  const installedCliTools = installedAgentSet
+    ? cliTools.filter((item) => installedAgentSet.has(item.id))
+    : [...cliTools];
+  const missingCliTools = installedAgentSet
+    ? cliTools.filter((item) => !installedAgentSet.has(item.id))
+    : [];
+  const displayedCliTools = showAllAgents ? [...cliTools] : installedCliTools;
 
   let sdkCopyPayload = "";
   let sdkCopyToast = t("已复制示例");
@@ -316,7 +329,7 @@ export const HomePage: FC = () => {
       aria-labelledby="home-title"
       className="flex flex-1 flex-col"
       initial={enter}
-      animate={{ opacity: 1, transform: "none" }}
+      animate={{ opacity: 1, transform: "translateY(0px)" }}
       transition={transition}
     >
       <h1 className="sr-only" id="home-title">{t("接入")}</h1>
@@ -332,8 +345,14 @@ export const HomePage: FC = () => {
       >
         <PageHeader>
           <TabsList aria-label={t("接入方式")}>
-            <TabsTab value="cli">{t("终端")}</TabsTab>
-            <TabsTab value="api">API</TabsTab>
+            <TabsTab value="cli">
+              <Terminal size={16} trigger="auto" />
+              {t("终端")}
+            </TabsTab>
+            <TabsTab value="api">
+              <Code size={16} trigger="auto" />
+              API
+            </TabsTab>
           </TabsList>
         </PageHeader>
 
@@ -347,45 +366,87 @@ export const HomePage: FC = () => {
             </div>
 
             <div className="doc-panel">
-              <div className="cli-panel-grid" role="list" aria-label={t("启动命令")}>
-                {cliTools.map((item) => {
-                  const Icon = item.icon;
-                  const copied = copiedToolId === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="listitem"
-                      data-sound="none"
-                      data-copied={copied || undefined}
-                      className="cli-cmd-cell focus-outline"
-                      onClick={() => {
-                        void copyText(item.command, t("已复制命令")).then((ok) => {
-                          if (!ok) return;
-                          setCopiedToolId(item.id);
-                          if (toolCopyTimer.current !== null) window.clearTimeout(toolCopyTimer.current);
-                          toolCopyTimer.current = window.setTimeout(() => setCopiedToolId(null), 1400);
-                        });
-                      }}
-                    >
-                      <span className="cli-cmd-cell-head">
-                        <span aria-hidden className="inline-flex size-5 shrink-0 items-center justify-center">
-                          <Icon size={20} />
-                        </span>
-                        <span className="field-label min-w-0 flex-1 truncate">{item.label}</span>
-                        <span className="cli-cmd-copy caption soft">
-                          {copied ? <Check size={14} trigger="none" className="text-success-foreground" /> : <Copy size={14} trigger="none" />}
-                          <span>{copied ? t("已复制") : t("复制")}</span>
-                        </span>
+              {displayedCliTools.length === 0 ? (
+                <div className="cli-empty-panel">
+                  <div className="min-w-0">
+                    <div className="field-label">{t("未检测到已安装的 Coding Agent")}</div>
+                    <p className="caption soft mt-0.5">
+                      {t("支持 {names}", { names: cliTools.map((item) => item.label).join(" · ") })}
+                    </p>
+                  </div>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setShowAllAgents(true)}>
+                    {t("查看命令")}
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <div
+                    className={displayedCliTools.length === 1 ? "cli-panel-grid cli-panel-grid-single" : "cli-panel-grid"}
+                    role="list"
+                    aria-label={t("启动命令")}
+                  >
+                    {displayedCliTools.map((item) => {
+                      const Icon = item.icon;
+                      const copied = copiedToolId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="listitem"
+                          data-sound="none"
+                          data-copied={copied || undefined}
+                          className="cli-cmd-cell focus-outline"
+                          onClick={() => {
+                            void copyText(item.command, t("已复制命令")).then((ok) => {
+                              if (!ok) return;
+                              setCopiedToolId(item.id);
+                              if (toolCopyTimer.current !== null) window.clearTimeout(toolCopyTimer.current);
+                              toolCopyTimer.current = window.setTimeout(() => setCopiedToolId(null), 1400);
+                            });
+                          }}
+                        >
+                          <span aria-hidden className="cli-cmd-icon">
+                            <Icon size={18} />
+                          </span>
+                          <span className="cli-cmd-body">
+                            <span className="cli-cmd-cell-head">
+                              <span className="field-label min-w-0 flex-1 truncate">{item.label}</span>
+                              <span className="cli-cmd-copy caption soft">
+                                {copied ? <Check size={14} trigger="none" className="text-success-foreground" /> : <Copy size={14} trigger="none" />}
+                                <span>{copied ? t("已复制") : t("复制")}</span>
+                              </span>
+                            </span>
+                            <span className="cli-cmd-line">
+                              <span aria-hidden className="cli-prompt">$</span>
+                              <code className="sh-code code-value truncate" dangerouslySetInnerHTML={{ __html: highlightCommand(item.command) }} />
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {missingCliTools.length > 0 ? (
+                    <div className="cli-panel-foot">
+                      <span className="caption soft min-w-0 truncate">
+                        {showAllAgents
+                          ? installedCliTools.length > 0
+                            ? t("本机已检测到 {count} 个", { count: installedCliTools.length })
+                            : t("未检测到已安装的 Coding Agent")
+                          : t("同样支持 {names}", { names: missingCliTools.map((item) => item.label).join(" · ") })}
                       </span>
-                      <span className="cli-cmd-line">
-                        <span aria-hidden className="cli-prompt">$</span>
-                        <code className="sh-code code-value truncate" dangerouslySetInnerHTML={{ __html: highlightCommand(item.command) }} />
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                      <button
+                        type="button"
+                        className="palette-footer-action caption shrink-0"
+                        onClick={() => setShowAllAgents((prev) => !prev)}
+                      >
+                        {showAllAgents
+                          ? installedCliTools.length > 0 ? t("仅看已安装") : t("收起")
+                          : t("显示全部")}
+                      </button>
+                    </div>
+                  ) : null}
+                </>
+              )}
             </div>
           </section>
 
@@ -393,16 +454,17 @@ export const HomePage: FC = () => {
             <div className="doc-section-intro">
               <h2 id="doc-cli-model-title" className="card-title">{t("常用命令")}</h2>
               <p className="caption soft">
-                {t("在终端搜索并固定上述命令的默认模型，不设置时自动选择。")}
+                {t("在终端切换默认模型，或查看各订阅账号的实时额度。")}
               </p>
             </div>
             <div className="doc-panel">
-              <div className="doc-kv-list">
+              <div className="cli-panel-grid" role="list" aria-label={t("常用命令")}>
                 <button
                   type="button"
+                  role="listitem"
                   data-sound="none"
                   data-copied={copiedToolId === "model" || undefined}
-                  className="cli-cmd-row focus-outline"
+                  className="cli-cmd-cell focus-outline"
                   onClick={() => {
                     void copyText("akproxy model", t("已复制命令")).then((ok) => {
                       if (!ok) return;
@@ -412,16 +474,53 @@ export const HomePage: FC = () => {
                     });
                   }}
                 >
-                  <span className="cli-cmd-tool">
-                    <span className="field-label truncate">{t("默认模型")}</span>
+                  <span aria-hidden className="cli-cmd-icon">
+                    <Cpu size={17} trigger="none" />
                   </span>
-                  <span className="cli-cmd-line-inline min-w-0 flex-1">
-                    <span aria-hidden className="cli-prompt">$</span>
-                    <code className="sh-code code-value truncate" dangerouslySetInnerHTML={{ __html: highlightCommand("akproxy model") }} />
+                  <span className="cli-cmd-body">
+                    <span className="cli-cmd-cell-head">
+                      <span className="field-label min-w-0 flex-1 truncate">{t("默认模型")}</span>
+                      <span className="cli-cmd-copy caption soft">
+                        {copiedToolId === "model" ? <Check size={14} trigger="none" className="text-success-foreground" /> : <Copy size={14} trigger="none" />}
+                        <span>{copiedToolId === "model" ? t("已复制") : t("复制")}</span>
+                      </span>
+                    </span>
+                    <span className="cli-cmd-line">
+                      <span aria-hidden className="cli-prompt">$</span>
+                      <code className="sh-code code-value truncate" dangerouslySetInnerHTML={{ __html: highlightCommand("akproxy model") }} />
+                    </span>
                   </span>
-                  <span className="cli-cmd-copy caption soft">
-                    {copiedToolId === "model" ? <Check size={14} trigger="none" className="text-success-foreground" /> : <Copy size={14} trigger="none" />}
-                    <span>{copiedToolId === "model" ? t("已复制") : t("复制")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="listitem"
+                  data-sound="none"
+                  data-copied={copiedToolId === "usage" || undefined}
+                  className="cli-cmd-cell focus-outline"
+                  onClick={() => {
+                    void copyText("akproxy usage", t("已复制命令")).then((ok) => {
+                      if (!ok) return;
+                      setCopiedToolId("usage");
+                      if (toolCopyTimer.current !== null) window.clearTimeout(toolCopyTimer.current);
+                      toolCopyTimer.current = window.setTimeout(() => setCopiedToolId(null), 1400);
+                    });
+                  }}
+                >
+                  <span aria-hidden className="cli-cmd-icon">
+                    <Gauge size={17} trigger="none" />
+                  </span>
+                  <span className="cli-cmd-body">
+                    <span className="cli-cmd-cell-head">
+                      <span className="field-label min-w-0 flex-1 truncate">{t("查看用量")}</span>
+                      <span className="cli-cmd-copy caption soft">
+                        {copiedToolId === "usage" ? <Check size={14} trigger="none" className="text-success-foreground" /> : <Copy size={14} trigger="none" />}
+                        <span>{copiedToolId === "usage" ? t("已复制") : t("复制")}</span>
+                      </span>
+                    </span>
+                    <span className="cli-cmd-line">
+                      <span aria-hidden className="cli-prompt">$</span>
+                      <code className="sh-code code-value truncate" dangerouslySetInnerHTML={{ __html: highlightCommand("akproxy usage") }} />
+                    </span>
                   </span>
                 </button>
               </div>
@@ -432,7 +531,12 @@ export const HomePage: FC = () => {
         <TabsPanel value="api" className="doc-flow">
           <section className="doc-section" aria-labelledby="doc-conn-title">
             <div className="doc-section-head">
-              <h2 id="doc-conn-title" className="card-title">{t("连接信息")}</h2>
+              <div className="doc-section-intro">
+                <h2 id="doc-conn-title" className="card-title">{t("连接信息")}</h2>
+                <p className="caption soft">
+                  {t("同时兼容 OpenAI 与 Anthropic 两种接口格式。")}
+                </p>
+              </div>
               {keySelector}
             </div>
             <div className="doc-panel">
@@ -452,6 +556,7 @@ export const HomePage: FC = () => {
                       type="button"
                       variant="ghost"
                       size="sm"
+                      className="stable-inline-btn"
                       aria-pressed={showKey}
                       aria-label={showKey ? t("隐藏密钥") : t("显示密钥")}
                       disabled={!clientKey}
@@ -487,27 +592,30 @@ export const HomePage: FC = () => {
               </Button>
             </div>
             <div className="doc-panel">
-              <div className="doc-bar">
-                <Tabs
-                  value={apiExampleTab}
-                  onValueChange={(value) => {
-                    if (isApiExampleTabId(value)) {
-                      setApiExampleTab(value);
-                      writeStored(storageKeys.apiExample, value);
-                    }
-                  }}
-                >
+              <Tabs
+                className="gap-0"
+                value={apiExampleTab}
+                onValueChange={(value) => {
+                  if (isApiExampleTabId(value)) {
+                    setApiExampleTab(value);
+                    writeStored(storageKeys.apiExample, value);
+                  }
+                }}
+              >
+                <div className="doc-bar">
                   <TabsList size="sm" aria-label={t("示例语言")}>
                     {apiExampleTabs.map((item) => (
                       <TabsTab key={item.id} value={item.id}>{item.label}</TabsTab>
                     ))}
                   </TabsList>
-                </Tabs>
-                <CopyButton value={sdkCopyPayload} toastTitle={sdkCopyToast} disabled={!address || !clientKey} />
-              </div>
-              <div className="doc-code-body">
-                <pre className="sh-code code-block"><code dangerouslySetInnerHTML={{ __html: highlightedSdk }} /></pre>
-              </div>
+                  <CopyButton value={sdkCopyPayload} toastTitle={sdkCopyToast} disabled={!address || !clientKey} />
+                </div>
+                <TabsPanel value={apiExampleTab} className="doc-code-body">
+                  <ScrollArea className="w-full" scrollFade clampContentMinWidth={false} overscrollContain>
+                    <pre className="sh-code code-block"><code dangerouslySetInnerHTML={{ __html: highlightedSdk }} /></pre>
+                  </ScrollArea>
+                </TabsPanel>
+              </Tabs>
             </div>
           </section>
         </TabsPanel>

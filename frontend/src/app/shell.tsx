@@ -1,7 +1,7 @@
 import { DirectoryContext, useDirectory, useDirectoryState } from "./directory";
-import { CircleAlert, Cube, Play, Plug, RotateCw, Settings, Stop, UserRound } from "kubai-icons-react/duotone";
+import { Cube, Play, Plug, RotateCw, Settings, Stop, UserRound } from "kubai-icons-react/duotone";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FC, type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import { type FC, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { Events } from "@wailsio/runtime";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import appIcon from "@/assets/images/appicon.png";
 import { api, type Status } from "@/lib/desktop";
 import { fixActionLabel, notifyAppError, runErrorFix } from "@/lib/error-toast";
 import { formatAppError, type ErrorFix } from "@/lib/errors";
+import { playUiSound } from "@/lib/ui-sounds";
 import { pageTransitionKey, shouldStartPageTransition } from "@/lib/view-transition";
 import { usePageViewTransition } from "./view-transition";
 import { usePresentation } from "@/presentation";
@@ -25,11 +26,18 @@ function TopNavLink({ to, label, active, warning, children }: {
   const location = useLocation();
   const viewTransition = shouldStartPageTransition(location, to);
   return (
-    <Link to={to} viewTransition={viewTransition} title={label} aria-current={active ? "page" : undefined}
-      className="nav-item focus-outline">
-      <span aria-hidden className="shrink-0">{children}</span>
-      <span className="whitespace-nowrap">{label}</span>
-      {warning && <CircleAlert size={15} trigger="none" className="text-destructive-foreground" title={t("账号需要重新授权")} />}
+    <Link
+      to={to}
+      viewTransition={viewTransition}
+      aria-label={warning ? `${label} · ${t("账号需要重新授权")}` : undefined}
+      aria-current={active ? "page" : undefined}
+      className="nav-item focus-outline"
+    >
+      <span aria-hidden className="relative shrink-0">
+        {children}
+        {warning ? <span className="nav-item-warning-dot" /> : null}
+      </span>
+      <span className="nav-item-label" data-label={label}>{label}</span>
     </Link>
   );
 }
@@ -118,8 +126,10 @@ export const AppLayout: FC = () => {
   });
 
   const directory = useDirectoryState(status.data?.running === true);
+  const manualControlRef = useRef(false);
   const control = useMutation({
     mutationFn: async (action: Status["action"]) => {
+      manualControlRef.current = true;
       if (action === "stop") {
         await api.stop();
         return;
@@ -130,9 +140,13 @@ export const AppLayout: FC = () => {
       }
       await api.start();
     },
-    onSuccess: async () => {
+    onSuccess: async (_data, action) => {
+      playUiSound(action === "stop" ? "power-off" : "power-on");
       await client.invalidateQueries({ queryKey: ["status"] });
       await client.invalidateQueries({ queryKey: ["home"] });
+    },
+    onSettled: () => {
+      manualControlRef.current = false;
     },
   });
   const applyFix = useMutation({
@@ -140,7 +154,31 @@ export const AppLayout: FC = () => {
   });
 
   const current = status.data;
-  const action: Status["action"] = current?.action ?? "start";
+  const rawAction: Status["action"] = current?.action ?? "start";
+  const hasError = Boolean(current && (current.errorDetail || current.error));
+  const [displayedAction, setDisplayedAction] = useState<Status["action"]>(rawAction);
+
+  useEffect(() => {
+    if (rawAction === displayedAction) {
+      return;
+    }
+    // Hold steady through brief automatic restarts (e.g. listen-mode / port changes)
+    // so the top-right button does not flash stop -> restart -> start -> stop.
+    const transientAutoRestart =
+      displayedAction === "stop" &&
+      rawAction !== "stop" &&
+      !hasError &&
+      !manualControlRef.current &&
+      !control.isPending;
+    if (!transientAutoRestart) {
+      setDisplayedAction(rawAction);
+      return;
+    }
+    const timer = window.setTimeout(() => setDisplayedAction(rawAction), 650);
+    return () => window.clearTimeout(timer);
+  }, [rawAction, displayedAction, hasError, control.isPending]);
+
+  const action = displayedAction;
   const formattedError = current && (current.errorDetail || current.error)
     ? formatAppError(current.errorDetail ?? current.error, locale)
     : null;
@@ -159,6 +197,7 @@ export const AppLayout: FC = () => {
               <Button
                 variant={action === "stop" ? "outline" : "default"}
                 size="sm"
+                data-sound="none"
                 loading={control.isPending}
                 onClick={() => control.mutate(action)}
               >
