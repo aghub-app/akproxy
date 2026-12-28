@@ -2,11 +2,29 @@ package desktop
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
+
+// EnvPortKey overrides the saved listen port for this process without rewriting config.yaml.
+const EnvPortKey = "AKPROXY_PORT"
+
+// EnvPort parses AKPROXY_PORT when set. Empty means unset (0, false, nil).
+func EnvPort() (int, bool, error) {
+	raw := strings.TrimSpace(os.Getenv(EnvPortKey))
+	if raw == "" {
+		return 0, false, nil
+	}
+	port, err := strconv.Atoi(raw)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, true, fmt.Errorf("%s 要填 1 到 65535 之间的端口", EnvPortKey)
+	}
+	return port, true, nil
+}
 
 const (
 	listenLocal  = "local"
@@ -148,6 +166,9 @@ func CheckRunnable(cfg *config.Config, authDir string) error {
 	if err := CheckSavedFile(cfg, authDir); err != nil {
 		return err
 	}
+	if _, set, err := EnvPort(); set && err != nil {
+		return err
+	}
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		return fmt.Errorf("端口要在 1 到 65535 之间")
 	}
@@ -181,17 +202,22 @@ func atLeastOneClientKey(keys []string) error {
 }
 
 // SavedListen reads the listen tuple that a start would bind.
+// AKPROXY_PORT takes precedence over the port stored in config.yaml.
 func SavedListen(cfg *config.Config) Listen {
-	if cfg == nil {
-		return Listen{Port: defaultPort}
+	listen := Listen{Port: defaultPort}
+	if cfg != nil {
+		listen = Listen{
+			Host:       cfg.Host,
+			Port:       cfg.Port,
+			TLSEnabled: cfg.TLS.Enable,
+			TLSCert:    cfg.TLS.Cert,
+			TLSKey:     cfg.TLS.Key,
+		}
 	}
-	return Listen{
-		Host:       cfg.Host,
-		Port:       cfg.Port,
-		TLSEnabled: cfg.TLS.Enable,
-		TLSCert:    cfg.TLS.Cert,
-		TLSKey:     cfg.TLS.Key,
+	if port, ok, err := EnvPort(); ok && err == nil {
+		listen.Port = port
 	}
+	return listen
 }
 
 // ControlAction is the single navbar verb.

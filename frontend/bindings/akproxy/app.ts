@@ -259,10 +259,24 @@ export function Stop(): $CancellablePromise<void> {
 }
 
 /**
+ * SubscriptionAccountDetail returns local metadata and available models for one subscription account.
+ */
+export function SubscriptionAccountDetail(page: string, id: string): $CancellablePromise<desktop$0.SubscriptionAccountDetail> {
+    return $Call.ByID(1563852674, page, id);
+}
+
+/**
  * SubscriptionAccounts returns the browser logins grouped by subscription.
  */
 export function SubscriptionAccounts(): $CancellablePromise<{ [_ in string]?: desktop$0.Account[] | null } | null> {
     return $Call.ByID(4094198688);
+}
+
+/**
+ * SwitchToAvailablePort picks a free port, persists it, and starts the proxy.
+ */
+export function SwitchToAvailablePort(): $CancellablePromise<number> {
+    return $Call.ByID(100880268);
 }
 
 /**

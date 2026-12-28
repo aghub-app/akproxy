@@ -34,15 +34,12 @@ func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) 
 	}
 	a.desktop = service
 	a.syncCLIInstall()
+	a.desktop.StartAuto()
 	return nil
 }
 
 func (a *App) syncCLIInstall() {
-	if scheduler == nil {
-		return
-	}
-	enabled := scheduler.Status().Prefs.CLIEnabled
-	err := desktop.ApplyCLIInstall(enabled, version)
+	err := desktop.ApplyCLIInstall(true, version)
 	desktop.RememberCLIError(err)
 }
 
@@ -174,6 +171,14 @@ func (a *App) Restart() error {
 	return a.desktop.Restart()
 }
 
+// SwitchToAvailablePort picks a free port, persists it, and starts the proxy.
+func (a *App) SwitchToAvailablePort() (int, error) {
+	if err := a.ready(); err != nil {
+		return 0, err
+	}
+	return a.desktop.SwitchToAvailablePort()
+}
+
 // Login opens the system browser for one upstream.
 func (a *App) Login(provider string) error {
 	if err := a.ready(); err != nil {
@@ -203,6 +208,14 @@ func (a *App) SubscriptionAccounts() (map[string][]desktop.Account, error) {
 		return nil, err
 	}
 	return a.desktop.SubscriptionAccounts()
+}
+
+// SubscriptionAccountDetail returns local metadata and available models for one subscription account.
+func (a *App) SubscriptionAccountDetail(page, id string) (desktop.SubscriptionAccountDetail, error) {
+	if err := a.ready(); err != nil {
+		return desktop.SubscriptionAccountDetail{}, err
+	}
+	return a.desktop.SubscriptionAccountDetail(page, id)
 }
 
 // Accounts lists browser logins for one subscription.
@@ -306,10 +319,7 @@ func (a *App) CLIStatus() (desktop.CLIStatus, error) {
 	if err := a.ready(); err != nil {
 		return desktop.CLIStatus{}, err
 	}
-	if scheduler == nil {
-		return desktop.CLIStatus{}, errNotReady
-	}
-	return desktop.CurrentCLIStatus(scheduler.Status().Prefs.CLIEnabled), nil
+	return desktop.CurrentCLIStatus(true), nil
 }
 
 // SetCLIEnabled installs or removes the terminal command and saves the preference.

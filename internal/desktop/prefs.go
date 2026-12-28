@@ -26,6 +26,7 @@ type AppPrefs struct {
 	Language              string    `json:"language"`
 	Theme                 string    `json:"theme"`
 	Livestream            bool      `json:"livestream"`
+	SoundEnabled          bool      `json:"soundEnabled"`
 	CLIEnabled            bool      `json:"cliEnabled"`
 }
 

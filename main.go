@@ -4,6 +4,7 @@ import (
 	"embed"
 	"log"
 
+	"akproxy/internal/desktop"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -24,10 +25,11 @@ func windowBackground(dark bool) application.RGBA {
 func main() {
 	service := NewApp()
 	app := application.New(application.Options{
-		Name:     "akproxy",
-		Services: []application.Service{application.NewService(service)},
-		Assets:   application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
-		Mac:      application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		Name:         "akproxy",
+		Services:     []application.Service{application.NewService(service)},
+		Assets:       application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
+		MarshalError: desktop.MarshalAppError,
+		Mac:          application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 	})
 	if err := configureUpdates(app); err != nil {
 		log.Fatal(err)

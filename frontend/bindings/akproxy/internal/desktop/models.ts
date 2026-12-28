@@ -23,7 +23,20 @@ export interface APISource {
 export interface APISourceDetail {
     "source": APISource;
     "models": string[] | null;
+    "modelDetails"?: APISourceModel[] | null;
     "doc"?: string;
+}
+
+/**
+ * APISourceModel describes one synced model in the local source detail snapshot.
+ */
+export interface APISourceModel {
+    "id": string;
+    "name"?: string;
+    "contextLimit"?: number;
+    "outputLimit"?: number;
+    "reasoning"?: boolean;
+    "inputModalities"?: string[] | null;
 }
 
 /**
@@ -49,6 +62,17 @@ export interface AccountUsage {
 }
 
 /**
+ * AppError is the structured error returned to the desktop renderer.
+ */
+export interface AppError {
+    "code": ErrorCode;
+    "message": string;
+    "detail"?: string;
+    "params"?: { [_ in string]?: string } | null;
+    "fix"?: string;
+}
+
+/**
  * AppPrefs is the application-owned preference set. It lives in app.json and
  * never touches config.yaml, whose parser drops unknown fields.
  */
@@ -66,6 +90,7 @@ export interface AppPrefs {
     "language": string;
     "theme": string;
     "livestream": boolean;
+    "soundEnabled": boolean;
     "cliEnabled": boolean;
 }
 
@@ -78,11 +103,54 @@ export interface CLIStatus {
 }
 
 /**
+ * ClientKeyEntry is one client API key with optional user label and creation timestamp.
+ */
+export interface ClientKeyEntry {
+    "key": string;
+    "label": string;
+    "createdAt": string;
+}
+
+/**
+ * ErrorCode is the stable, machine-readable error identifier sent across the Wails boundary.
+ */
+export enum ErrorCode {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    ErrCodePortInUse = "PORT_IN_USE",
+    ErrCodeNoClientKeys = "NO_CLIENT_KEYS",
+    ErrCodeInvalidPort = "INVALID_PORT",
+    ErrCodeInvalidListenHost = "INVALID_LISTEN_HOST",
+    ErrCodeInvalidBaseURL = "INVALID_BASE_URL",
+    ErrCodeEmptyAPIKey = "EMPTY_API_KEY",
+    ErrCodeAuthInvalid = "AUTH_INVALID",
+    ErrCodeUpstreamUnreachable = "UPSTREAM_UNREACHABLE",
+    ErrCodeUpstreamTimeout = "UPSTREAM_TIMEOUT",
+    ErrCodeTLSError = "TLS_ERROR",
+    ErrCodeNoModelsDetected = "NO_MODELS_DETECTED",
+    ErrCodeDuplicateSource = "DUPLICATE_SOURCE",
+    ErrCodeServiceNotRunning = "SERVICE_NOT_RUNNING",
+    ErrCodeServiceAlreadyUp = "SERVICE_ALREADY_RUNNING",
+    ErrCodeServiceStartTimeout = "SERVICE_START_TIMEOUT",
+    ErrCodeLoginInProgress = "LOGIN_IN_PROGRESS",
+    ErrCodeLoginCancelled = "LOGIN_CANCELLED",
+    ErrCodeNotFound = "NOT_FOUND",
+    ErrCodeConfigRead = "CONFIG_READ_FAILED",
+    ErrCodeConfigWrite = "CONFIG_WRITE_FAILED",
+    ErrCodeCLIInstallFailed = "CLI_INSTALL_FAILED",
+    ErrCodeUnknown = "UNKNOWN",
+};
+
+/**
  * HomeSnapshot contains client-facing setup data, never upstream secrets.
  */
 export interface HomeSnapshot {
     "hasCredentials": boolean;
     "clientKeys": string[] | null;
+    "clientKeyEntries": ClientKeyEntry[] | null;
     "status": Status;
 }
 
@@ -133,6 +201,7 @@ export interface ServiceSettings {
     "customHost": string;
     "port": number;
     "clientApiKeys": string[] | null;
+    "clientKeyEntries": ClientKeyEntry[] | null;
     "proxyUrl": string;
     "routingStrategy": string;
     "debug": boolean;
@@ -149,7 +218,23 @@ export interface Status {
     "restartRequired": boolean;
     "savedAddress": string;
     "error": string;
+    "errorDetail"?: AppError | null;
     "loginActive": boolean;
+}
+
+/**
+ * SubscriptionAccountDetail is the read-only detail snapshot for one subscription account.
+ */
+export interface SubscriptionAccountDetail {
+    "id": string;
+    "page": string;
+    "provider": string;
+    "label": string;
+    "authKind": string;
+    "needsReauthorization": boolean;
+    "updatedAt"?: string;
+    "keyMask"?: string;
+    "modelDetails"?: APISourceModel[] | null;
 }
 
 export interface UsageExtra {

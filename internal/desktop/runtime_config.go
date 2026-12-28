@@ -1,6 +1,10 @@
 package desktop
 
-import "github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
+import (
+	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
+)
 
 // ServiceSettings returns the 服务 page.
 func (r *Runtime) ServiceSettings() (ServiceSettings, error) {
@@ -8,14 +12,41 @@ func (r *Runtime) ServiceSettings() (ServiceSettings, error) {
 	if err != nil {
 		return ServiceSettings{}, err
 	}
-	return ReadService(cfg), nil
+	svc := ReadService(cfg)
+	svc.ClientKeyEntries = buildClientKeyEntries(r.paths.Root, svc.ClientAPIKeys)
+	return svc, nil
 }
 
-// SaveService writes the 服务 page.
+// SaveService writes the 服务 page and automatically applies listen changes
+// when the desktop runtime manages the embedded proxy lifecycle.
 func (r *Runtime) SaveService(in ServiceSettings) error {
-	return r.edit(func(cfg *config.Config) error {
-		return ApplyService(cfg, in, r.paths.Auth)
-	})
+	if len(in.ClientAPIKeys) == 0 && len(in.ClientKeyEntries) > 0 {
+		keys := make([]string, 0, len(in.ClientKeyEntries))
+		for _, entry := range in.ClientKeyEntries {
+			keys = append(keys, entry.Key)
+		}
+		in.ClientAPIKeys = keys
+	}
+	var savedKeys []string
+	if err := r.edit(func(cfg *config.Config) error {
+		if err := ApplyService(cfg, in, r.paths.Auth); err != nil {
+			return err
+		}
+		savedKeys = append([]string(nil), cfg.APIKeys...)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := syncClientKeyMeta(r.paths.Root, savedKeys, in.ClientKeyEntries, time.Now()); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	shouldSync := r.autoManage || r.running || r.runError != ""
+	r.mu.Unlock()
+	if shouldSync {
+		go r.applyListenChange()
+	}
+	return nil
 }
 
 // ProviderKeys returns API keys for codex, grok, claude, or gemini.

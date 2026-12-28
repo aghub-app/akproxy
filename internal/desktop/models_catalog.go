@@ -161,6 +161,80 @@ func (c *ModelsCatalog) CachedProvider(providerID string) (CatalogProvider, bool
 	return c.cachedProvider(providerID)
 }
 
+var canonicalModelLookupProviders = []string{
+	"openai",
+	"anthropic",
+	"google",
+	"deepseek",
+	"xai",
+	"moonshotai",
+	"moonshotai-cn",
+	"minimax",
+	"minimax-cn",
+	"zhipuai",
+	"alibaba",
+	"alibaba-cn",
+	"volcengine",
+	"openrouter",
+}
+
+// CachedModel looks up one model's metadata from the local cache without network I/O.
+// When providerID is provided it is checked first; otherwise canonical and remaining cached providers are scanned deterministically.
+func (c *ModelsCatalog) CachedModel(providerID, modelID string) (CatalogModel, bool) {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return CatalogModel{}, false
+	}
+	c.loadFromDisk()
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	findIn := func(pid string) (CatalogModel, bool) {
+		p, ok := c.cache.Providers[pid]
+		if !ok {
+			return CatalogModel{}, false
+		}
+		for _, m := range p.Models {
+			if m.ID == modelID {
+				return m, true
+			}
+		}
+		return CatalogModel{}, false
+	}
+
+	if providerID = strings.TrimSpace(providerID); providerID != "" {
+		if m, ok := findIn(providerID); ok {
+			return m, true
+		}
+	}
+	seen := make(map[string]bool, len(canonicalModelLookupProviders)+1)
+	if providerID != "" {
+		seen[providerID] = true
+	}
+	for _, pid := range canonicalModelLookupProviders {
+		if seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		if m, ok := findIn(pid); ok {
+			return m, true
+		}
+	}
+	remaining := make([]string, 0, len(c.cache.Providers))
+	for pid := range c.cache.Providers {
+		if !seen[pid] {
+			remaining = append(remaining, pid)
+		}
+	}
+	slices.Sort(remaining)
+	for _, pid := range remaining {
+		if m, ok := findIn(pid); ok {
+			return m, true
+		}
+	}
+	return CatalogModel{}, false
+}
+
 // Start loads any local cache immediately and launches a non-blocking periodic sync loop.
 func (c *ModelsCatalog) Start() {
 	c.loadFromDisk()

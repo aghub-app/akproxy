@@ -9,11 +9,22 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
+// APISourceModel describes one synced model in the local source detail snapshot.
+type APISourceModel struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name,omitempty"`
+	ContextLimit    int      `json:"contextLimit,omitempty"`
+	OutputLimit     int      `json:"outputLimit,omitempty"`
+	Reasoning       bool     `json:"reasoning,omitempty"`
+	InputModalities []string `json:"inputModalities,omitempty"`
+}
+
 // APISourceDetail keeps the summary and model IDs from the same local snapshot.
 type APISourceDetail struct {
-	Source APISource `json:"source"`
-	Models []string  `json:"models"`
-	Doc    string    `json:"doc,omitempty"`
+	Source       APISource        `json:"source"`
+	Models       []string         `json:"models"`
+	ModelDetails []APISourceModel `json:"modelDetails,omitempty"`
+	Doc          string           `json:"doc,omitempty"`
 }
 
 func (r *Runtime) APISourceDetail(id string) (APISourceDetail, error) {
@@ -32,10 +43,41 @@ func (r *Runtime) APISourceDetail(id string) (APISourceDetail, error) {
 	}
 
 	rec := records[i]
-	detail := APISourceDetail{Source: rec.toDTO(), Models: make([]string, 0, len(rec.Models))}
+	detail := APISourceDetail{
+		Source:       rec.toDTO(),
+		Models:       make([]string, 0, len(rec.Models)),
+		ModelDetails: make([]APISourceModel, 0, len(rec.Models)),
+	}
 	for _, model := range rec.Models {
 		if name := rec.displayText(model); name != "" {
 			detail.Models = append(detail.Models, name)
+			item := APISourceModel{ID: name}
+			if r.catalog != nil {
+				if meta, ok := r.catalog.CachedModel(rec.TemplateID, name); ok {
+					if display := rec.displayText(meta.Name); display != "" && display != name {
+						item.Name = display
+					}
+					if meta.ContextLimit > 0 {
+						item.ContextLimit = meta.ContextLimit
+					}
+					if meta.OutputLimit > 0 {
+						item.OutputLimit = meta.OutputLimit
+					}
+					item.Reasoning = meta.Reasoning
+					if len(meta.InputModalities) > 0 {
+						mods := make([]string, 0, len(meta.InputModalities))
+						for _, mod := range meta.InputModalities {
+							if cleaned := strings.ToLower(strings.TrimSpace(mod)); cleaned != "" {
+								mods = append(mods, cleaned)
+							}
+						}
+						if len(mods) > 0 {
+							item.InputModalities = mods
+						}
+					}
+				}
+			}
+			detail.ModelDetails = append(detail.ModelDetails, item)
 		}
 	}
 	detail.Source.ModelCount = len(detail.Models)

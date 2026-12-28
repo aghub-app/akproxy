@@ -41,7 +41,10 @@ func TestAPISourceDetailUsesOnlySelectedLocalSnapshot(t *testing.T) {
 	}
 	const doc = "https://platform.deepseek.com/api-docs"
 	cache := ModelsCatalogCache{Providers: map[string]CatalogProvider{
-		"deepseek": {ID: "deepseek", Doc: doc, API: "https://api.deepseek.com", Models: []CatalogModel{{ID: "other-model"}}},
+		"deepseek": {ID: "deepseek", Doc: doc, API: "https://api.deepseek.com", Models: []CatalogModel{
+			{ID: "chat", Name: "DeepSeek Chat", ContextLimit: 1048576, OutputLimit: 65536, Reasoning: true, InputModalities: []string{"text", "image"}},
+			{ID: "other-model", Name: "Other Model", ContextLimit: 128000},
+		}},
 	}}
 	if err := rt.catalog.saveToDisk(cache); err != nil {
 		t.Fatal(err)
@@ -51,6 +54,21 @@ func TestAPISourceDetailUsesOnlySelectedLocalSnapshot(t *testing.T) {
 		if err != nil || got.Source.ID != record.ID || got.Source.KeyMask != MaskAPIKey(record.APIKey) ||
 			got.Source.UpdatedAt != record.UpdatedAt || got.Source.ModelCount != len(record.Models) || !slices.Equal(got.Models, record.Models) {
 			t.Fatalf("wrong snapshot for %s: %+v, %v", record.ID, got, err)
+		}
+		if len(got.ModelDetails) != len(record.Models) {
+			t.Fatalf("expected %d modelDetails for %s, got %+v", len(record.Models), record.ID, got.ModelDetails)
+		}
+		if record.ID == first.ID {
+			chatMeta := got.ModelDetails[0]
+			if chatMeta.ID != "chat" || chatMeta.Name != "DeepSeek Chat" || chatMeta.ContextLimit != 1048576 ||
+				chatMeta.OutputLimit != 65536 || !chatMeta.Reasoning || !slices.Equal(chatMeta.InputModalities, []string{"text", "image"}) {
+				t.Fatalf("unexpected cached model metadata: %+v", chatMeta)
+			}
+			// Model without catalog metadata stays ID-only with zero fake values.
+			reasonerMeta := got.ModelDetails[1]
+			if reasonerMeta.ID != "reasoner" || reasonerMeta.Name != "" || reasonerMeta.ContextLimit != 0 || reasonerMeta.OutputLimit != 0 || reasonerMeta.Reasoning || len(reasonerMeta.InputModalities) != 0 {
+				t.Fatalf("expected bare metadata for uncached model, got %+v", reasonerMeta)
+			}
 		}
 		if record.TemplateID != "" {
 			if got.Doc != doc || got.Source.BaseURL != "https://api.deepseek.com/v1" {

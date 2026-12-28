@@ -171,6 +171,27 @@ func TestControlAction(t *testing.T) {
 	}
 }
 
+func TestEnvPortOverridesSavedConfig(t *testing.T) {
+	cfg := mustParse(t, "host: \"127.0.0.1\"\nport: 8317\nauth-dir: \"/tmp/auth\"\napi-keys:\n  - \"sk-client\"\n")
+
+	t.Setenv(EnvPortKey, "9421")
+	got := SavedListen(cfg)
+	if got.Port != 9421 {
+		t.Fatalf("SavedListen port = %d, want 9421", got.Port)
+	}
+	if cfg.Port != 8317 {
+		t.Fatalf("SavedListen must not mutate config port, got %d", cfg.Port)
+	}
+	if err := CheckRunnable(cfg, "/tmp/auth"); err != nil {
+		t.Fatalf("CheckRunnable with valid AKPROXY_PORT failed: %v", err)
+	}
+
+	t.Setenv(EnvPortKey, "not-a-port")
+	if err := CheckRunnable(cfg, "/tmp/auth"); err == nil {
+		t.Fatal("CheckRunnable should reject invalid AKPROXY_PORT")
+	}
+}
+
 func mustParse(t *testing.T, body string) *config.Config {
 	t.Helper()
 	cfg, err := config.ParseConfigBytes([]byte(body))

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 const appDirName = "akproxy"
@@ -49,6 +50,7 @@ func Ensure(p Paths) error {
 	if err := os.WriteFile(p.Config, []byte(body), 0o600); err != nil {
 		return fmt.Errorf("写入初始配置失败: %w", err)
 	}
+	_ = syncClientKeyMeta(p.Root, []string{key}, []ClientKeyEntry{{Key: key, CreatedAt: time.Now().UTC().Format(time.RFC3339)}}, time.Now())
 	return nil
 }
 

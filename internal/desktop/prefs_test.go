@@ -12,6 +12,9 @@ func TestAppPrefsDefaults(t *testing.T) {
 	if prefs != DefaultAppPrefs() {
 		t.Fatalf("missing file should yield defaults, got %+v", prefs)
 	}
+	if prefs.SoundEnabled {
+		t.Fatal("soundEnabled should default to false")
+	}
 }
 
 func TestAppPrefsUpgradeKeepsDefaultsAndExplicitChoices(t *testing.T) {
@@ -53,6 +56,7 @@ func TestAppPrefsRoundTrip(t *testing.T) {
 	in.Language = "en"
 	in.Theme = "dark"
 	in.Livestream = true
+	in.SoundEnabled = true
 	if err := WriteAppPrefs(root, in); err != nil {
 		t.Fatal(err)
 	}
