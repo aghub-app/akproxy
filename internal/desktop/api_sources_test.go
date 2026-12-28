@@ -179,9 +179,10 @@ func TestOpenCodeGoAndCommandCodeUsageParsingAndIsolation(t *testing.T) {
 	}
 
 	// Test Command Code Goat credits + subscriptions parsing + per-account failure isolation.
-	var sawUA string
 	usageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sawUA = r.Header.Get("User-Agent")
+		if got := r.UserAgent(); got != "cli" {
+			t.Errorf("%s: expected User-Agent 'cli', got %q", r.URL.Path, got)
+		}
 		if r.Header.Get("Authorization") == "Bearer cmd_fail_key" {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -236,9 +237,6 @@ func TestOpenCodeGoAndCommandCodeUsageParsingAndIsolation(t *testing.T) {
 	}
 	if len(items) != 2 {
 		t.Fatalf("expected 2 usage items, got %d", len(items))
-	}
-	if sawUA != "cli" {
-		t.Fatalf("expected User-Agent 'cli', got %q", sawUA)
 	}
 
 	byID := map[string]AccountUsage{}

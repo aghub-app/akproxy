@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -132,7 +134,7 @@ func TestUpdateSchedulerBackgroundCheckErrorIsReported(t *testing.T) {
 	s.Stop()
 }
 
-func TestPinSavePreservesOtherPreferencesAndTimer(t *testing.T) {
+func TestSavePreservesLegacyPreferences(t *testing.T) {
 	root := t.TempDir()
 	for _, key := range []string{"HOME", "APPDATA", "XDG_CONFIG_HOME"} {
 		t.Setenv(key, root)
@@ -144,20 +146,22 @@ func TestPinSavePreservesOtherPreferencesAndTimer(t *testing.T) {
 	if err := desktop.Ensure(paths); err != nil {
 		t.Fatal(err)
 	}
-	initial := desktop.DefaultAppPrefs()
-	initial.Livestream = true
-	s := &updateScheduler{prefs: initial}
-	result, err := s.SaveSidebarPins([]string{"codex", "opencode-go"})
-	if err != nil || s.generation != 0 || !result.Prefs.Livestream {
-		t.Fatalf("unexpected preference or timer change: %+v, %v", result, err)
-	}
-	initial.Language = "en"
-	if _, err := s.Save(initial); err != nil {
+	body := []byte(`{"sidebarPins":["codex","","retired","src_0123456789abcdef"],"cliEnabled":false}`)
+	if err := os.WriteFile(filepath.Join(paths.Root, "app.json"), body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	s.Stop()
-	got := desktop.ReadAppPrefs(paths.Root)
-	if got.Language != "en" || got.SidebarPins != [4]string{"codex", "opencode-go"} {
-		t.Fatalf("saving other preferences overwrote pins: %+v", got)
+	s := &updateScheduler{prefs: desktop.ReadAppPrefs(paths.Root)}
+	defer s.Stop()
+	in := desktop.DefaultAppPrefs()
+	in.Language = "en"
+	result, err := s.Save(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [4]string{"codex", "", "retired", "src_0123456789abcdef"}
+	for _, got := range []desktop.AppPrefs{result.Prefs, desktop.ReadAppPrefs(paths.Root)} {
+		if got.Language != "en" || got.SidebarPins != want || got.CLIEnabled {
+			t.Fatalf("saving language overwrote legacy preferences: %+v", got)
+		}
 	}
 }

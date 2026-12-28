@@ -7,11 +7,9 @@ import {
 import { ArrowLeft, ArrowRight, Plus } from "kubai-icons-react/line";
 import { Browser, Clipboard, Events } from "@wailsio/runtime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { motion } from "motion/react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { useDirectory } from "@/app/directory";
-import { useSubscriptionIconTransition } from "@/app/view-transition";
 import { PageHeader, ReadStatus } from "@/components/page";
 import { RefreshButton, RefreshIcon } from "@/components/refresh-button";
 import {
@@ -41,13 +39,8 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { addSilentToast, toastManager } from "@/components/ui/toast";
-import {
-  defaultUsageOptions,
-  deviceLoginConfig,
-  sessionLimitProviders,
-  UsageBars,
-} from "@/features/accounts";
-import { catalogGuides } from "@/features/api-sources";
+import { defaultUsageOptions, UsageBars } from "@/features/usage";
+import { catalogGuides, deviceLoginConfig, sessionLimitProviders } from "@/features/subscription-config";
 import { SubscriptionDetails } from "@/features/subscription-details";
 import { api, errorText, type Account, type APISource } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
@@ -925,45 +918,5 @@ export function SubscriptionIndex() {
       {deviceDialog}
       {deleteDialog}
     </>
-  );
-}
-
-export function SubscriptionAddPage() {
-  return <SubscriptionIndex />;
-}
-
-export function SubscriptionHeader({ page, children }: { page: SubscriptionID; children: ReactNode }) {
-  const { t } = usePresentation();
-  const { icon: Icon, label } = subscriptions.find(({ id }) => id === page)!;
-  const iconTransition = useSubscriptionIconTransition(page);
-  const backLink = (
-    <Link to="/subscriptions" viewTransition
-      className="group shrink-0 rounded-full text-sm font-medium">
-      <motion.span
-        className="flex h-(--taste-control) items-center gap-1.5 rounded-full bg-(--taste-selected) px-3 whitespace-nowrap text-foreground group-hover:bg-foreground/[0.12] motion-safe:transition-transform motion-safe:duration-100 motion-safe:group-active:scale-[0.97]"
-        whileHover="hover"
-      >
-        <motion.span
-          aria-hidden
-          className="motion-reduce:transform-none!"
-          variants={{ hover: { x: [0, -3, 0] } }}
-          transition={{ duration: 0.2, ease: "easeInOut" }}
-        >
-          <ArrowLeft size={15} trigger="none" />
-        </motion.span>
-        {t("全部订阅")}
-      </motion.span>
-    </Link>
-  );
-  return (
-    <PageHeader navigation={backLink}>
-      <span aria-hidden className={cn("inline-flex size-7 shrink-0 items-center justify-center", iconTransition && "vt-subscription-icon")}>
-        <Icon size={28} />
-      </span>
-      <h1 className={cn("page-title mr-auto", iconTransition && "vt-subscription-title")}>
-        {label}
-      </h1>
-      {children}
-    </PageHeader>
   );
 }

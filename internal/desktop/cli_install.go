@@ -23,7 +23,7 @@ var cliInstall struct {
 	error string
 }
 
-// CLIStatus is the command-line switch and the latest install failure.
+// CLIStatus reports whether the CLI is enabled and the latest install failure.
 type CLIStatus struct {
 	Enabled bool   `json:"enabled"`
 	Error   string `json:"error"`
@@ -36,7 +36,7 @@ func CurrentCLIStatus(enabled bool) CLIStatus {
 	return CLIStatus{Enabled: enabled, Error: cliInstall.error}
 }
 
-// RememberCLIError keeps a startup or switch failure for the settings tab.
+// RememberCLIError records the startup installation result for the renderer.
 func RememberCLIError(err error) {
 	cliInstall.mu.Lock()
 	defer cliInstall.mu.Unlock()

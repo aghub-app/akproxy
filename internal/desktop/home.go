@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
 // HomeSnapshot contains client-facing setup data, never upstream secrets.
@@ -37,33 +36,14 @@ func (r *Runtime) Home() (HomeSnapshot, error) {
 	}
 	out := HomeSnapshot{
 		Status:           status,
+		HasCredentials:   hasUpstreamKey(cfg),
 		ClientKeys:       append([]string{}, cfg.APIKeys...),
 		ClientKeyEntries: buildClientKeyEntries(r.paths.Root, cfg.APIKeys),
 		InstalledAgents:  detectAgents(),
 	}
-	for _, provider := range []string{"codex", "grok", "claude", "gemini"} {
-		keys, err := ReadKeys(cfg, provider)
-		if err != nil {
-			return HomeSnapshot{}, err
-		}
-		for _, key := range keys {
-			if strings.TrimSpace(key.APIKey) != "" {
-				out.HasCredentials = true
-			}
-		}
-	}
-	for _, provider := range cfg.OpenAICompatibility {
-		for _, key := range provider.APIKeyEntries {
-			if strings.TrimSpace(key.APIKey) != "" {
-				out.HasCredentials = true
-			}
-		}
-	}
-	store := auth.NewFileTokenStore()
-	store.SetBaseDir(r.paths.Auth)
-	records, err := store.List(context.Background())
+	records, err := r.accountRecords()
 	if err != nil {
-		return HomeSnapshot{}, fmt.Errorf("读取账号失败: %w", err)
+		return HomeSnapshot{}, err
 	}
 	for _, record := range records {
 		if record == nil {
@@ -75,6 +55,30 @@ func (r *Runtime) Home() (HomeSnapshot, error) {
 		}
 	}
 	return out, nil
+}
+
+func hasUpstreamKey(cfg *config.Config) bool {
+	if hasNativeKey(cfg.CodexKey) || hasNativeKey(cfg.XAIKey) ||
+		hasNativeKey(cfg.ClaudeKey) || hasNativeKey(cfg.GeminiKey) {
+		return true
+	}
+	for _, provider := range cfg.OpenAICompatibility {
+		for _, key := range provider.APIKeyEntries {
+			if strings.TrimSpace(key.APIKey) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasNativeKey[K interface{ GetAPIKey() string }](keys []K) bool {
+	for _, key := range keys {
+		if strings.TrimSpace(key.GetAPIKey()) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // HomeModels queries the actual client endpoint, using its current binding.

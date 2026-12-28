@@ -13,7 +13,7 @@ import {
   extraLabel,
   resetLabel,
   windowLabel,
-} from "@/features/accounts";
+} from "@/features/usage";
 import { windowPace } from "@/features/usage-pace";
 import { api, type Status, type SubscriptionUsageEntry } from "@/lib/desktop";
 import { formatAppError } from "@/lib/errors";

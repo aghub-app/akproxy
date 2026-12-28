@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -77,78 +79,62 @@ remote-management:
 	}
 }
 
-func TestApplyKeysPreservesUneditedFields(t *testing.T) {
-	cfg := mustParse(t, `
-claude-api-key:
-  - api-key: keep-me
+func TestSaveServicePreservesHandwrittenUpstreams(t *testing.T) {
+	r := newTestRuntimeWithCatalog(t, nil)
+	body := defaultConfig(r.paths.Auth, "client") + `
 codex-api-key:
-  - api-key: codex-key
-    base-url: https://old.example
+  - api-key: codex
+    base-url: https://codex.example.test
     models:
       - name: gpt-5
         alias: g5
-`)
-
-	err := ApplyKeys(cfg, "codex", []KeyDraft{{APIKey: "codex-key", BaseURL: "https://new.example", Prefix: "team"}}, "/auth")
+xai-api-key:
+  - api-key: grok
+    base-url: https://grok.example.test
+claude-api-key:
+  - api-key: claude
+    base-url: https://claude.example.test
+gemini-api-key:
+  - api-key: gemini
+    base-url: https://gemini.example.test
+openai-compatibility:
+  - name: kimi-ai
+    base-url: https://kimi.example.test
+    api-key-entries:
+      - api-key: kimi
+        proxy-url: socks5://127.0.0.1:1080
+    models:
+      - name: kimi-k2
+        alias: k2
+`
+	if err := os.WriteFile(r.paths.Config, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := loadConfig(r.paths.Config)
 	if err != nil {
-		t.Fatalf("apply keys: %v", err)
+		t.Fatal(err)
 	}
-	if cfg.CodexKey[0].BaseURL != "https://new.example" || cfg.CodexKey[0].Prefix != "team" {
-		t.Fatalf("draft not applied: %+v", cfg.CodexKey[0])
+	if len(before.CodexKey) != 1 || len(before.XAIKey) != 1 || len(before.ClaudeKey) != 1 ||
+		len(before.GeminiKey) != 1 || len(before.OpenAICompatibility) != 1 {
+		t.Fatal("expected all five upstream types in the test config")
 	}
-	if len(cfg.CodexKey[0].Models) != 1 || cfg.CodexKey[0].Models[0].Alias != "g5" {
-		t.Fatal("model mapping was dropped")
+	svc, err := r.ServiceSettings()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(cfg.ClaudeKey) != 1 {
-		t.Fatal("claude keys were touched")
+	svc.Port = 9000
+	if err := r.SaveService(svc); err != nil {
+		t.Fatal(err)
 	}
-
-	if err := ApplyKeys(cfg, "codex", nil, "/auth"); err != nil {
-		t.Fatalf("clear keys: %v", err)
+	after, err := loadConfig(r.paths.Config)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(cfg.CodexKey) != 0 {
-		t.Fatal("cleared codex keys remained")
-	}
-}
-
-func TestKimiAndCustomOpenAIStayApart(t *testing.T) {
-	cfg := &config.Config{}
-	cfg.OpenAICompatibility = []config.OpenAICompatibility{{
-		Name:          "openrouter",
-		BaseURL:       "https://openrouter.ai/api/v1",
-		APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "or-key", ProxyURL: "socks5://127.0.0.1:1080"}},
-		Models:        []config.OpenAICompatibilityModel{{Name: "gpt-4.1", Alias: "gpt", ForceMapping: true}},
-	}}
-
-	kimi := []OpenAIDraft{{
-		Name:    kimiName,
-		BaseURL: "https://api.kimi.com/coding",
-		APIKeys: []string{"kimi-key"},
-		Models:  []ModelDraft{{Name: "kimi-k2", Alias: ""}},
-	}}
-	if err := ApplyKimi(cfg, kimi, "/auth"); err != nil {
-		t.Fatalf("apply kimi: %v", err)
-	}
-	if len(cfg.OpenAICompatibility) != 2 {
-		t.Fatalf("entries = %+v", cfg.OpenAICompatibility)
-	}
-	if cfg.OpenAICompatibility[0].Name != "openrouter" || cfg.OpenAICompatibility[0].APIKeyEntries[0].ProxyURL == "" {
-		t.Fatal("custom provider was rewritten")
-	}
-	if cfg.OpenAICompatibility[1].Models[0].Alias != "kimi-k2" {
-		t.Fatal("empty alias was not defaulted")
-	}
-
-	if err := ApplyKimi(cfg, []OpenAIDraft{{
-		Name: "openrouter", BaseURL: "https://example.test", APIKeys: []string{"x"}, Models: []ModelDraft{{Name: "m"}},
-	}}, "/auth"); err == nil {
-		t.Fatal("kimi save accepted a custom name")
-	}
-	if cfg.OpenAICompatibility[0].Name != "openrouter" || cfg.OpenAICompatibility[0].APIKeyEntries[0].APIKey != "or-key" {
-		t.Fatal("rejected kimi save rewrote the custom entry")
-	}
-	if len(ReadKimi(cfg)) != 1 {
-		t.Fatal("kimi entry missing")
+	if after.Port != 9000 || !reflect.DeepEqual(before.APIKeys, after.APIKeys) ||
+		!reflect.DeepEqual(before.CodexKey, after.CodexKey) || !reflect.DeepEqual(before.XAIKey, after.XAIKey) ||
+		!reflect.DeepEqual(before.ClaudeKey, after.ClaudeKey) || !reflect.DeepEqual(before.GeminiKey, after.GeminiKey) ||
+		!reflect.DeepEqual(before.OpenAICompatibility, after.OpenAICompatibility) {
+		t.Fatal("saving the port must preserve client keys and handwritten upstreams")
 	}
 }
 

@@ -28,7 +28,7 @@ export const router = createHashRouter([
         path: id,
         element: <Navigate to="/subscriptions" replace />,
       })),
-      { path: "custom", element: <APISourcesPanel key="custom" page="custom" /> },
+      { path: "custom", element: <APISourcesPanel /> },
       { path: "openai", element: <Navigate to="/custom" replace /> },
       { path: "yaml", element: <Navigate to="/settings" replace /> },
     ],

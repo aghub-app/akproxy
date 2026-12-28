@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { useLocation, useViewTransitionState } from "react-router";
-import { subscriptions, type SubscriptionID } from "@/lib/providers";
+import { subscriptions } from "@/lib/providers";
 import { classifyPageTransition, type PageTransitionKind } from "@/lib/view-transition";
 
 const subscriptionIds: ReadonlySet<string> = new Set([...subscriptions.map(({ id }) => id), "subscriptions/add"]);
@@ -48,10 +48,4 @@ export function usePageViewTransition(): void {
   useLayoutEffect(() => () => {
     delete document.documentElement.dataset.viewTransition;
   }, []);
-}
-
-export function useSubscriptionIconTransition(id: SubscriptionID): boolean {
-  const involvesOverview = useViewTransitionState("/subscriptions");
-  const involvesDetail = useViewTransitionState(`/${id}`);
-  return involvesOverview && involvesDetail;
 }

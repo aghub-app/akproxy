@@ -2,12 +2,10 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { usePresentation } from "@/presentation";
 
-// Both rows stay in the same sticky surface so cards never show through the gap.
-export function PageHeader({ navigation, children }: { navigation?: ReactNode; children: ReactNode }) {
+export function PageHeader({ children }: { children: ReactNode }) {
   return (
     <div className="page-header">
-      {navigation && <div className="page-row">{navigation}</div>}
-      <div className={navigation ? "page-row flex-wrap" : "page-row"}>{children}</div>
+      <div className="page-row">{children}</div>
     </div>
   );
 }

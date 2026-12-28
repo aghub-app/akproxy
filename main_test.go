@@ -36,3 +36,17 @@ func TestDarkForTheme(t *testing.T) {
 		}
 	}
 }
+
+func TestAppBeforeRuntimeStartup(t *testing.T) {
+	app := NewApp()
+	if accounts, err := app.SubscriptionAccounts(); err != errNotReady || accounts != nil {
+		t.Fatalf("SubscriptionAccounts() before startup = %v, %v", accounts, err)
+	}
+	if err := app.Start(); err != errNotReady {
+		t.Fatalf("Start() before startup = %v", err)
+	}
+	if _, err := app.CLIStatus(); err != errNotReady {
+		t.Fatalf("CLIStatus() before startup = %v", err)
+	}
+	app.CancelLogin()
+}

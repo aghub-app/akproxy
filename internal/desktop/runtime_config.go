@@ -49,38 +49,6 @@ func (r *Runtime) SaveService(in ServiceSettings) error {
 	return nil
 }
 
-// ProviderKeys returns API keys for codex, grok, claude, or gemini.
-func (r *Runtime) ProviderKeys(provider string) ([]KeyDraft, error) {
-	cfg, err := loadConfig(r.paths.Config)
-	if err != nil {
-		return nil, err
-	}
-	return ReadKeys(cfg, provider)
-}
-
-// SaveProviderKeys writes one native provider's API keys.
-func (r *Runtime) SaveProviderKeys(provider string, drafts []KeyDraft) error {
-	return r.edit(func(cfg *config.Config) error {
-		return ApplyKeys(cfg, provider, drafts, r.paths.Auth)
-	})
-}
-
-// KimiProviders returns the Kimi page.
-func (r *Runtime) KimiProviders() ([]OpenAIDraft, error) {
-	cfg, err := loadConfig(r.paths.Config)
-	if err != nil {
-		return nil, err
-	}
-	return ReadKimi(cfg), nil
-}
-
-// SaveKimi writes the Kimi page.
-func (r *Runtime) SaveKimi(drafts []OpenAIDraft) error {
-	return r.edit(func(cfg *config.Config) error {
-		return ApplyKimi(cfg, drafts, r.paths.Auth)
-	})
-}
-
 func (r *Runtime) edit(apply func(*config.Config) error) error {
 	r.editMu.Lock()
 	cfg, err := loadConfig(r.paths.Config)

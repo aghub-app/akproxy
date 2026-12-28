@@ -9,7 +9,7 @@ import {
 import { ArrowLeft, ArrowRight, Check, Plus, XIcon } from "kubai-icons-react/line";
 import { Browser } from "@wailsio/runtime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FC, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FC, type FormEvent, useMemo, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -20,7 +20,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import {
   Dialog,
   DialogDescription,
@@ -35,58 +35,19 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toastManager } from "@/components/ui/toast";
-import { Badge, defaultUsageOptions, UsageBars } from "@/features/accounts";
-import { useNavigate } from "react-router";
 import { useDirectory } from "@/app/directory";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "@/components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { PageHeader, ReadStatus } from "@/components/page";
-import { RefreshButton, RefreshIcon } from "@/components/refresh-button";
-import { SubscriptionAddPage, SubscriptionHeader } from "@/features/subscriptions";
+import { RefreshIcon } from "@/components/refresh-button";
 import { SourceIcon } from "@/features/source-icon";
 import { SourceDetails } from "@/features/source-details";
 import { matchesSource } from "@/lib/navigation";
-import type { KeySubscription } from "@/lib/providers";
 import { api, errorText, type APISource, type ProviderTemplate } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
 import { usePresentation } from "@/presentation";
-
-type APISourcePageKind = KeySubscription | "custom";
-
-export type CatalogGuide = {
-  title: string;
-  consoleLabel: string;
-  consoleURL: string;
-  keyPlaceholder: string;
-  steps: string[];
-};
-
-export const catalogGuides: Record<"opencode-go" | "commandcode", CatalogGuide> = {
-  "opencode-go": {
-    title: "添加 OpenCode Go 账号",
-    consoleLabel: "打开 OpenCode Console",
-    consoleURL: "https://opencode.ai/console",
-    keyPlaceholder: "oc_sk_...",
-    steps: [
-      "打开 OpenCode Console 选择工作区，确认已开通 OpenCode Go 订阅，从账号菜单进入「API keys」（所有者或管理员也可在侧边栏打开「API › API keys」）。",
-      "点击「Create API key」并填写名称（如出现「For」选项请保持选择「Me」），按需调整有效期或权限后点击「Create」。",
-      "完整密钥仅在创建后显示一次，立即复制生成的 Key，粘贴到下方输入框并提交校验。",
-    ],
-  },
-  commandcode: {
-    title: "添加 Command Code Goat 账号",
-    consoleLabel: "打开 Command Code API keys",
-    consoleURL: "https://commandcode.ai/settings/keys",
-    keyPlaceholder: "CMD_API_KEY",
-    steps: [
-      "打开 Command Code「API keys」页面并登录账号，确认已订阅 GOAT 或更高套餐。",
-      "在「User API Keys」卡片右上角点击「Generate API key」生成一把新的 API Key。",
-      "复制生成的 Key，粘贴到下方输入框并提交校验。",
-    ],
-  },
-};
 
 const vendorTemplateIds = new Set([
   "deepseek", "minimax", "minimax-cn", "alibaba", "alibaba-cn", "qwen",
@@ -166,12 +127,11 @@ const TemplateLogo: FC<{ templateId: string; name: string; size?: "title" | "md"
   );
 };
 
-export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
+export const APISourcesPanel: FC = () => {
   const { t, locale } = usePresentation();
   const client = useQueryClient();
-  const navigate = useNavigate();
   const { sources, prefs } = useDirectory();
-  const rows = sources.data?.[page];
+  const rows = sources.data?.custom;
   const [search, setSearch] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
@@ -188,29 +148,9 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
   const details = useCardMorph<string>((id) => id);
   const addedId = useRef<string | null>(null);
 
-  const isCustom = page === "custom";
-  const supportsUsage = page === "opencode-go" || page === "commandcode";
-  const guide = !isCustom ? catalogGuides[page] : null;
-
-  const usageEnabled = prefs.data?.prefs.usageEnabled ?? false;
   const livestream = prefs.data?.prefs.livestream ?? true;
-  const usageOptions = prefs.data?.prefs ?? defaultUsageOptions;
 
-  const group = rows ?? [];
-  const searchable = isCustom && group.length > 6;
-  const visible = searchable ? group.filter((item) => matchesSource(item, search)) : group;
-  const first = !isCustom && rows?.length === 0;
-  const closingFirstRef = useRef(false);
-  useEffect(() => {
-    if (!first) {
-      closingFirstRef.current = false;
-      return;
-    }
-    if (closingFirstRef.current) return;
-    setDialogOpen(true);
-  }, [first]);
   const closeAdd = () => {
-    if (first) closingFirstRef.current = true;
     setDialogOpen(false);
     setApiKey("");
     setBaseURL("");
@@ -220,7 +160,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
   const templates = useQuery({
     queryKey: ["provider-templates"],
     queryFn: () => api.providerTemplates(false),
-    enabled: isCustom && templateDialogOpen,
+    enabled: templateDialogOpen,
     staleTime: 5 * 60_000,
   });
 
@@ -308,31 +248,9 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
     );
   }
 
-  const hasSources = (rows?.length ?? 0) > 0;
-  const usage = useQuery({
-    queryKey: ["account-usage", page],
-    queryFn: () => api.accountUsage(page),
-    enabled: supportsUsage && hasSources && usageEnabled,
-    staleTime: 60_000,
-    refetchOnMount: false,
-  });
-  const usageByID = new Map((usageEnabled ? usage.data ?? [] : []).map((item) => [item.id, item]));
-
-  const refreshUsage = useMutation({
-    mutationFn: () => api.accountUsage(page),
-    onSuccess: (data) => {
-      client.setQueryData(["account-usage", page], data);
-    },
-  });
-
   const addSource = useMutation({
     meta: { suppressErrorToast: true },
-    mutationFn: async () => {
-      if (isCustom) {
-        return api.addCustomSource(apiKey, baseURL);
-      }
-      return api.addCatalogSource(page, apiKey);
-    },
+    mutationFn: () => api.addCustomSource(apiKey, baseURL),
     onSuccess: async (created) => {
       addedId.current = created.id;
       setDialogOpen(false);
@@ -341,7 +259,6 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
       setFormError("");
       setSearch("");
       await client.refetchQueries({ queryKey: ["api-sources"] });
-      if (supportsUsage) void client.invalidateQueries({ queryKey: ["account-usage", page] });
       await client.invalidateQueries({ queryKey: ["home"] });
       await client.invalidateQueries({ queryKey: ["status"] });
       toastManager.add({
@@ -400,9 +317,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
     mutationFn: (id: string) => api.deleteAPISource(id),
     onSuccess: async () => {
       setPendingDelete(null);
-      if (supportsUsage && rows?.length === 1) void navigate("/subscriptions", { replace: true });
       await client.invalidateQueries({ queryKey: ["api-sources"] });
-      if (supportsUsage) void client.invalidateQueries({ queryKey: ["account-usage", page] });
       await client.invalidateQueries({ queryKey: ["home"] });
       await client.invalidateQueries({ queryKey: ["status"] });
     },
@@ -436,62 +351,20 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
     addTemplateSource.mutate();
   }
 
-  const emptyActions = isCustom ? (
+  const actions = (
     <>
       <Button onClick={openTemplateDialog}>
         <Plus size={15} trigger="auto" />
         {t("从模板添加")}
       </Button>
-      <Button variant="outline" onClick={openAddDialog}>
+      <Button variant={rows?.length ? "ghost" : "outline"} onClick={openAddDialog}>
         <SquarePen size={15} trigger="auto" />
         {t("手动添加")}
       </Button>
     </>
-  ) : (
-    <Button onClick={openAddDialog}>
-      <Plus size={15} trigger="auto" />
-      {t("添加账号")}
-    </Button>
   );
 
-  const actions = (
-    <>
-      {isCustom ? (
-        <>
-          <Button onClick={openTemplateDialog}>
-            <Plus size={15} trigger="auto" />
-            {t("从模板添加")}
-          </Button>
-          <Button variant="ghost" onClick={openAddDialog}>
-            <SquarePen size={15} trigger="auto" />
-            {t("手动添加")}
-          </Button>
-        </>
-      ) : (
-        <Button onClick={openAddDialog}>
-          <Plus size={15} trigger="auto" />
-          {t("添加账号")}
-        </Button>
-      )}
-      {supportsUsage && prefs.isError && hasSources ? (
-        <Button variant="outline" onClick={() => void prefs.refetch()}>
-          {t("重试读取用量设置")}
-        </Button>
-      ) : null}
-      {supportsUsage && hasSources && usageEnabled ? (
-        <RefreshButton
-          variant="ghost"
-          refreshing={refreshUsage.isPending}
-          failed={refreshUsage.isError}
-          onClick={() => refreshUsage.mutate()}
-        >
-          {t("刷新额度")}
-        </RefreshButton>
-      ) : null}
-    </>
-  );
-
-  const templateDialog = isCustom ? (
+  const templateDialog = (
     <Dialog
       open={templateDialogOpen}
       onOpenChange={(open) => {
@@ -721,7 +594,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
         )}
       </DialogPopup>
     </Dialog>
-  ) : null;
+  );
 
   const addDialog = (
     <Dialog
@@ -731,72 +604,38 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
           closeAdd();
         }
       }}
-      onOpenChangeComplete={(open) => {
-        if (!open && closingFirstRef.current && first) {
-          closingFirstRef.current = false;
-          void navigate("/subscriptions/add", { replace: true });
-        }
-      }}
     >
       <DialogPopup closeProps={{ "aria-label": t("关闭") }}>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>{isCustom ? t("手动添加") : t(guide?.title ?? "添加账号")}</DialogTitle>
+            <DialogTitle>{t("手动添加")}</DialogTitle>
             <DialogDescription>
-              {isCustom
-                ? t("akproxy 会自动探测模型及其能力")
-                : t("使用订阅附带的 API Key，添加后即可使用。")}
+              {t("akproxy 会自动探测模型及其能力")}
             </DialogDescription>
           </DialogHeader>
           <div className="field-stack dialog-body">
-            {guide ? (
-              <div className="form-notes">
-                <ol className="list-decimal space-y-1.5 pl-4">
-                  {guide.steps.map((step) => (
-                    <li key={step}>{t(step)}</li>
-                  ))}
-                </ol>
-                <div className="pt-1">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      void Browser.OpenURL(guide.consoleURL).catch((error: unknown) =>
-                        notifyAppError(error, { client, locale }),
-                      );
-                    }}
-                  >
-                    <ExternalLink size={15} trigger="auto" />
-                    {t(guide.consoleLabel)}
-                  </Button>
-                </div>
-              </div>
-            ) : null}
             <Field>
               <FieldLabel>API Key</FieldLabel>
               <Input
                 type="password"
                 autoComplete="off"
-                placeholder={guide ? guide.keyPlaceholder : "sk-..."}
+                placeholder="sk-..."
                 value={apiKey}
                 disabled={addSource.isPending}
                 onChange={(event) => setApiKey(event.target.value)}
               />
             </Field>
-            {isCustom ? (
-              <Field>
-                <FieldLabel>Base URL</FieldLabel>
-                <Input
-                  type="text"
-                  autoComplete="off"
-                  placeholder="https://api.example.com/v1"
-                  value={baseURL}
-                  disabled={addSource.isPending}
-                  onChange={(event) => setBaseURL(event.target.value)}
-                />
-              </Field>
-            ) : null}
+            <Field>
+              <FieldLabel>Base URL</FieldLabel>
+              <Input
+                type="text"
+                autoComplete="off"
+                placeholder="https://api.example.com/v1"
+                value={baseURL}
+                disabled={addSource.isPending}
+                onChange={(event) => setBaseURL(event.target.value)}
+              />
+            </Field>
             {formError ? (
               <p role="alert" className="text-xs wrap-anywhere text-destructive-foreground">
                 {formError}
@@ -815,9 +654,9 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
             <Button
               type="submit"
               loading={addSource.isPending}
-              disabled={!apiKey.trim() || (isCustom && !baseURL.trim())}
+              disabled={!apiKey.trim() || !baseURL.trim()}
             >
-              {isCustom ? t("探测并添加") : t("校验并添加")}
+              {t("探测并添加")}
             </Button>
           </DialogFooter>
         </form>
@@ -829,9 +668,8 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
     return <ReadStatus page retry={() => void sources.refetch()}>{errorText(sources.error, locale)}</ReadStatus>;
   }
   if (!rows) {
-    return <ReadStatus page>{t(isCustom ? "正在读取 API 来源…" : "正在读取账号…")}</ReadStatus>;
+    return <ReadStatus page>{t("正在读取 API 来源…")}</ReadStatus>;
   }
-  if (first) return <><SubscriptionAddPage />{addDialog}</>;
   if (rows.length === 0) {
     return (
       <>
@@ -840,7 +678,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
             <EmptyMedia><Cube size={40} trigger="none" /></EmptyMedia>
             <EmptyTitle>{t("接入 API")}</EmptyTitle>
           </EmptyHeader>
-          <div className="empty-actions">{emptyActions}</div>
+          <div className="empty-actions">{actions}</div>
         </Empty>
         {templateDialog}
         {addDialog}
@@ -848,24 +686,25 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
     );
   }
 
+  const searchable = rows.length > 6;
+  const visible = searchable ? rows.filter((item) => matchesSource(item, search)) : rows;
+
   return (
     <section className="flex flex-col">
-      {isCustom ? (
-        <PageHeader>
-          {actions}
-          {searchable && (
-            <div className="relative ml-auto w-72 shrink-0">
-              <Search size={15} trigger="none" className="pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2 text-muted-foreground" />
-              <Input type="search" autoComplete="off" value={search}
-                aria-label={t("搜索名称、域名或密钥尾号")} placeholder={t("搜索名称、域名或密钥尾号")}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                  event.target.closest('[data-slot="scroll-area-viewport"]')?.scrollTo(0, 0);
-                }} />
-            </div>
-          )}
-        </PageHeader>
-      ) : <SubscriptionHeader page={page}>{actions}</SubscriptionHeader>}
+      <PageHeader>
+        {actions}
+        {searchable && (
+          <div className="relative ml-auto w-72 shrink-0">
+            <Search size={15} trigger="none" className="pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2 text-muted-foreground" />
+            <Input type="search" autoComplete="off" value={search}
+              aria-label={t("搜索名称、域名或密钥尾号")} placeholder={t("搜索名称、域名或密钥尾号")}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                event.target.closest('[data-slot="scroll-area-viewport"]')?.scrollTo(0, 0);
+              }} />
+          </div>
+        )}
+      </PageHeader>
       {sources.isError && <ReadStatus retry={() => void sources.refetch()}>{errorText(sources.error, locale)}</ReadStatus>}
       {visible.length === 0 && (
         <Empty size="panel" role="status" aria-live="polite">
@@ -879,19 +718,18 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
           <Button variant="outline" size="sm" onClick={() => setSearch("")}>{t("清除搜索")}</Button>
         </Empty>
       )}
-      <ul className={isCustom ? "content-grid source-list" : "content-grid"}>
+      <ul className="content-grid source-list">
         {visible.map((source) => {
-          const plan = usageByID.get(source.id)?.plan;
           const isRefreshing = refreshModels.isPending && refreshModels.variables === source.id;
-          const isManualCustom = isCustom && !source.templateId;
+          const isManualCustom = !source.templateId;
           const keyLabel = sourceKeyLabel(source.keyMask, livestream);
-          const titleText = maskAccountLabel(source.label || (isCustom ? t("API 来源") : source.keyMask), livestream);
-          const isMorphHidden = isCustom && details.canMorph && details.activeKey === source.id;
+          const titleText = maskAccountLabel(source.label || t("API 来源"), livestream);
+          const isMorphHidden = details.canMorph && details.activeKey === source.id;
           return (
             <li className="min-w-0" key={source.id} onFocus={(event) => {
               // Native focus scrolling can leave a partially visible row under the sticky header.
               const row = event.currentTarget;
-              if (isCustom && row.contains(event.target) && event.target.matches(":focus-visible")) {
+              if (row.contains(event.target) && event.target.matches(":focus-visible")) {
                 row.scrollIntoView({ block: "nearest" });
               }
             }} ref={(item) => {
@@ -901,160 +739,100 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
               }
             }}>
               <Card
-                data-morph-card={isCustom ? source.id : undefined}
+                data-morph-card={source.id}
                 className={isMorphHidden ? "invisible" : undefined}
               >
-                {isCustom && (
-                  <button
-                    type="button"
-                    data-sound="none"
-                    aria-label={t("查看 {name} 的详情", { name: [titleText, keyLabel].filter(Boolean).join(" · ") })}
-                    className="source-open focus-outline"
-                    onClick={() => details.open(source.id)}
-                  />
-                )}
-                {isCustom ? (
-                  <div className="card-head-aligned" data-slot="card-header">
-                    <span aria-hidden data-morph-icon={source.id} className="card-head-icon">
-                      <SourceIcon size={24} templateId={source.templateId} />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="card-title truncate">
-                        <span data-morph-title={source.id} className="inline-block max-w-full truncate align-bottom">
-                          {titleText}
-                        </span>
-                      </div>
-                      <div className="caption soft mt-0.5 truncate tabular-nums">
-                        {source.modelCount === 1 ? t("1 个模型") : t("{count} 个模型", { count: source.modelCount })}
-                      </div>
+                <button
+                  type="button"
+                  data-sound="none"
+                  aria-label={t("查看 {name} 的详情", { name: [titleText, keyLabel].filter(Boolean).join(" · ") })}
+                  className="source-open focus-outline"
+                  onClick={() => details.open(source.id)}
+                />
+                <div className="card-head-aligned" data-slot="card-header">
+                  <span aria-hidden data-morph-icon={source.id} className="card-head-icon">
+                    <SourceIcon size={24} templateId={source.templateId} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="card-title truncate">
+                      <span data-morph-title={source.id} className="inline-block max-w-full truncate align-bottom">
+                        {titleText}
+                      </span>
                     </div>
-                    <div className="card-head-action-optical relative" data-slot="card-action">
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              data-sound="refresh"
-                              aria-label={isManualCustom ? t("重新探测模型") : t("刷新模型")}
-                              disabled={refreshModels.isPending}
-                              onClick={() => refreshModels.mutate(source.id)}
-                            />
-                          }
-                        >
-                          <RefreshIcon
-                            size={15}
-                            refreshing={isRefreshing}
-                            failed={refreshModels.isError && refreshModels.variables === source.id}
-                          />
-                        </TooltipTrigger>
-                        <TooltipPopup>{isManualCustom ? t("重新探测模型") : t("刷新模型")}</TooltipPopup>
-                      </Tooltip>
-                      <Menu>
-                        <MenuTrigger aria-label={t("更多")} className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
-                          <MoreHorizontal size={16} trigger="auto" />
-                        </MenuTrigger>
-                        <MenuPopup align="end">
-                          <MenuItem variant="destructive" data-sound="none" onClick={() => setPendingDelete(source)}>
-                            <Trash size={15} trigger="auto" />{t("删除")}
-                          </MenuItem>
-                        </MenuPopup>
-                      </Menu>
+                    <div className="caption soft mt-0.5 truncate tabular-nums">
+                      {source.modelCount === 1 ? t("1 个模型") : t("{count} 个模型", { count: source.modelCount })}
                     </div>
                   </div>
-                ) : (
-                  <CardHeader>
-                    <div className="min-w-0">
-                      <CardTitle>
-                        <span title={titleText} className="truncate font-mono">{titleText}</span>
-                        {plan ? <Badge>{t(plan)}</Badge> : null}
-                      </CardTitle>
-                      <div className="source-meta caption soft">
-                        <span className="shrink-0">{source.modelCount === 1 ? t("1 个模型") : t("{count} 个模型", { count: source.modelCount })}</span>
-                      </div>
-                    </div>
-                    <CardAction className="relative">
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              data-sound="refresh"
-                              aria-label={t("刷新模型")}
-                              disabled={refreshModels.isPending}
-                              onClick={() => refreshModels.mutate(source.id)}
-                            />
-                          }
-                        >
-                          <RefreshIcon
-                            size={15}
-                            refreshing={isRefreshing}
-                            failed={refreshModels.isError && refreshModels.variables === source.id}
+                  <div className="card-head-action-optical relative" data-slot="card-action">
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            data-sound="refresh"
+                            aria-label={isManualCustom ? t("重新探测模型") : t("刷新模型")}
+                            disabled={refreshModels.isPending}
+                            onClick={() => refreshModels.mutate(source.id)}
                           />
-                        </TooltipTrigger>
-                        <TooltipPopup>{t("刷新模型")}</TooltipPopup>
-                      </Tooltip>
-                      <Menu>
-                        <MenuTrigger aria-label={t("更多")} className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
-                          <MoreHorizontal size={16} trigger="auto" />
-                        </MenuTrigger>
-                        <MenuPopup align="end">
-                          <MenuItem variant="destructive" data-sound="none" onClick={() => setPendingDelete(source)}>
-                            <Trash size={15} trigger="auto" />{t("删除")}
-                          </MenuItem>
-                        </MenuPopup>
-                      </Menu>
-                    </CardAction>
-                  </CardHeader>
-                )}
-                {supportsUsage && usageEnabled ? (
-                  <UsageBars
-                    failed={usage.isError}
-                    loading={usage.isLoading}
-                    usage={usageByID.get(source.id)}
-                    options={usageOptions}
-                  />
-                ) : null}
+                        }
+                      >
+                        <RefreshIcon
+                          size={15}
+                          refreshing={isRefreshing}
+                          failed={refreshModels.isError && refreshModels.variables === source.id}
+                        />
+                      </TooltipTrigger>
+                      <TooltipPopup>{isManualCustom ? t("重新探测模型") : t("刷新模型")}</TooltipPopup>
+                    </Tooltip>
+                    <Menu>
+                      <MenuTrigger aria-label={t("更多")} className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
+                        <MoreHorizontal size={16} trigger="auto" />
+                      </MenuTrigger>
+                      <MenuPopup align="end">
+                        <MenuItem variant="destructive" data-sound="none" onClick={() => setPendingDelete(source)}>
+                          <Trash size={15} trigger="auto" />{t("删除")}
+                        </MenuItem>
+                      </MenuPopup>
+                    </Menu>
+                  </div>
+                </div>
               </Card>
             </li>
           );
         })}
       </ul>
-      {isCustom && (
-        <Dialog
-          open={details.active !== null}
-          onOpenChange={(open) => {
-            if (!open) details.close();
-          }}
-        >
-          {details.active ? (() => {
-            const source = rows.find((row) => row.id === details.active);
-            return (
-              <DialogPopup
-                morph={details.canMorph}
-                className="h-144 max-w-4xl overflow-hidden"
-                closeProps={{ "aria-label": t("关闭") }}
-              >
-                {source ? (
-                  <SourceDetails
-                    key={source.id}
-                    source={source}
-                    livestream={livestream}
-                    refreshing={refreshModels.isPending && refreshModels.variables === source.id}
-                    refreshFailed={refreshModels.isError && refreshModels.variables === source.id}
-                    onRefresh={() => refreshModels.mutate(source.id)}
-                  />
-                ) : (
-                  <DialogHeader><DialogTitle>{t("来源不存在")}</DialogTitle></DialogHeader>
-                )}
-              </DialogPopup>
-            );
-          })() : null}
-        </Dialog>
-      )}
+      <Dialog
+        open={details.active !== null}
+        onOpenChange={(open) => {
+          if (!open) details.close();
+        }}
+      >
+        {details.active ? (() => {
+          const source = rows.find((row) => row.id === details.active);
+          return (
+            <DialogPopup
+              morph={details.canMorph}
+              className="h-144 max-w-4xl overflow-hidden"
+              closeProps={{ "aria-label": t("关闭") }}
+            >
+              {source ? (
+                <SourceDetails
+                  key={source.id}
+                  source={source}
+                  livestream={livestream}
+                  refreshing={refreshModels.isPending && refreshModels.variables === source.id}
+                  refreshFailed={refreshModels.isError && refreshModels.variables === source.id}
+                  onRefresh={() => refreshModels.mutate(source.id)}
+                />
+              ) : (
+                <DialogHeader><DialogTitle>{t("来源不存在")}</DialogTitle></DialogHeader>
+              )}
+            </DialogPopup>
+          );
+        })() : null}
+      </Dialog>
       {templateDialog}
       {addDialog}
       <AlertDialog
@@ -1071,7 +849,7 @@ export const APISourcesPanel: FC<{ page: APISourcePageKind }> = ({ page }) => {
             <AlertDialogDescription>
               {t("{account} 会从配置中移除。正在运行的服务也不再使用它。", {
                 account: maskAccountLabel(
-                  isCustom && pendingDelete ? `${pendingDelete.label} · ${sourceKeyLabel(pendingDelete.keyMask, livestream)}` : pendingDelete?.keyMask ?? "",
+                  pendingDelete ? `${pendingDelete.label} · ${sourceKeyLabel(pendingDelete.keyMask, livestream)}` : "",
                   livestream,
                 ),
               })}

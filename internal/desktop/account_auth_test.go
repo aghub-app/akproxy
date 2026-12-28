@@ -23,12 +23,14 @@ func TestAccountsReportsSDKStatusOnlyWhileRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &Runtime{paths: Paths{Auth: dir}, running: true, coreAuth: manager}
-	accounts, err := r.Accounts("codex")
+	groups, err := r.SubscriptionAccounts()
+	accounts := groups["codex"]
 	if err != nil || len(accounts) != 1 || !accounts[0].NeedsReauthorization {
 		t.Fatalf("running accounts = %+v, %v", accounts, err)
 	}
 	r.running = false
-	accounts, err = r.Accounts("codex")
+	groups, err = r.SubscriptionAccounts()
+	accounts = groups["codex"]
 	if err != nil || len(accounts) != 1 || accounts[0].NeedsReauthorization {
 		t.Fatalf("stopped accounts = %+v, %v", accounts, err)
 	}
