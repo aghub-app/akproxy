@@ -70,15 +70,12 @@ func (a metaAuthenticator) Login(ctx context.Context, cfg *config.Config, _ *aut
 	}
 	client := a.client
 	if client == nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		if cfg.ProxyURL != "" {
-			proxy, err := url.Parse(cfg.ProxyURL)
-			if err != nil {
-				return nil, fmt.Errorf("Meta 出站代理无效: %w", err)
-			}
-			transport.Proxy = http.ProxyURL(proxy)
+		proxy, err := outboundConfig(cfg.ProxyURL)
+		if err != nil {
+			return nil, err
 		}
-		client = &http.Client{Timeout: 30 * time.Second, Transport: transport}
+		client = outboundClient(30*time.Second, proxy.ProxyFunc())
+		defer client.CloseIdleConnections()
 	}
 	deviceURL, tokenURL, keyURL := a.deviceURL, a.tokenURL, a.keyURL
 	if deviceURL == "" {

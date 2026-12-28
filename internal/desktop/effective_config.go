@@ -2,8 +2,10 @@ package desktop
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	"gopkg.in/yaml.v3"
@@ -118,7 +120,84 @@ func projectEffectiveConfig(baseYAML []byte, sources apiSourcesFile, authDir str
 			list.Content = append(list.Content, &node)
 		}
 	}
+	if err := projectOutboundProxy(root); err != nil {
+		return nil, err
+	}
 	return yaml.Marshal(root)
+}
+
+// CPA accepts a single global proxy. For endpoints with a known base URL,
+// express exclusions and protocol-specific differences as credential overrides.
+func projectOutboundProxy(root *yaml.Node) error {
+	field := yamlField(yamlField(root, "requests"), "proxy-url")
+	if field == nil {
+		field = ensureField(root, "proxy-url")
+	}
+	var saved string
+	if err := field.Decode(&saved); err != nil {
+		return invalidProxyError()
+	}
+	cfg, err := outboundConfig(saved)
+	if err != nil {
+		return err
+	}
+	if err := field.Encode(cfg.HTTPSProxy); err != nil {
+		return err
+	}
+	if cfg.HTTPSProxy == "" {
+		return nil
+	}
+	forURL := cfg.ProxyFunc()
+	for _, key := range []string{"openai-compatibility", "claude-api-key", "gemini-api-key", "codex-api-key", "xai-api-key", "vertex-api-key"} {
+		list := yamlField(root, key)
+		if list == nil || list.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range list.Content {
+			if err := projectEndpointProxy(item, cfg.HTTPSProxy, forURL); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func projectEndpointProxy(item *yaml.Node, global string, forURL func(*url.URL) (*url.URL, error)) error {
+	base := yamlField(item, "base-url")
+	if base == nil {
+		return nil
+	}
+	target, err := url.Parse(strings.TrimSpace(base.Value))
+	if err != nil || target.Host == "" {
+		return nil
+	}
+	proxy, err := forURL(target)
+	if err != nil {
+		return err
+	}
+	override := "direct"
+	if proxy != nil && !loopback(target) {
+		override = proxy.String()
+	}
+	if override == global {
+		return nil
+	}
+	entries := []*yaml.Node{item}
+	if keys := yamlField(item, "api-key-entries"); keys != nil {
+		entries = keys.Content
+	}
+	for _, entry := range entries {
+		if entry.Kind != yaml.MappingNode {
+			continue
+		}
+		value := ensureField(entry, "proxy-url")
+		if strings.TrimSpace(value.Value) == "" {
+			if err := value.Encode(override); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (r *Runtime) project(file apiSourcesFile) ([]byte, *config.Config, error) {

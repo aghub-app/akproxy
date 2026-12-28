@@ -19,6 +19,8 @@ const (
 	ErrCodeNoClientKeys        ErrorCode = "NO_CLIENT_KEYS"
 	ErrCodeInvalidPort         ErrorCode = "INVALID_PORT"
 	ErrCodeInvalidListenHost   ErrorCode = "INVALID_LISTEN_HOST"
+	ErrCodeInvalidProxyURL     ErrorCode = "INVALID_PROXY_URL"
+	ErrCodeRegionBlocked       ErrorCode = "REGION_BLOCKED"
 	ErrCodeInvalidBaseURL      ErrorCode = "INVALID_BASE_URL"
 	ErrCodeEmptyAPIKey         ErrorCode = "EMPTY_API_KEY"
 	ErrCodeAuthInvalid         ErrorCode = "AUTH_INVALID"
@@ -121,6 +123,13 @@ func ClassifyError(err error) *AppError {
 
 	raw := strings.TrimSpace(err.Error())
 	lower := strings.ToLower(raw)
+
+	// Match the provider's specific code before treating an HTTP 403 as a bad key.
+	if strings.Contains(lower, "unsupported_country_region_territory") ||
+		(strings.Contains(lower, "code_exchange_failed") && strings.Contains(lower, "403") &&
+			(strings.Contains(lower, "region") || strings.Contains(lower, "country") || strings.Contains(lower, "territory"))) {
+		return NewAppError(ErrCodeRegionBlocked, "当前地区不受支持，请检查出站代理和节点地区", FixOpenSettingsService, nil)
+	}
 
 	// 1. OS / network typed errors
 	if errors.Is(err, syscall.EADDRINUSE) ||

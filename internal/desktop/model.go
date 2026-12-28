@@ -14,6 +14,7 @@ type ServiceSettings struct {
 	Port             int              `json:"port"`
 	ClientAPIKeys    []string         `json:"clientApiKeys"`
 	ClientKeyEntries []ClientKeyEntry `json:"clientKeyEntries"`
+	ProxyMode        string           `json:"proxyMode"`
 	ProxyURL         string           `json:"proxyUrl"`
 	RoutingStrategy  string           `json:"routingStrategy"`
 	Debug            bool             `json:"debug"`

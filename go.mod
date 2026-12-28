@@ -7,6 +7,7 @@ require (
 	charm.land/gum/v2 v2.0.2
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/gin-gonic/gin v1.10.1
+	github.com/mar0ls/go-sysproxy v0.6.0
 	github.com/router-for-me/CLIProxyAPI/v8 v8.1.31
 	github.com/spf13/cobra v1.10.2
 	github.com/wailsapp/wails/v3 v3.2.0

@@ -27,6 +27,9 @@ func EnvPort() (int, bool, error) {
 }
 
 const (
+	proxySystem = "system"
+	proxyCustom = "custom"
+
 	listenLocal  = "local"
 	listenAll    = "all"
 	listenCustom = "custom"
@@ -41,9 +44,14 @@ const (
 // ReadService copies the 服务 page from a loaded config.
 func ReadService(cfg *config.Config) ServiceSettings {
 	if cfg == nil {
-		return ServiceSettings{ListenMode: listenLocal, Port: defaultPort, RoutingStrategy: strategyRoundRobin}
+		return ServiceSettings{ProxyMode: proxySystem, ListenMode: listenLocal, Port: defaultPort, RoutingStrategy: strategyRoundRobin}
 	}
 	mode, custom := listenModeFromHost(cfg.Host)
+	proxyURL := strings.TrimSpace(cfg.ProxyURL)
+	proxyMode := proxySystem
+	if proxyURL != "" {
+		proxyMode = proxyCustom
+	}
 	strategy := cfg.Routing.Strategy
 	if strategy == "" {
 		strategy = strategyRoundRobin
@@ -57,7 +65,8 @@ func ReadService(cfg *config.Config) ServiceSettings {
 		CustomHost:      custom,
 		Port:            port,
 		ClientAPIKeys:   append([]string(nil), cfg.APIKeys...),
-		ProxyURL:        cfg.ProxyURL,
+		ProxyMode:       proxyMode,
+		ProxyURL:        proxyURL,
 		RoutingStrategy: strategy,
 		Debug:           cfg.Debug,
 	}
@@ -82,10 +91,21 @@ func ApplyService(cfg *config.Config, in ServiceSettings, authDir string) error 
 	if err != nil {
 		return err
 	}
+	proxyURL := strings.TrimSpace(in.ProxyURL)
+	switch in.ProxyMode {
+	case proxySystem:
+		proxyURL = ""
+	case proxyCustom:
+		if !validProxyURL(proxyURL) {
+			return invalidProxyError()
+		}
+	default:
+		return invalidProxyError()
+	}
 	cfg.Host = host
 	cfg.Port = in.Port
 	cfg.APIKeys = keys
-	cfg.ProxyURL = strings.TrimSpace(in.ProxyURL)
+	cfg.ProxyURL = proxyURL
 	cfg.Routing.Strategy = in.RoutingStrategy
 	cfg.Debug = in.Debug
 	cfg.AuthDir = authDir

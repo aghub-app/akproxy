@@ -19,6 +19,7 @@ type Spec struct {
 
 type BrowserRoute struct {
 	LoginID, Provider string
+	TokenHost         string // For system proxy exclusions during the SDK token exchange.
 	LegacyProviders   []string
 	Authenticator     auth.Authenticator
 	CallbackPort      int
@@ -29,7 +30,7 @@ type Emit = func(string, any)
 type Adapter interface{ Spec() Spec }
 type Browser interface{ BrowserRoutes() []BrowserRoute }
 type Device interface {
-	DeviceAuth(emit Emit) auth.Authenticator
+	DeviceAuth(emit Emit, client *http.Client) auth.Authenticator
 	DeviceEvent() string
 }
 type KeyPlan interface {
@@ -170,7 +171,7 @@ func (service *subscription) configure(adapter Adapter) ([]BrowserRoute, error) 
 		return routes, nil
 	case browser == nil && service.device != nil && service.keyPlan == nil:
 		service.kind, service.event = "device", service.device.DeviceEvent()
-		authenticator := service.device.DeviceAuth(nil)
+		authenticator := service.device.DeviceAuth(nil, nil)
 		if authenticator == nil || strings.TrimSpace(service.event) == "" {
 			return nil, fmt.Errorf("%s: missing device authenticator or event", service.id)
 		}

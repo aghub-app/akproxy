@@ -13,6 +13,15 @@ import (
 
 const limitsTimeout = 15 * time.Second
 
+type limitsClientKey struct{}
+
+func limitsClient(ctx context.Context) *http.Client {
+	if client, ok := ctx.Value(limitsClientKey{}).(*http.Client); ok && client != nil {
+		return client
+	}
+	return Paths{}.OutboundClient(limitsTimeout)
+}
+
 // UsageWindow is one vendor rate-limit window. Used is the percent already consumed, 0–100.
 type UsageWindow struct {
 	Kind            string  `json:"kind"`
@@ -69,6 +78,7 @@ func keyLimits(ctx context.Context, endpoint, apiKey, userAgent string) ([]byte,
 }
 
 func validateUsageKey(ctx context.Context, client *http.Client, apiKey, baseURL, name, endpoint, userAgent string) error {
+	ctx = context.WithValue(ctx, limitsClientKey{}, client)
 	_, status, err := keyLimits(ctx, endpoint, apiKey, userAgent)
 	if err == nil {
 		return nil
@@ -95,7 +105,7 @@ func doLimits(req *http.Request) ([]byte, error) {
 }
 
 func limitsResponse(req *http.Request) ([]byte, int, error) {
-	client := &http.Client{Timeout: limitsTimeout}
+	client := limitsClient(req.Context())
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("额度暂时读不到")

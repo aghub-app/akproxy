@@ -12,6 +12,7 @@ import { TabsPanel } from "@/components/ui/tabs";
 import { addSilentToast, toastManager } from "@/components/ui/toast";
 import { api, type ServiceSettings } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
+import { validProxyURL } from "@/lib/service-settings";
 import { usePresentation } from "@/presentation";
 
 const strategies = [
@@ -38,6 +39,7 @@ export function useServiceSettings(initial: ServiceSettings) {
   const client = useQueryClient();
   const [form, setForm] = useState(initial);
   const latest = useRef(initial);
+  const persisted = useRef(initial);
   const seq = useRef(0);
   const timer = useRef<number | null>(null);
   const writes = useRef(Promise.resolve());
@@ -48,7 +50,20 @@ export function useServiceSettings(initial: ServiceSettings) {
     }
     const id = ++seq.current;
     writes.current = writes.current
-      .then(() => api.saveService(snapshot))
+      .then(async () => {
+        try {
+          await api.saveService(snapshot);
+          persisted.current = snapshot;
+        } catch (error) {
+          // Keep the draft retryable without rolling back newer edits in the queue.
+          if (latest.current === snapshot) {
+            const { proxyMode, proxyUrl, listenMode, customHost } = persisted.current;
+            latest.current = { ...snapshot, proxyMode, proxyUrl, listenMode, customHost };
+            setForm(latest.current);
+          }
+          throw error;
+        }
+      })
       .then(async () => {
         if (id === seq.current) {
           await client.invalidateQueries({ queryKey: ["status"] });
@@ -92,150 +107,156 @@ export function useServiceSettings(initial: ServiceSettings) {
   return { form, edit };
 }
 
-export function ServiceForm({ settings, active }: {
+type ServiceFormProps = {
   settings: ReturnType<typeof useServiceSettings>;
   active: boolean;
+};
+
+// An expanded draft belongs to this row. Only the explicit submit reaches
+// the shared write queue, so editing another setting cannot commit a draft.
+function AddressField({ kind, settings: { form, edit }, active }: ServiceFormProps & {
+  kind: "listen" | "proxy";
 }) {
   const { t } = usePresentation();
-  const { form, edit } = settings;
-  const [listenModeUi, setListenModeUi] = useState(form.listenMode);
-  const [customHostDraft, setCustomHostDraft] = useState(form.customHost);
-  const [customHostError, setCustomHostError] = useState(false);
-  const [customHostSaving, setCustomHostSaving] = useState(false);
-  const portInvalid = !Number.isInteger(form.port) || form.port < 1 || form.port > 65535;
-  const customHostUnchanged =
-    form.listenMode === "custom" && customHostDraft.trim() === form.customHost.trim();
+  const proxy = kind === "proxy";
+  const label = t(proxy ? "出站代理" : "监听范围");
+  const savedMode = proxy ? form.proxyMode : form.listenMode;
+  const savedValue = proxy ? form.proxyUrl : form.customHost;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const mode = draft === null ? savedMode : "custom";
+  const value = draft ?? savedValue;
+  const unchanged = savedMode === "custom" && value.trim() === savedValue.trim();
 
-  function handleSaveCustomHost(event: FormEvent) {
-    event.preventDefault();
-    const trimmed = customHostDraft.trim();
-    if (!trimmed) {
-      setCustomHostError(true);
-      return;
-    }
-    setCustomHostError(false);
-    const patch = { listenMode: "custom", customHost: trimmed } as const;
-    if (!canPersistService({ ...form, ...patch })) return;
-    setCustomHostDraft(trimmed);
-    setCustomHostSaving(true);
-    void edit(patch, true, () => {
-      addSilentToast({ title: t("已保存"), type: "success" });
-    })?.finally(() => setCustomHostSaving(false));
+  function discardDraft() {
+    setDraft(null);
+    setError("");
   }
 
   useEffect(() => {
-    if (!active && listenModeUi === "custom" && form.listenMode !== "custom") {
-      setListenModeUi(form.listenMode);
-      setCustomHostDraft(form.customHost);
-      setCustomHostError(false);
-    }
-  }, [active, listenModeUi, form.listenMode, form.customHost]);
+    if (!active) discardDraft();
+  }, [active]);
 
-  function revertUnsavedCustomHost() {
-    if (listenModeUi === "custom" && form.listenMode !== "custom" && !customHostSaving) {
-      setListenModeUi(form.listenMode);
-      setCustomHostDraft(form.customHost);
-      setCustomHostError(false);
+  function selectMode(next: unknown) {
+    if (next === "custom") {
+      setDraft(savedValue);
+      setError("");
+    } else if (proxy && next === "system") {
+      discardDraft();
+      edit({ proxyMode: "system", proxyUrl: "" }, true);
+    } else if (!proxy && (next === "local" || next === "all")) {
+      discardDraft();
+      edit({ listenMode: next }, true);
     }
   }
 
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = value.trim();
+    if (!trimmed) {
+      setError(proxy ? "请填写出站代理地址" : "请填写自定义监听地址");
+      return;
+    }
+    if (proxy && !validProxyURL(trimmed)) {
+      setError("请填写有效的 HTTP、HTTPS、SOCKS5 或 SOCKS5H 代理地址");
+      return;
+    }
+    const patch: Partial<ServiceSettings> = proxy
+      ? { proxyMode: "custom", proxyUrl: trimmed }
+      : { listenMode: "custom", customHost: trimmed };
+    if (saving || unchanged || !canPersistService({ ...form, ...patch })) return;
+    setDraft(trimmed);
+    setSaving(true);
+    void edit(patch, true, () => {
+      discardDraft();
+      addSilentToast({ title: t("已保存"), type: "success" });
+    })?.finally(() => setSaving(false));
+  }
+
+  return (
+    <Field
+      className="setting-row-column items-stretch"
+      onBlur={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        if (!saving && savedMode !== "custom" && (!value.trim() || value.trim() === savedValue.trim())) {
+          discardDraft();
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && draft !== null && !saving) {
+          event.preventDefault();
+          discardDraft();
+        }
+      }}
+    >
+      <div className="setting-row-main">
+        <div className="setting-row-copy">
+          <FieldLabel>{label}</FieldLabel>
+          {mode === "all" ? (
+            <FieldDescription>{t("同一网络上的其他设备也能连接。")}</FieldDescription>
+          ) : null}
+        </div>
+        <div className="setting-row-control">
+          <SegmentedControl size="sm" aria-label={label} value={mode} onValueChange={selectMode}>
+            {proxy ? (
+              <SegmentedControlItem value="system">{t("跟随系统")}</SegmentedControlItem>
+            ) : (
+              <>
+                <SegmentedControlItem value="local">{t("仅本机")}</SegmentedControlItem>
+                <SegmentedControlItem value="all">{t("全部接口")}</SegmentedControlItem>
+              </>
+            )}
+            <SegmentedControlItem value="custom">{t("自定义")}</SegmentedControlItem>
+          </SegmentedControl>
+        </div>
+      </div>
+      <AnimatePresence initial={false}>
+        {mode === "custom" ? (
+          <AnimatedField key={kind}>
+            {(present) => (
+              <form className="flex flex-col gap-1.5 pt-2.5" onSubmit={submit}>
+                <div className="flex items-center gap-2">
+                  <Input
+                    autoFocus={savedMode !== "custom"}
+                    className="min-w-0 flex-1"
+                    value={value}
+                    placeholder={proxy ? "http://127.0.0.1:7890" : "192.168.1.8"}
+                    aria-label={t(proxy ? "自定义代理地址" : "自定义地址")}
+                    aria-invalid={!!error || undefined}
+                    disabled={!present || saving}
+                    onChange={(event) => {
+                      setDraft(event.target.value);
+                      setError("");
+                    }}
+                  />
+                  <Button
+                    type="submit"
+                    disabled={!present || unchanged}
+                    loading={saving}
+                    onMouseDown={(event) => event.preventDefault()}
+                  >
+                    {t("保存")}
+                  </Button>
+                </div>
+                {error ? <p role="alert" className="caption text-destructive-foreground">{t(error)}</p> : null}
+              </form>
+            )}
+          </AnimatedField>
+        ) : null}
+      </AnimatePresence>
+    </Field>
+  );
+}
+
+export function ServiceForm({ settings, active }: ServiceFormProps) {
+  const { t } = usePresentation();
+  const { form, edit } = settings;
+  const portInvalid = !Number.isInteger(form.port) || form.port < 1 || form.port > 65535;
   return (
     <TabsPanel value="service" className="flex flex-col gap-5">
       <div className="settings-section">
-        <Field
-          className="setting-row-column"
-          onBlur={(event) => {
-            const nextFocus = event.relatedTarget as Node | null;
-            if (nextFocus && event.currentTarget.contains(nextFocus)) {
-              return;
-            }
-            if (
-              listenModeUi === "custom" &&
-              form.listenMode !== "custom" &&
-              !customHostSaving &&
-              (customHostDraft.trim() === "" || customHostDraft.trim() === form.customHost.trim())
-            ) {
-              revertUnsavedCustomHost();
-            }
-          }}
-        >
-          <div className="setting-row-main">
-            <div className="setting-row-copy">
-              <FieldLabel>{t("监听范围")}</FieldLabel>
-              {listenModeUi === "all" ? (
-                <FieldDescription>
-                  {t("同一网络上的其他设备也能连接。")}
-                </FieldDescription>
-              ) : null}
-            </div>
-            <div className="setting-row-control">
-              <SegmentedControl
-                size="sm"
-                aria-label={t("监听范围")}
-                value={listenModeUi}
-                onValueChange={(value) => {
-                  if (value === "local" || value === "all") {
-                    setListenModeUi(value);
-                    setCustomHostError(false);
-                    edit({ listenMode: value }, true);
-                  } else if (value === "custom") {
-                    setListenModeUi("custom");
-                    setCustomHostError(false);
-                  }
-                }}
-              >
-                <SegmentedControlItem value="local">{t("仅本机")}</SegmentedControlItem>
-                <SegmentedControlItem value="all">{t("全部接口")}</SegmentedControlItem>
-                <SegmentedControlItem value="custom">{t("自定义")}</SegmentedControlItem>
-              </SegmentedControl>
-            </div>
-          </div>
-          <AnimatePresence initial={false}>
-            {listenModeUi === "custom" ? (
-              <AnimatedField key="custom-host">
-                {(present) => (
-                  <form className="flex flex-col gap-1.5 pt-2.5" onSubmit={handleSaveCustomHost}>
-                    <div className="flex items-center gap-2">
-                      <Input
-                        autoFocus={form.listenMode !== "custom"}
-                        className="min-w-0 flex-1"
-                        value={customHostDraft}
-                        placeholder="192.168.1.8"
-                        aria-label={t("自定义地址")}
-                        aria-invalid={customHostError || undefined}
-                        disabled={!present || customHostSaving}
-                        onChange={(event) => {
-                          setCustomHostDraft(event.target.value);
-                          if (customHostError && event.target.value.trim() !== "") {
-                            setCustomHostError(false);
-                          }
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Escape" && form.listenMode !== "custom") {
-                            event.preventDefault();
-                            revertUnsavedCustomHost();
-                          }
-                        }}
-                      />
-                      <Button
-                        type="submit"
-                        disabled={!present || customHostUnchanged}
-                        loading={customHostSaving}
-                      >
-                        {t("保存")}
-                      </Button>
-                    </div>
-                    {customHostError ? (
-                      <p role="alert" className="caption text-destructive-foreground">
-                        {t("请填写自定义监听地址")}
-                      </p>
-                    ) : null}
-                  </form>
-                )}
-              </AnimatedField>
-            ) : null}
-          </AnimatePresence>
-        </Field>
+        <AddressField kind="listen" settings={settings} active={active} />
         <Field className="setting-row">
           <div className="setting-row-copy">
             <FieldLabel>{t("端口")}</FieldLabel>
@@ -263,19 +284,7 @@ export function ServiceForm({ settings, active }: {
         </Field>
       </div>
       <div className="settings-section">
-        <Field className="setting-row">
-          <div className="setting-row-copy">
-            <FieldLabel>{t("出站代理")}</FieldLabel>
-          </div>
-          <div className="setting-row-control">
-            <Input
-              className="setting-control-url"
-              value={form.proxyUrl}
-              placeholder="http://127.0.0.1:7890"
-              onChange={(event) => edit({ proxyUrl: event.target.value })}
-            />
-          </div>
-        </Field>
+        <AddressField kind="proxy" settings={settings} active={active} />
         <Field className="setting-row">
           <div className="setting-row-copy">
             <FieldLabel>{t("路由")}</FieldLabel>

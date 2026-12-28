@@ -87,7 +87,7 @@ export const CLIStatus = async () => ({enabled: true, error: ""});
 export const SetPresentation = async () => {};
 export const ServiceSettings = async () => ({
   listenMode: "local", port: 8317, customHost: "", clientApiKeys: clientKeys,
-  proxyUrl: "", routingStrategy: "round-robin", debug: false,
+  proxyMode: "system", proxyUrl: "", routingStrategy: "round-robin", debug: false,
 });
 export const Events = {On(name, fn) {
   const cb = e => fn({data: e.detail});

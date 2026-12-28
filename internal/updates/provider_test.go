@@ -94,7 +94,7 @@ func TestOfficialUpdaterWithGitHubReleases(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			provider, err := NewProvider(server.URL)
+			provider, err := NewProvider(server.URL, server.Client())
 			if err != nil {
 				t.Fatal(err)
 			}

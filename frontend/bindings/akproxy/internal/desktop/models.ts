@@ -124,6 +124,8 @@ export enum ErrorCode {
     ErrCodeNoClientKeys = "NO_CLIENT_KEYS",
     ErrCodeInvalidPort = "INVALID_PORT",
     ErrCodeInvalidListenHost = "INVALID_LISTEN_HOST",
+    ErrCodeInvalidProxyURL = "INVALID_PROXY_URL",
+    ErrCodeRegionBlocked = "REGION_BLOCKED",
     ErrCodeInvalidBaseURL = "INVALID_BASE_URL",
     ErrCodeEmptyAPIKey = "EMPTY_API_KEY",
     ErrCodeAuthInvalid = "AUTH_INVALID",
@@ -176,6 +178,7 @@ export interface ServiceSettings {
     "port": number;
     "clientApiKeys": string[] | null;
     "clientKeyEntries": ClientKeyEntry[] | null;
+    "proxyMode": string;
     "proxyUrl": string;
     "routingStrategy": string;
     "debug": boolean;

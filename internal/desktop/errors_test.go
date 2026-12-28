@@ -107,3 +107,18 @@ func TestSwitchToAvailablePortUpdatesConfig(t *testing.T) {
 		t.Fatalf("expected port != %d", busyPort)
 	}
 }
+
+func TestTokenExchangeRegionBlocked(t *testing.T) {
+	for _, message := range []string{
+		`登录失败: code_exchange_failed: token exchange failed with status 403: {"error":{"code":"unsupported_country_region_territory"}}`,
+		"code_exchange_failed: HTTP 403 Country, region, or territory not supported",
+	} {
+		got := ClassifyError(errors.New(message))
+		if got.Code != ErrCodeRegionBlocked || got.Fix != FixOpenSettingsService || got.Detail != "" || got.Message == message {
+			t.Fatalf("region error = %#v", got)
+		}
+	}
+	if got := ClassifyError(errors.New("API Key 无效或无权限（HTTP 403）")); got.Code != ErrCodeAuthInvalid {
+		t.Fatalf("ordinary 403 = %#v", got)
+	}
+}

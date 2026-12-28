@@ -114,12 +114,16 @@ type ModelsCatalog struct {
 
 // NewModelsCatalog initializes a catalog manager backed by cachePath.
 func NewModelsCatalog(cachePath string) *ModelsCatalog {
+	return Paths{}.newModelsCatalog(cachePath)
+}
+
+func (p Paths) newModelsCatalog(cachePath string) *ModelsCatalog {
 	lifetime, stop := context.WithCancel(context.Background())
 	return &ModelsCatalog{
 		subscriptions: defaultRegistry,
 		cachePath:     cachePath,
 		sourceURL:     modelsDevDefaultURL,
-		client:        &http.Client{Timeout: modelsCatalogFetchTimeout},
+		client:        p.OutboundClient(modelsCatalogFetchTimeout),
 		ttl:           modelsCatalogRefreshInterval,
 		now:           time.Now,
 		lifetime:      lifetime,
@@ -450,7 +454,7 @@ func (c *ModelsCatalog) download(ctx context.Context) (ModelsCatalogCache, error
 	req.Header.Set("Accept", "application/json")
 	client := c.client
 	if client == nil {
-		client = &http.Client{Timeout: modelsCatalogFetchTimeout}
+		client = Paths{}.OutboundClient(modelsCatalogFetchTimeout)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

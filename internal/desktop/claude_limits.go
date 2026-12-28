@@ -25,7 +25,7 @@ func (claudeSubscription) Spec() Spec {
 
 func (claudeSubscription) BrowserRoutes() []BrowserRoute {
 	return []BrowserRoute{{
-		LoginID: claudeProviderName, Provider: claudeProviderName, Authenticator: auth.NewClaudeAuthenticator(),
+		LoginID: claudeProviderName, Provider: claudeProviderName, TokenHost: "platform.claude.com", Authenticator: auth.NewClaudeAuthenticator(),
 		CallbackPort: 54545, CallbackPath: "/callback",
 	}}
 }

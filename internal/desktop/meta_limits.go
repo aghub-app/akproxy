@@ -20,8 +20,8 @@ func (metaSubscription) Spec() Spec {
 }
 
 func (metaSubscription) DeviceEvent() string { return "login:meta-code" }
-func (metaSubscription) DeviceAuth(emit Emit) auth.Authenticator {
-	return metaAuthenticator{emit: emit}
+func (metaSubscription) DeviceAuth(emit Emit, client *http.Client) auth.Authenticator {
+	return metaAuthenticator{emit: emit, client: client}
 }
 
 type metaQuotaWindow struct {
@@ -40,7 +40,7 @@ type metaQuotaResponse struct {
 }
 
 func (metaSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
-	return fetchMetaLimitsAt(ctx, record.Metadata, metaKeyURL, &http.Client{Timeout: limitsTimeout})
+	return fetchMetaLimitsAt(ctx, record.Metadata, metaKeyURL, limitsClient(ctx))
 }
 
 func fetchMetaLimitsAt(ctx context.Context, metadata map[string]any, endpoint string, client *http.Client) (AccountUsage, error) {

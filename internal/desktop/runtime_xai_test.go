@@ -20,6 +20,9 @@ import (
 
 // Exercise the embedded executor through the same endpoint used by local clients.
 func TestRuntimeXAIOAuthUsesSupportedGrokClientVersion(t *testing.T) {
+	// Let the injected transport handle the fake upstream even on a proxied host.
+	t.Setenv("NO_PROXY", "*")
+	t.Setenv("no_proxy", "*")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

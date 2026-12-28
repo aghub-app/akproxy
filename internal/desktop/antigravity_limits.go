@@ -25,7 +25,7 @@ func (geminiSubscription) Spec() Spec {
 
 func (geminiSubscription) BrowserRoutes() []BrowserRoute {
 	return []BrowserRoute{{
-		LoginID: "gemini", Provider: "antigravity", Authenticator: auth.NewAntigravityAuthenticator(),
+		LoginID: "gemini", Provider: "antigravity", TokenHost: "oauth2.googleapis.com", Authenticator: auth.NewAntigravityAuthenticator(),
 		CallbackPort: 51121, CallbackPath: "/oauth-callback",
 	}}
 }
@@ -189,7 +189,7 @@ func antigravityPost(ctx context.Context, path, token, userAgent string, body an
 }
 
 func antigravityDo(req *http.Request) antigravityCall {
-	client := &http.Client{Timeout: limitsTimeout}
+	client := limitsClient(req.Context())
 	resp, err := client.Do(req)
 	if err != nil {
 		return antigravityCall{err: err}
