@@ -40,7 +40,7 @@ const running = !empty && mode !== "stopped";
 const status = {running, action: running ? "stop" : "start", address: "http://127.0.0.1:8317", error: "", restartRequired: false};
 const prefs = {
   usageEnabled: true, usagePercentMode: "left", usageResetMode: "exact", usageShowExtra: true, usageShowResets: true,
-  autoCheck: true, autoUpdate: true, checkIntervalHours: 24, theme: "system", language: "system",
+  autoCheck: true, autoUpdate: true, updateChannel: "stable", checkIntervalHours: 24, theme: "system", language: "system",
   livestream: mode === "private", soundEnabled: false, sidebarPins: dense ? ["codex", "src0", "claude", "src2"] : [],
 };
 
@@ -81,6 +81,7 @@ export const APISourceDetail = async id => ({
 export const ProviderTemplates = async () => templates;
 export const UpdatePrefStatus = async () => ({
   prefs, platform: "macOS · arm64", lastCheckAt: "", lastCheckResult: "", latestVersion: "",
+  state: "", readyVersion: "", releaseNotes: "", ...window.fixtureUpdate,
 });
 export const BuildInfo = async () => ({version: "1.0.0", revision: ""});
 export const CLIStatus = async () => ({enabled: true, error: ""});

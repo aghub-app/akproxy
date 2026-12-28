@@ -6,7 +6,7 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { Events } from "@wailsio/runtime";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { UpdateDialog } from "@/features/update-dialog";
+import { UpdateCenter } from "@/features/updates";
 import appIcon from "@/assets/images/appicon.png";
 import { api, type Status } from "@/lib/desktop";
 import { fixActionLabel, notifyAppError, runErrorFix } from "@/lib/error-toast";
@@ -93,7 +93,11 @@ function TopNav() {
   );
 }
 
-export const AppLayout: FC = () => {
+export const AppLayout: FC = () => (
+  <UpdateCenter><MainWindow /></UpdateCenter>
+);
+
+function MainWindow() {
   const { t, locale } = usePresentation();
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -233,8 +237,7 @@ export const AppLayout: FC = () => {
             </div>
           </ScrollArea>
         </main>
-        <UpdateDialog />
       </div>
     </DirectoryContext.Provider>
   );
-};
+}

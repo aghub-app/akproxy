@@ -50,6 +50,7 @@ func TestAppPrefsRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	in := DefaultAppPrefs()
 	in.AutoUpdate = false
+	in.UpdateChannel = "rc"
 	in.CheckIntervalHours = 6
 	in.UsagePercentMode = "used"
 	in.UsageResetMode = "exact"
@@ -112,5 +113,16 @@ func TestAppPrefsNormalizeInterval(t *testing.T) {
 	}
 	if got := ReadAppPrefs(root); got.CheckIntervalHours != MaxCheckIntervalHours {
 		t.Fatalf("boundary interval should be kept, got %d", got.CheckIntervalHours)
+	}
+}
+
+func TestUpdateChannelDefaultsAndNormalization(t *testing.T) {
+	if got := DefaultAppPrefs().UpdateChannel; got != "stable" {
+		t.Fatalf("default channel = %q", got)
+	}
+	for raw, want := range map[string]string{"": "stable", "alpha": "stable", "stable": "stable", "rc": "rc"} {
+		if got := NormalizeAppPrefs(AppPrefs{UpdateChannel: raw}).UpdateChannel; got != want {
+			t.Errorf("channel %q normalized to %q, want %q", raw, got, want)
+		}
 	}
 }

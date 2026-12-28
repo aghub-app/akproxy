@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { resolve, join } from "node:path";
 
 const [directory, version, port = "18765", fault] = process.argv.slice(2);
-if (!directory || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Pass an asset directory and MAJOR.MINOR.PATCH version");
+if (!directory || !/^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$/.test(version)) throw new Error("Pass an asset directory and stable or RC version");
 const asset = "akproxy-darwin-universal.zip";
 const file = join(resolve(directory), asset);
 const hash = createHash("sha256");
@@ -19,11 +19,16 @@ function releaseAsset(name) {
   return { name, url, browser_download_url: url };
 }
 const assets = [{ ...releaseAsset(asset), size: statSync(file).size }, releaseAsset("SHA256SUMS")];
+const release = { tag_name: `v${version}`, name: `akproxy ${version}`, body: "Local update smoke test", draft: false, prerelease: version.includes("-rc."), assets };
 createServer((request, response) => {
   console.log(request.method, request.url);
-  if (request.url === "/repos/aghub-app/akproxy/releases/latest") {
+  const path = new URL(request.url, origin).pathname;
+  if (path === "/repos/aghub-app/akproxy/releases") {
     response.setHeader("Content-Type", "application/json");
-    response.end(JSON.stringify({ tag_name: `v${version}`, name: `akproxy ${version}`, body: "Local update smoke test", draft: false, prerelease: false, assets }));
+    response.end(JSON.stringify([release]));
+  } else if (path === "/repos/aghub-app/akproxy/releases/latest" && !release.prerelease) {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify(release));
   } else if (request.url === "/SHA256SUMS") {
     response.end(`${checksum}  ${asset}\n`);
   } else if (request.url === `/${asset}`) {

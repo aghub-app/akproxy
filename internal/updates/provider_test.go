@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,11 +21,13 @@ import (
 
 func TestOfficialUpdaterWithGitHubReleases(t *testing.T) {
 	for _, tc := range []struct {
-		name, tag, checksum, wantError         string
-		status                                 int
-		prerelease, noAsset, noUpdate, corrupt bool
+		name, tag, checksum, wantError             string
+		status                                     int
+		prerelease, noAsset, noUpdate, corrupt, rc bool
 	}{
 		{name: "verified download waits for restart", tag: "v1.1.0"},
+		{name: "verified RC waits for restart", tag: "v1.1.0-rc.1", prerelease: true, rc: true},
+		{name: "corrupt RC", tag: "v1.1.0-rc.1", prerelease: true, rc: true, checksum: strings.Repeat("0", 64), wantError: "digest mismatch"},
 		{name: "current", tag: "v1.0.0", noUpdate: true},
 		{name: "no downgrade", tag: "v0.9.0", noUpdate: true},
 		{name: "prerelease ignored", tag: "v1.1.0-beta.1", prerelease: true, noUpdate: true},
@@ -71,7 +74,7 @@ func TestOfficialUpdaterWithGitHubReleases(t *testing.T) {
 					return
 				}
 				switch r.URL.Path {
-				case "/repos/aghub-app/akproxy/releases/latest":
+				case "/repos/aghub-app/akproxy/releases/latest", "/repos/aghub-app/akproxy/releases":
 					if tc.status != 0 {
 						w.WriteHeader(tc.status)
 						return
@@ -83,7 +86,12 @@ func TestOfficialUpdaterWithGitHubReleases(t *testing.T) {
 					if tc.checksum != "missing" {
 						assets = append(assets, map[string]any{"name": "SHA256SUMS", "url": server.URL + "/sums"})
 					}
-					_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": tc.tag, "prerelease": tc.prerelease, "assets": assets})
+					release := map[string]any{"tag_name": tc.tag, "prerelease": tc.prerelease, "assets": assets}
+					if tc.rc {
+						_ = json.NewEncoder(w).Encode([]any{release})
+					} else {
+						_ = json.NewEncoder(w).Encode(release)
+					}
 				case "/sums":
 					fmt.Fprintf(w, "%s  %s\n", digest, asset)
 				case "/asset":
@@ -97,6 +105,9 @@ func TestOfficialUpdaterWithGitHubReleases(t *testing.T) {
 			provider, err := NewProvider(server.URL)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.rc {
+				provider.SetChannel("rc")
 			}
 			host := &testHost{}
 			u := updater.New(host)
@@ -159,3 +170,75 @@ func (*testHost) OpenWindow(updater.WindowOptions) updater.WindowHandle {
 	panic("headless test opened a window")
 }
 func (h *testHost) Quit() { h.quit = true }
+
+func TestReleaseChannels(t *testing.T) {
+	const asset = "akproxy-darwin-universal.zip"
+	for _, tc := range []struct {
+		name, channel, current string
+		tags                   []string
+		want                   string
+		missing                bool
+	}{
+		{"stable skips RC", "stable", "1.0.0", []string{"v1.2.0-rc.1"}, "", false},
+		{"stable skips mislabeled RC", "stable", "1.0.0", []string{"v1.2.0-rc.1!"}, "", false},
+		{"newer RC", "rc", "1.0.0", []string{"v1.1.0", "v1.2.0-rc.1"}, "1.2.0-rc.1", false},
+		{"numeric RC order", "rc", "1.2.0-rc.2", []string{"v1.2.0-rc.9", "v1.2.0-rc.10"}, "1.2.0-rc.10", false},
+		{"graduate", "rc", "1.2.0-rc.2", []string{"v1.2.0-rc.2", "v1.2.0"}, "1.2.0", false},
+		{"back to stable", "stable", "1.2.0-rc.2", []string{"v1.2.0"}, "1.2.0", false},
+		{"never downgrade", "stable", "1.2.0-rc.2", []string{"v1.1.0"}, "", false},
+		{"no preview of same version", "rc", "1.2.0", []string{"v1.2.0-rc.2"}, "", false},
+		{"other previews and drafts", "rc", "1.0.0", []string{"v2.0.0-alpha.1", "v2.0.0-beta.3", "v2.0.0-rc.0", "v2.0.0-rc.01", "draft:v3.0.0"}, "", false},
+		{"alpha does not mask stable", "rc", "1.0.0", []string{"v2.0.0-alpha.1", "v1.1.0"}, "1.1.0", false},
+		{"stable checksum", "stable", "1.0.0", []string{"v1.1.0"}, "", true},
+		{"RC checksum", "rc", "1.0.0", []string{"v1.2.0-rc.1", "v1.1.0"}, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/sums" {
+					fmt.Fprintf(w, "%s  %s\n", strings.Repeat("a", 64), asset)
+					return
+				}
+				var list []map[string]any
+				for _, value := range tc.tags {
+					tag := strings.TrimSuffix(strings.TrimPrefix(value, "draft:"), "!")
+					assets := []map[string]string{{"name": asset, "url": "http://" + r.Host + "/asset"}}
+					if !tc.missing {
+						assets = append(assets, map[string]string{"name": "SHA256SUMS", "url": "http://" + r.Host + "/sums"})
+					}
+					list = append(list, map[string]any{"tag_name": tag, "draft": strings.HasPrefix(value, "draft:"), "prerelease": strings.Contains(tag, "-") && !strings.HasSuffix(value, "!"), "assets": assets})
+				}
+				switch r.URL.Path {
+				case "/repos/aghub-app/akproxy/releases/latest":
+					_ = json.NewEncoder(w).Encode(list[0])
+				case "/repos/aghub-app/akproxy/releases":
+					_ = json.NewEncoder(w).Encode(list)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			p, err := NewProvider(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.SetChannel("rc")
+			p.SetChannel(tc.channel)
+			if p.Channel() != tc.channel {
+				t.Fatalf("channel = %s", p.Channel())
+			}
+			rel, err := p.Check(context.Background(), updater.CheckRequest{CurrentVersion: tc.current, Platform: "darwin", Arch: "arm64"})
+			if tc.missing {
+				if !errors.Is(err, ErrMissingChecksum) || rel != nil {
+					t.Fatalf("missing checksum: %v %v", rel, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" && rel != nil || tc.want != "" && (rel == nil || rel.Version != tc.want) {
+				t.Fatalf("release = %+v, want %q", rel, tc.want)
+			}
+		})
+	}
+}

@@ -78,6 +78,7 @@ export interface AppError {
  */
 export interface AppPrefs {
     "sidebarPins": string[];
+    "updateChannel": string;
     "autoUpdate": boolean;
     "autoCheck": boolean;
     "checkIntervalHours": number;

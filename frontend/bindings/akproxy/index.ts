@@ -6,6 +6,10 @@ export {
     App
 };
 
+export {
+    UpdateState
+} from "./models.js";
+
 export type {
     BuildInfo,
     UpdatePrefsStatus
