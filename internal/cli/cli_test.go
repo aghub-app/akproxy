@@ -35,7 +35,7 @@ func TestVersionFlag(t *testing.T) {
 func TestCommandSurface(t *testing.T) {
 	paths := desktop.Paths{Root: t.TempDir(), Config: filepath.Join(t.TempDir(), "missing.yaml")}
 	var out bytes.Buffer
-	if err := Execute(&out, paths, nil); err != nil || !strings.Contains(out.String(), "model") || !strings.Contains(out.String(), "claude") || !strings.Contains(out.String(), "codex") || !strings.Contains(out.String(), "opencode") || !strings.Contains(out.String(), "pi") {
+	if err := Execute(&out, paths, nil); err != nil || !strings.Contains(out.String(), "model") || !strings.Contains(out.String(), "usage") || !strings.Contains(out.String(), "claude") || !strings.Contains(out.String(), "codex") || !strings.Contains(out.String(), "opencode") || !strings.Contains(out.String(), "pi") {
 		t.Fatalf("root help: %v %q", err, out.String())
 	}
 	out.Reset()

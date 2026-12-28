@@ -18,6 +18,7 @@ type HomeSnapshot struct {
 	HasCredentials   bool             `json:"hasCredentials"`
 	ClientKeys       []string         `json:"clientKeys"`
 	ClientKeyEntries []ClientKeyEntry `json:"clientKeyEntries"`
+	InstalledAgents  []string         `json:"installedAgents"`
 	Status           Status           `json:"status"`
 }
 
@@ -30,10 +31,15 @@ func (r *Runtime) Home() (HomeSnapshot, error) {
 	if err != nil {
 		return HomeSnapshot{}, err
 	}
+	detectAgents := r.detectAgents
+	if detectAgents == nil {
+		detectAgents = DetectInstalledAgents
+	}
 	out := HomeSnapshot{
 		Status:           status,
 		ClientKeys:       append([]string{}, cfg.APIKeys...),
 		ClientKeyEntries: buildClientKeyEntries(r.paths.Root, cfg.APIKeys),
+		InstalledAgents:  detectAgents(),
 	}
 	for _, provider := range []string{"codex", "grok", "claude", "gemini"} {
 		keys, err := ReadKeys(cfg, provider)

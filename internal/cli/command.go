@@ -35,6 +35,7 @@ func newRoot(stdout io.Writer, paths desktop.Paths) *cobra.Command {
 	root.SetVersionTemplate("{{.Version}}\n")
 	root.AddCommand(
 		modelCommand(stdout, paths),
+		usageCommand(stdout, paths),
 		providerCommand(paths, "claude"),
 		providerCommand(paths, "codex"),
 		providerCommand(paths, "opencode"),

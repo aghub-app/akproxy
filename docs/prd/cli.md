@@ -25,6 +25,7 @@
 - `akproxy claude`、`akproxy codex`、`akproxy opencode`、`akproxy pi` 启动时实时从本机代理拉取 `/v1/models`，把全部可用模型注入各工具原生的模型列表（不修改用户原有的 Claude、Codex、OpenCode 或 Pi 配置文件），并使用第一把客户端密钥启动对应程序；后面的参数原样传过去。本机没有那个程序时失败，不自动安装。
 - 不再要求先运行 `akproxy model`。初始默认模型依次优先采用：用户传入的 `--model`/`-m`、`cli.json` 中已保存且仍在列表中的模型、按工具偏好自动选出的首项（Claude 优先 `claude-*`，Codex 优先 `codex`/`gpt-*`，其余取列表首项）。代理不可达或模型列表为空时报错。
 - `akproxy model` 保留为可选命令：从本机代理读取模型列表，用 gum filter 的实时模糊搜索界面查看或选定默认模型并写入 `cli.json`。取消不改已有选择。服务没在听时失败，不启动代理。
+- `akproxy usage [服务] [--json]`：直接读取应用目录中已保存的订阅凭据（不要求本机代理处于运行状态），并发查询全部十家订阅账号的实时套餐、进度条百分比、重置时间与额外积分（遵循 `app.json` 中的百分比与重置时间显示偏好）；支持按服务名筛选（如 `akproxy usage copilot`）与 `--json` 机器可读输出，不暴露明文 API Key 或令牌。
 
 ## 之后再做
 

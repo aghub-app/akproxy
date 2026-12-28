@@ -43,6 +43,7 @@ type Runtime struct {
 	modelsSync    *modelsDevSync
 	httpClient    *http.Client
 	validateKeyFn func(ctx context.Context, page, apiKey string, catalog CatalogProvider) error
+	detectAgents  func() []string
 
 	emit func(event string, data any)
 }

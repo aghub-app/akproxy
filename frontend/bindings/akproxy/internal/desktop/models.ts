@@ -151,6 +151,7 @@ export interface HomeSnapshot {
     "hasCredentials": boolean;
     "clientKeys": string[] | null;
     "clientKeyEntries": ClientKeyEntry[] | null;
+    "installedAgents": string[] | null;
     "status": Status;
 }
 

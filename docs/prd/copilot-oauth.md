@@ -11,11 +11,11 @@
 - 授权期间可取消；关闭弹窗视为取消，超时上限为 15 分钟（若服务端返回的过期时间更短，以较短者为准）。设备码过期、拒绝授权、网络失败或 Copilot 令牌交换失败时报告错误，不保存不可用账号。成功后关闭弹窗、保存到应用账号目录、刷新账号列表，并把主窗口带到前面。
 - 账号卡片优先展示账号的 GitHub 用户名（`username`），界面不展示 GitHub OAuth 令牌或 Copilot 会话令牌。
 - 重新授权只更新选中的同一个 GitHub Copilot 账号，换号时拒绝保存。
-- 额度与套餐说明：当前锁定的上游 `CLIProxyAPI/v8 v8.1.31` 公开包 `sdk/auth/copilot` 未提供稳定的套餐或额度查询接口（其内部 `AutoMetadata.accountPlan` 未导出，亦无额度窗口接口），因此 GitHub Copilot 账号卡片暂不查询或展示套餐名与会话额度窗口，也不显示「刷新额度」按钮。
+- 额度与套餐：使用已保存的 GitHub OAuth 令牌（`refresh_token`）查询 `https://api.github.com/copilot_internal/user`，展示套餐名（Pro / Pro+ / 免费版 / Business / Enterprise）与月度额度窗口（付费套餐展示高级请求 `premium_interactions`，免费版按 `limited_user_quotas` / `monthly_quotas` 展示 Chat 与代码补全，跳过标记为无限制的窗口；存在超额计费或按量积分时展示已用积分），纳入统一的后台 60 秒轮询与设置 → 通用「额度显示」开关体系。
 
 ## 非目标
 
-不提供 GitHub Copilot API key 编辑表单，不显示 OAuth 令牌或 Copilot 会话令牌，不私自抓取未公开的额度接口，不改变其他提供商的登录流程。
+不提供 GitHub Copilot API key 编辑表单，不显示 OAuth 令牌或 Copilot 会话令牌，不改变其他提供商的登录流程。
 
 ## 验收
 
