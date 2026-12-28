@@ -67,6 +67,24 @@ Apple 侧迟迟不生效时，用 `notarytool history` 的 Correlation Key（`xc
 
 `go test -race ./internal/updates ./internal/ci` 覆盖真实官方 provider/更新器的版本过滤、资产选择、缺失/错误校验和、损坏 ZIP、HTTP 错误及下载后等待重启。`go test ./...` 覆盖其余后端；`wails3 task build` 覆盖绑定、前端和桌面构建。CI YAML 使用 `actionlint .github/workflows/macos-dmg.yml` 检查。
 
+### 可重复的自动化验收
+
+在项目根目录运行。前端构建产物供桌面二进制嵌入。最后一条命令需已登录的 macOS 图形会话、Xcode 命令行工具及项目固定版本的 wails3。
+
+```sh
+export CC=/usr/bin/clang CXX=/usr/bin/clang++
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend run build
+go test -mod=readonly -race -count=1 -v -run '^TestUpdate(Matrix|Retry|Switch|SwitchToPreview)$' .
+node frontend/tests/desktop.mjs --updates
+AKPROXY_UPDATE_SMOKE=1 go test -mod=readonly -timeout=12m -count=1 -v -run '^TestMacUpdateSmoke$' .
+```
+
+- 快速矩阵用回环 HTTP 代理及 GitHub 模拟服务覆盖双通道、三种偏好、四种平台/架构。检查请求、SHA256SUMS、单入口 ZIP 或 tar.gz、暂存内容、提示及重启资格。仅在最终进程替换处拦截。故障与通道切换另测。渲染层用 Playwright 的 Chromium 和 WebKit 检查「稍后」、关于页重启及切换通道，需要先安装对应浏览器。
+- 实包测试将四个版本编译、打包到临时目录，以构建时 Go overlay 隐藏主窗口，隔离初始进程、helper 和重启进程的 HOME，记录真实 `BuildInfo()` 并在就绪后调用 `ApplyUpdate()`。使用独立 bundle ID、临时端口、ad-hoc 签名及本机架构。验证原位替换、PID、应用与 CLI 版本、签名、代理端口、后续普通启动和配置字节。未设置环境变量时常规测试跳过实包替换。
+
+### 手动窗口验收
+
 真实窗口测试使用 `scripts/update-fixture.mjs`，仅监听 `127.0.0.1`，模拟 GitHub Releases API：
 
 ```sh

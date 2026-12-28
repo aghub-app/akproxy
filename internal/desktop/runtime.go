@@ -103,7 +103,10 @@ func (r *Runtime) Status() (Status, error) {
 
 // StartAuto enables automatic proxy lifecycle management and starts the service
 // in the background so users never need to click Start manually.
-func (r *Runtime) StartAuto() {
+func (r *Runtime) StartAuto(version string) {
+	if r.paths.consumeUpdateRestart(version) {
+		return
+	}
 	r.mu.Lock()
 	r.autoManage = true
 	r.mu.Unlock()

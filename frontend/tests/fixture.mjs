@@ -40,7 +40,7 @@ const running = !empty && mode !== "stopped";
 const status = {running, action: running ? "stop" : "start", address: "http://127.0.0.1:8317", error: "", restartRequired: false};
 const prefs = {
   usageEnabled: true, usagePercentMode: "left", usageResetMode: "exact", usageShowExtra: true, usageShowResets: true,
-  autoCheck: true, autoUpdate: true, updateChannel: "stable", checkIntervalHours: 24, theme: "system", language: "system",
+  autoCheck: true, autoUpdate: true, updateChannel: mode === "updates" ? "rc" : "stable", checkIntervalHours: 24, theme: "system", language: "system",
   livestream: mode === "private", soundEnabled: false, sidebarPins: dense ? ["codex", "src0", "claude", "src2"] : [],
 };
 
@@ -83,6 +83,17 @@ export const UpdatePrefStatus = async () => ({
   prefs, platform: "macOS · arm64", lastCheckAt: "", lastCheckResult: "", latestVersion: "",
   state: "", readyVersion: "", releaseNotes: "", ...window.fixtureUpdate,
 });
+export const ApplyUpdate = async () => {
+  if (mode !== "updates" || window.fixtureUpdate?.state !== "ready") blocked();
+  window.fixtureRestart = window.fixtureUpdate.readyVersion;
+};
+export const SaveUpdatePrefs = async next => {
+  if (mode !== "updates") blocked();
+  window.fixtureChannel = next.updateChannel;
+  window.fixtureUpdate = { state: "checking", prefs: next };
+  dispatchEvent(new CustomEvent("updates:prefs"));
+  return UpdatePrefStatus();
+};
 export const BuildInfo = async () => ({version: "1.0.0", revision: ""});
 export const CLIStatus = async () => ({enabled: true, error: ""});
 export const SetPresentation = async () => {};
@@ -101,9 +112,9 @@ function blocked() { throw Error("Unexpected side effect in visual test"); }
 export const Browser = {OpenURL: blocked};
 export {
   blocked as AddCatalogSource, blocked as AddCustomSource, blocked as AddTemplateSource,
-  blocked as ApplyUpdate, blocked as CancelLogin, blocked as CheckUpdates,
+  blocked as CancelLogin, blocked as CheckUpdates,
   blocked as DeleteAPISource, blocked as DeleteAccount, blocked as DownloadPendingUpdate,
   blocked as Login, blocked as ReauthorizeAccount, blocked as RefreshAPISource,
-  blocked as Restart, blocked as SaveService, blocked as SaveUpdatePrefs,
+  blocked as Restart, blocked as SaveService,
   blocked as Start, blocked as Stop,
 };

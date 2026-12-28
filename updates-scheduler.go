@@ -47,7 +47,7 @@ type updateClient interface {
 	State() updater.State
 	Check(context.Context) (*updater.Release, error)
 	DownloadAndInstall(context.Context) error
-	Restart(context.Context) error
+	Restart(context.Context, string) error
 }
 
 // checkMu serializes Wails operations. mu protects short-lived state changes
@@ -129,6 +129,7 @@ const (
 	automaticCheck checkSource = iota
 	manualCheck
 	channelCheck
+	retryDownload
 )
 
 var errUpdateBusy = errors.New("更新正在进行中")
@@ -158,6 +159,10 @@ func (s *updateScheduler) check(ctx context.Context, epoch uint64, source checkS
 		s.mu.Unlock()
 		return nil
 	}
+	var retryVersion string
+	if source == retryDownload && s.pending != nil {
+		retryVersion = s.pending.Version
+	}
 	s.state = UpdateChecking
 	s.pending = nil
 	s.mu.Unlock()
@@ -186,6 +191,9 @@ func (s *updateScheduler) check(ctx context.Context, epoch uint64, source checkS
 	case rel == nil:
 		s.lastResult = "已是最新版本"
 	default:
+		// A retry authorizes the same version. If the feed changed, apply
+		// the usual download preference to the newly selected release.
+		download = download || (source == retryDownload && rel.Version == retryVersion)
 		s.pending = rel
 		s.lastResult = "发现新版本"
 		if !download {
@@ -212,7 +220,13 @@ func (s *updateScheduler) DownloadPendingUpdate() error {
 	defer s.checkMu.Unlock()
 	s.mu.Lock()
 	epoch := s.channelEpoch
+	retry := s.state == UpdateDownloadFailed && s.pending != nil
 	s.mu.Unlock()
+	if retry {
+		// Wails caches the URL and digest from Check. Refresh both when a
+		// publisher has repaired a broken archive or checksum sidecar.
+		return s.check(context.Background(), epoch, retryDownload)
+	}
 	return s.download(context.Background(), epoch, false)
 }
 
@@ -262,9 +276,10 @@ func (s *updateScheduler) ApplyUpdate(ctx context.Context) error {
 		s.mu.Unlock()
 		return updater.ErrNotReady
 	}
+	target := s.ready.Version
 	s.restarting = true
 	s.mu.Unlock()
-	if err := s.updater.Restart(ctx); err != nil {
+	if err := s.updater.Restart(ctx, target); err != nil {
 		s.mu.Lock()
 		s.restarting = false
 		s.state = UpdateRestartFailed

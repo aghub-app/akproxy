@@ -58,7 +58,7 @@ func (f *fakeUpdateClient) DownloadAndInstall(context.Context) error {
 	return nil
 }
 
-func (f *fakeUpdateClient) Restart(context.Context) error {
+func (f *fakeUpdateClient) Restart(context.Context, string) error {
 	f.restarts++
 	return f.restartErr
 }
@@ -390,5 +390,15 @@ func TestFailedChannelSaveKeepsReadyRelease(t *testing.T) {
 	got, err := s.Save(prefs)
 	if err == nil || channel != "stable" || got.Prefs.UpdateChannel != "stable" || got.ReadyVersion != "1.1.0" || client.checks != 0 {
 		t.Fatalf("failed save changed active release: %+v, %v", got, err)
+	}
+}
+
+func TestRetryDoesNotAuthorizeAnotherVersion(t *testing.T) {
+	first := &updater.Release{Version: "1.1.0"}
+	next := &updater.Release{Version: "1.2.0"}
+	client := &fakeUpdateClient{release: next}
+	s := &updateScheduler{updater: client, emit: func(string, any) {}, state: UpdateDownloadFailed, pending: first}
+	if err := s.DownloadPendingUpdate(); err != nil || s.Status().State != UpdateAvailable || s.Status().LatestVersion != next.Version || client.downloads != 0 {
+		t.Fatalf("retry should offer changed release: %+v, %v", s.Status(), err)
 	}
 }
