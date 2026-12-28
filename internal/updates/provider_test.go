@@ -19,6 +19,14 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
 
+type markedTransport struct{ http.RoundTripper }
+
+func (m markedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("X-Test-Outbound", "true")
+	return m.RoundTripper.RoundTrip(req)
+}
+
 func TestOfficialUpdaterWithGitHubReleases(t *testing.T) {
 	for _, tc := range []struct {
 		name, tag, checksum, wantError             string
@@ -26,7 +34,7 @@ func TestOfficialUpdaterWithGitHubReleases(t *testing.T) {
 		prerelease, noAsset, noUpdate, corrupt, rc bool
 	}{
 		{name: "verified download waits for restart", tag: "v1.1.0"},
-		{name: "verified RC waits for restart", tag: "v1.1.0-rc.1", prerelease: true, rc: true},
+		{name: "verified RC uses outbound transport and waits for restart", tag: "v1.1.0-rc.1", prerelease: true, rc: true},
 		{name: "corrupt RC", tag: "v1.1.0-rc.1", prerelease: true, rc: true, checksum: strings.Repeat("0", 64), wantError: "digest mismatch"},
 		{name: "current", tag: "v1.0.0", noUpdate: true},
 		{name: "no downgrade", tag: "v0.9.0", noUpdate: true},
@@ -68,6 +76,9 @@ func TestOfficialUpdaterWithGitHubReleases(t *testing.T) {
 			downloads := 0
 			var server *httptest.Server
 			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("X-Test-Outbound") != "true" {
+					t.Errorf("%s bypassed the injected outbound transport", r.URL.Path)
+				}
 				if (r.URL.Path == "/sums" || r.URL.Path == "/asset") && r.Header.Get("Accept") != "application/octet-stream" {
 					t.Errorf("expected binary asset request for %s", r.URL.Path)
 					http.Error(w, "expected binary download", http.StatusNotAcceptable)
@@ -102,7 +113,9 @@ func TestOfficialUpdaterWithGitHubReleases(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			provider, err := NewProvider(server.URL)
+			client := server.Client()
+			client.Transport = markedTransport{client.Transport}
+			provider, err := NewProvider(server.URL, client)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -217,7 +230,7 @@ func TestReleaseChannels(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			p, err := NewProvider(server.URL)
+			p, err := NewProvider(server.URL, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

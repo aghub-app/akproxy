@@ -58,7 +58,7 @@ func NewRuntime(emit func(event string, data any)) (*Runtime, error) {
 	if emit == nil {
 		emit = func(string, any) {}
 	}
-	catalog := NewModelsCatalog(filepath.Join(paths.Root, modelsCatalogCacheFilename))
+	catalog := paths.newModelsCatalog(filepath.Join(paths.Root, modelsCatalogCacheFilename))
 	modelsSync := newModelsDevSync(cliproxy.GlobalModelRegistry(), catalog)
 	catalog.OnRefresh(func(ModelsCatalogCache) {
 		modelsSync.SyncAll()

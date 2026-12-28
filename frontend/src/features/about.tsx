@@ -4,7 +4,7 @@ import { Browser } from "@wailsio/runtime";
 import type { FC, MouseEvent } from "react";
 import { ReadStatus } from "@/components/page";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldItem, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import appIcon from "@/assets/images/appicon.png";
@@ -147,8 +147,12 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
                 }
               }}
             >
-              <FieldItem><SegmentedControlItem value="stable">{t("正式版")}</SegmentedControlItem></FieldItem>
-              <FieldItem><SegmentedControlItem value="rc">{t("预览版 (RC)")}</SegmentedControlItem></FieldItem>
+              <SegmentedControlItem value="stable" aria-labelledby="update-channel-stable">
+                <span id="update-channel-stable">{t("正式版")}</span>
+              </SegmentedControlItem>
+              <SegmentedControlItem value="rc" aria-labelledby="update-channel-rc">
+                <span id="update-channel-rc">{t("预览版 (RC)")}</span>
+              </SegmentedControlItem>
             </SegmentedControl>
           </div>
         </Field>

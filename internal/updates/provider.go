@@ -22,19 +22,25 @@ type Provider struct {
 	preview          atomic.Bool
 }
 
-func NewProvider(baseURL string) (*Provider, error) {
+func NewProvider(baseURL string, client *http.Client) (*Provider, error) {
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Minute}
+	}
 	cfg := github.Config{
 		Repository: "aghub-app/akproxy", ChecksumAsset: "SHA256SUMS",
 		BaseURL:      baseURL,
 		AssetMatcher: MatchAsset,
-		HTTPClient:   &http.Client{Timeout: 30 * time.Minute},
+		HTTPClient:   client,
 	}
 	stable, err := github.New(cfg)
 	if err != nil {
 		return nil, err
 	}
+	// Keep the caller's redirect, cookie and timeout policies on both channels.
+	rcClient := *client
+	rcClient.Transport = releaseListTransport{base: client.Transport}
 	cfg.Prerelease = true
-	cfg.HTTPClient = &http.Client{Timeout: cfg.HTTPClient.Timeout, Transport: releaseListTransport{}}
+	cfg.HTTPClient = &rcClient
 	rc, err := github.New(cfg)
 	if err != nil {
 		return nil, err

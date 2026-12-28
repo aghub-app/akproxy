@@ -22,8 +22,8 @@ func (copilotSubscription) Spec() Spec {
 }
 
 func (copilotSubscription) DeviceEvent() string { return "login:copilot-code" }
-func (copilotSubscription) DeviceAuth(emit Emit) auth.Authenticator {
-	return copilotAuthenticator{emit: emit}
+func (copilotSubscription) DeviceAuth(emit Emit, client *http.Client) auth.Authenticator {
+	return copilotAuthenticator{emit: emit, client: client}
 }
 
 const (

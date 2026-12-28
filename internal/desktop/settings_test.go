@@ -40,6 +40,7 @@ remote-management:
 	disablePanel := cfg.RemoteManagement.DisableControlPanel
 	err := ApplyService(cfg, ServiceSettings{
 		ListenMode:      listenLocal,
+		ProxyMode:       proxySystem,
 		Port:            9000,
 		ClientAPIKeys:   []string{"sk-a"},
 		RoutingStrategy: strategyFillFirst,
@@ -71,6 +72,7 @@ remote-management:
 
 	err = ApplyService(cfg, ServiceSettings{
 		ListenMode:      listenLocal,
+		ProxyMode:       proxySystem,
 		Port:            9000,
 		RoutingStrategy: strategyRoundRobin,
 	}, "/tmp/akproxy-auths")
@@ -185,4 +187,38 @@ func mustParse(t *testing.T, body string) *config.Config {
 		t.Fatal(err)
 	}
 	return cfg
+}
+
+func TestServiceProxyModeRoundTrip(t *testing.T) {
+	cfg := mustParse(t, defaultConfig("/auth", "client"))
+	service := ReadService(cfg)
+	if service.ProxyMode != "system" || service.ProxyURL != "" || ReadService(nil).ProxyMode != "system" {
+		t.Fatal("initial settings must follow the system")
+	}
+
+	for _, raw := range []string{"http://127.0.0.1:7890", "https://proxy.test/", "socks5://user:pass@proxy.test:1080", "socks5h://[::1]:1080"} {
+		service.ProxyMode, service.ProxyURL = "custom", "  "+raw+" "
+		if err := ApplyService(cfg, service, "/auth"); err != nil {
+			t.Fatal(err)
+		}
+		if got := ReadService(cfg); got.ProxyMode != "custom" || got.ProxyURL != raw {
+			t.Fatalf("custom setting = %q, %q", got.ProxyMode, got.ProxyURL)
+		}
+	}
+	previous := cfg.ProxyURL
+	for _, invalid := range []string{"", " ", "proxy.test:7890", "http://", "http:///host", "https://:443", "ftp://example.test",
+		"http://a b", "socks5://example.test:0", "http://proxy:65536", "http://proxy:", "http://proxy/path"} {
+		service.ProxyURL = invalid
+		if err := ApplyService(cfg, service, "/auth"); err == nil || ClassifyError(err).Code != ErrCodeInvalidProxyURL || cfg.ProxyURL != previous {
+			t.Fatalf("invalid custom proxy %q: %v", invalid, err)
+		}
+	}
+	service.ProxyMode = "invalid"
+	if err := ApplyService(cfg, service, "/auth"); err == nil || cfg.ProxyURL != previous {
+		t.Fatal("unknown mode accepted")
+	}
+	service.ProxyMode = "system"
+	if err := ApplyService(cfg, service, "/auth"); err != nil || cfg.ProxyURL != "" || ReadService(cfg).ProxyMode != "system" {
+		t.Fatalf("return to system: %v", err)
+	}
 }

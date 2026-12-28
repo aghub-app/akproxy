@@ -5,6 +5,7 @@ import type {
 } from "../../bindings/akproxy/internal/desktop/models";
 import { currentLocale, type Locale } from "@/lib/i18n";
 import { formatAppError, type AppErrorPayload } from "@/lib/errors";
+import { normalizeService } from "./service-settings";
 import { groupSources } from "./navigation";
 
 export type {
@@ -14,8 +15,9 @@ export type {
 export { UpdateState, type BuildInfo, type UpdatePrefsStatus } from "../../bindings/akproxy/models";
 export type AppError = AppErrorPayload;
 
-export type ServiceSettings = Omit<WireServiceSettings, "listenMode" | "clientApiKeys" | "clientKeyEntries"> & {
+export type ServiceSettings = Omit<WireServiceSettings, "listenMode" | "proxyMode" | "clientApiKeys" | "clientKeyEntries"> & {
   listenMode: "local" | "all" | "custom";
+  proxyMode: "system" | "custom";
   clientApiKeys: string[];
   clientKeyEntries: ClientKeyEntry[];
 };
@@ -93,23 +95,3 @@ export const api = {
   setPresentation: (language: "zh-CN" | "en", dark: boolean) => app.SetPresentation(language, dark),
   downloadPendingUpdate: () => app.DownloadPendingUpdate(),
 };
-
-function normalizeService(input: WireServiceSettings): ServiceSettings {
-  const keys = input.clientApiKeys ?? [];
-  const entries = (input.clientKeyEntries && input.clientKeyEntries.length > 0)
-    ? input.clientKeyEntries.map((item) => ({
-        key: item.key ?? "",
-        label: item.label ?? "",
-        createdAt: item.createdAt ?? "",
-      }))
-    : keys.map((key) => ({ key, label: "", createdAt: "" }));
-  return {
-    ...input,
-    listenMode: input.listenMode === "all" || input.listenMode === "custom" ? input.listenMode : "local",
-    customHost: input.customHost ?? "",
-    clientApiKeys: keys,
-    clientKeyEntries: entries,
-    proxyUrl: input.proxyUrl ?? "",
-    routingStrategy: input.routingStrategy || "round-robin",
-  };
-}

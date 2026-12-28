@@ -26,10 +26,16 @@ func acceptsRelease(channel, tag, kind string) bool {
 // Wails 3.2 takes the first non-draft entry, even if a newer stable
 // release follows an RC, or a beta hides both. Narrow only the list
 // response. Wails still resolves the asset, checksums and current version.
-type releaseListTransport struct{}
+type releaseListTransport struct {
+	base http.RoundTripper
+}
 
-func (releaseListTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := http.DefaultTransport.RoundTrip(req)
+func (t releaseListTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	resp, err := base.RoundTrip(req)
 	if err != nil || resp.StatusCode != http.StatusOK || !strings.HasSuffix(req.URL.Path, "/releases") {
 		return resp, err
 	}

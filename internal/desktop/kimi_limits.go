@@ -22,8 +22,8 @@ func (kimiSubscription) Spec() Spec {
 }
 
 func (kimiSubscription) BrowserRoutes() []BrowserRoute {
-	return []BrowserRoute{{LoginID: "kimi", Provider: "kimi", Authenticator: auth.NewKimiAuthenticator()},
-		{LoginID: "kimi-ai", Provider: "kimi-ai", LegacyProviders: []string{"kimi.ai"}, Authenticator: auth.NewKimiAIAuthenticator()}}
+	return []BrowserRoute{{LoginID: "kimi", Provider: "kimi", TokenHost: "auth.kimi.com", Authenticator: auth.NewKimiAuthenticator()},
+		{LoginID: "kimi-ai", Provider: "kimi-ai", LegacyProviders: []string{"kimi.ai"}, TokenHost: "auth.kimi.ai", Authenticator: auth.NewKimiAIAuthenticator()}}
 }
 
 func (kimiSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {

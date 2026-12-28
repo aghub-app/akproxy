@@ -26,7 +26,7 @@ func (codexSubscription) Spec() Spec {
 
 func (codexSubscription) BrowserRoutes() []BrowserRoute {
 	return []BrowserRoute{{
-		LoginID: codexProviderName, Provider: codexProviderName, Authenticator: auth.NewCodexAuthenticator(),
+		LoginID: codexProviderName, Provider: codexProviderName, TokenHost: "auth.openai.com", Authenticator: auth.NewCodexAuthenticator(),
 		CallbackPort: 1455, CallbackPath: "/auth/callback",
 	}}
 }

@@ -26,7 +26,7 @@
 
 - `frontend/src/features/` 下的 `api-sources.tsx`、`subscriptions.tsx`、`pages.tsx` 负责页面编排。来源选择器、手动表单与卡片放在 `sources/`，订阅卡片、添加流程、设备码和登录会话放在 `subscriptions/`，服务、密钥与通用设置放在 `settings/`。来源弹窗的草稿随页面保留，服务与密钥共用同一份设置和串行保存队列。
 - 两类卡片共用 `card-actions.tsx` 的操作和 `model-list.tsx` 的详情模型区。保留卡片标识、焦点、转场节点和音效标记，拆分组件不增加布局容器。`frontend/tests/taste.mjs` 递归检查子目录中的组件。
-- `frontend/src/lib/desktop.ts` 对外沿用原有类型名，直接复用 Wails 生成的模型。桥接边界校验监听模式和服务动作，将可空密钥列表归一为空数组，再向页面提供收窄后的类型。
+- `frontend/src/lib/desktop.ts` 对外沿用原有类型名，直接复用 Wails 生成的模型。桥接边界校验监听模式、出站代理模式和服务动作，将可空密钥列表归一为空数组，再向页面提供收窄后的类型。
 
 ## 桌面样式的维护边界
 

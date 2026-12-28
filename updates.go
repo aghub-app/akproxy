@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"runtime"
+	"time"
 
 	"akproxy/internal/desktop"
 	"akproxy/internal/updates"
@@ -48,7 +49,11 @@ func platformLabel() string {
 }
 
 func configureUpdates(app *application.App) error {
-	p, err := updates.NewProvider(updateAPIBase)
+	paths, err := desktop.Resolve()
+	if err != nil {
+		return err
+	}
+	p, err := updates.NewProvider(updateAPIBase, paths.OutboundClient(30*time.Minute))
 	if err != nil {
 		return err
 	}
