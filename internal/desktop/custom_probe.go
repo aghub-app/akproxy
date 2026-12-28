@@ -242,18 +242,14 @@ func probeEndpointInternal(ctx context.Context, client *http.Client, apiKey, raw
 	)
 
 	for i, candidate := range norm.OpenAICandidates {
-		wg.Add(1)
-		go func(idx int, base string) {
-			defer wg.Done()
-			openAIResults[idx] = probeOpenAIModels(probeCtx, client, base, apiKey)
-		}(i, candidate)
+		wg.Go(func() {
+			openAIResults[i] = probeOpenAIModels(probeCtx, client, candidate, apiKey)
+		})
 	}
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		anthropicRes = probeAnthropicModels(probeCtx, client, norm.AnthropicBase, apiKey)
-	}()
+	})
 
 	wg.Wait()
 

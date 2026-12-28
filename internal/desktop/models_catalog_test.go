@@ -2,12 +2,15 @@ package desktop
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -308,4 +311,48 @@ func TestModelsCatalogTemplatesFilteringOrderingAndCacheUpgrade(t *testing.T) {
 	if templates[5].KeyPlaceholder != "sk-..." {
 		t.Fatalf("expected fallback placeholder sk-..., got %q", templates[5].KeyPlaceholder)
 	}
+}
+
+func TestModelsCatalogRefreshSharesDownloadAcrossCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		catalog := NewModelsCatalog("")
+		defer catalog.Stop()
+		var hits, notifications atomic.Int32
+		release := make(chan struct{})
+		catalog.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			hits.Add(1)
+			select {
+			case <-release:
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(sampleModelsDevJSON))}, nil
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		})
+		catalog.OnRefresh(func(ModelsCatalogCache) { notifications.Add(1) })
+
+		ctx, cancel := context.WithCancel(t.Context())
+		first := make(chan error, 1)
+		go func() {
+			_, err := catalog.Refresh(ctx)
+			first <- err
+		}()
+		synctest.Wait() // The first caller has started the HTTP request.
+
+		var cache ModelsCatalogCache
+		var err error
+		go func() { cache, err = catalog.Refresh(t.Context()) }()
+		synctest.Wait() // Both callers are waiting for the response.
+		cancel()
+		if got := <-first; got != context.Canceled {
+			t.Fatalf("canceled caller returned %v", got)
+		}
+		close(release)
+		synctest.Wait()
+		if err != nil || len(cache.Providers[pageOpenCodeGo].Models) != 3 {
+			t.Fatalf("second caller did not receive the catalog: %v", err)
+		}
+		if hits.Load() != 1 || notifications.Load() != 1 {
+			t.Fatalf("downloads = %d, notifications = %d, want 1 each", hits.Load(), notifications.Load())
+		}
+	})
 }

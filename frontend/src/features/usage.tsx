@@ -1,4 +1,4 @@
-import type { FC, ReactNode } from "react";
+import type { FC } from "react";
 import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { windowPace } from "@/features/usage-pace";
@@ -158,9 +158,3 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
     </div>
   );
 };
-
-export const Badge: FC<{ children: ReactNode }> = ({ children }) => (
-  <span className="caption soft ms-auto max-w-1/2 shrink-0 wrap-anywhere">
-    {children}
-  </span>
-);
