@@ -1,18 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence } from "motion/react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { AnimatedField } from "@/components/animated-field";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverPopup } from "@/components/ui/popover";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { TabsPanel } from "@/components/ui/tabs";
 import { addSilentToast, toastManager } from "@/components/ui/toast";
-import { api, type ServiceSettings } from "@/lib/desktop";
+import { api, errorText, type ServiceSettings } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
-import { validProxyURL } from "@/lib/service-settings";
+import { validListenHost, validProxyURL } from "@/lib/service-settings";
 import { usePresentation } from "@/presentation";
 
 const strategies = [
@@ -44,7 +43,11 @@ export function useServiceSettings(initial: ServiceSettings) {
   const timer = useRef<number | null>(null);
   const writes = useRef(Promise.resolve());
 
-  function write(snapshot: ServiceSettings, onSaved?: () => void) {
+  function write(
+    snapshot: ServiceSettings,
+    onSaved?: () => void,
+    onError?: (error: unknown) => void,
+  ) {
     if (!canPersistService(snapshot)) {
       return;
     }
@@ -71,7 +74,13 @@ export function useServiceSettings(initial: ServiceSettings) {
         }
         onSaved?.();
       })
-      .catch((error: unknown) => notifyAppError(error, { client }));
+      .catch((error: unknown) => {
+        if (onError) {
+          onError(error);
+        } else {
+          notifyAppError(error, { client });
+        }
+      });
   }
 
   useEffect(() => () => {
@@ -82,7 +91,12 @@ export function useServiceSettings(initial: ServiceSettings) {
     }
   }, []);
 
-  function edit(patch: Partial<ServiceSettings>, immediate = false, onSaved?: () => void) {
+  function edit(
+    patch: Partial<ServiceSettings>,
+    immediate = false,
+    onSaved?: () => void,
+    onError?: (error: unknown) => void,
+  ) {
     const next = { ...latest.current, ...patch };
     if (patch.clientApiKeys && !next.clientApiKeys.some((key) => key.trim() !== "")) {
       toastManager.add({ title: t("至少保留一把客户端密钥"), type: "error" });
@@ -95,7 +109,7 @@ export function useServiceSettings(initial: ServiceSettings) {
       timer.current = null;
     }
     if (immediate) {
-      write(next, onSaved);
+      write(next, onSaved, onError);
       return writes.current;
     }
     timer.current = window.setTimeout(() => {
@@ -112,139 +126,168 @@ type ServiceFormProps = {
   active: boolean;
 };
 
-// An expanded draft belongs to this row. Only the explicit submit reaches
-// the shared write queue, so editing another setting cannot commit a draft.
+// A custom address is edited in a compact Popover anchored to the control.
+// Only an explicit submit reaches the shared write queue.
 function AddressField({ kind, settings: { form, edit }, active }: ServiceFormProps & {
   kind: "listen" | "proxy";
 }) {
-  const { t } = usePresentation();
+  const { t, locale } = usePresentation();
   const proxy = kind === "proxy";
   const label = t(proxy ? "出站代理" : "监听范围");
+  const title = t(proxy ? "自定义代理地址" : "自定义监听地址");
   const savedMode = proxy ? form.proxyMode : form.listenMode;
   const savedValue = proxy ? form.proxyUrl : form.customHost;
-  const [draft, setDraft] = useState<string | null>(null);
+  const controlRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(savedValue);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const mode = draft === null ? savedMode : "custom";
-  const value = draft ?? savedValue;
-  const unchanged = savedMode === "custom" && value.trim() === savedValue.trim();
+  const mode = open ? "custom" : savedMode;
+  const unchanged = savedMode === "custom" && draft.trim() === savedValue.trim();
 
-  function discardDraft() {
-    setDraft(null);
+  function openPopover() {
+    setDraft(savedValue);
+    setError("");
+    setOpen(true);
+  }
+
+  function closePopover() {
+    setOpen(false);
     setError("");
   }
 
   useEffect(() => {
-    if (!active) discardDraft();
+    if (!active) closePopover();
   }, [active]);
 
   function selectMode(next: unknown) {
     if (next === "custom") {
-      setDraft(savedValue);
-      setError("");
+      openPopover();
     } else if (proxy && next === "system") {
-      discardDraft();
+      closePopover();
       edit({ proxyMode: "system", proxyUrl: "" }, true);
     } else if (!proxy && (next === "local" || next === "all")) {
-      discardDraft();
+      closePopover();
       edit({ listenMode: next }, true);
     }
   }
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const trimmed = value.trim();
+    const trimmed = draft.trim();
     if (!trimmed) {
-      setError(proxy ? "请填写出站代理地址" : "请填写自定义监听地址");
+      setError(t(proxy ? "请填写出站代理地址" : "请填写自定义监听地址"));
       return;
     }
     if (proxy && !validProxyURL(trimmed)) {
-      setError("请填写有效的 HTTP、HTTPS、SOCKS5 或 SOCKS5H 代理地址");
+      setError(t("请填写有效的 HTTP、HTTPS、SOCKS5 或 SOCKS5H 代理地址"));
+      return;
+    }
+    if (!proxy && !validListenHost(trimmed)) {
+      setError(t("请填写有效的 IP 或主机名（不含端口）"));
       return;
     }
     const patch: Partial<ServiceSettings> = proxy
       ? { proxyMode: "custom", proxyUrl: trimmed }
       : { listenMode: "custom", customHost: trimmed };
-    if (saving || unchanged || !canPersistService({ ...form, ...patch })) return;
+    if (saving || unchanged) return;
+    if (!canPersistService({ ...form, ...patch })) {
+      setError(t("请先填写 1 到 65535 之间的端口"));
+      return;
+    }
     setDraft(trimmed);
     setSaving(true);
-    void edit(patch, true, () => {
-      discardDraft();
-      addSilentToast({ title: t("已保存"), type: "success" });
-    })?.finally(() => setSaving(false));
+    void edit(
+      patch,
+      true,
+      () => {
+        closePopover();
+        addSilentToast({ title: t("已保存"), type: "success" });
+      },
+      (err) => {
+        setError(errorText(err, locale));
+      },
+    )?.finally(() => setSaving(false));
   }
 
+  const description = !proxy && mode === "all"
+    ? t("同一网络上的其他设备也能连接。")
+    : savedMode === "custom" && savedValue
+      ? savedValue
+      : null;
+
   return (
-    <Field
-      className="setting-row-column items-stretch"
-      onBlur={(event) => {
-        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-        if (!saving && savedMode !== "custom" && (!value.trim() || value.trim() === savedValue.trim())) {
-          discardDraft();
-        }
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && draft !== null && !saving) {
-          event.preventDefault();
-          discardDraft();
-        }
-      }}
-    >
-      <div className="setting-row-main">
-        <div className="setting-row-copy">
-          <FieldLabel>{label}</FieldLabel>
-          {mode === "all" ? (
-            <FieldDescription>{t("同一网络上的其他设备也能连接。")}</FieldDescription>
-          ) : null}
-        </div>
-        <div className="setting-row-control">
-          <SegmentedControl size="sm" aria-label={label} value={mode} onValueChange={selectMode}>
-            {proxy ? (
-              <SegmentedControlItem value="system">{t("跟随系统")}</SegmentedControlItem>
-            ) : (
-              <>
-                <SegmentedControlItem value="local">{t("仅本机")}</SegmentedControlItem>
-                <SegmentedControlItem value="all">{t("全部接口")}</SegmentedControlItem>
-              </>
-            )}
-            <SegmentedControlItem value="custom">{t("自定义")}</SegmentedControlItem>
-          </SegmentedControl>
-        </div>
+    <Field className="setting-row">
+      <div className="setting-row-copy">
+        <FieldLabel>{label}</FieldLabel>
+        {description ? (
+          <FieldDescription className={savedMode === "custom" && savedValue && !(!proxy && mode === "all") ? "font-mono" : undefined}>
+            {description}
+          </FieldDescription>
+        ) : null}
       </div>
-      <AnimatePresence initial={false}>
-        {mode === "custom" ? (
-          <AnimatedField key={kind}>
-            {(present) => (
-              <form className="flex flex-col gap-1.5 pt-2.5" onSubmit={submit}>
-                <div className="flex items-center gap-2">
+      <div className="setting-row-control" ref={controlRef}>
+        <SegmentedControl size="sm" aria-label={label} value={mode} onValueChange={selectMode}>
+          {proxy ? (
+            <SegmentedControlItem value="system">{t("跟随系统")}</SegmentedControlItem>
+          ) : (
+            <>
+              <SegmentedControlItem value="local">{t("仅本机")}</SegmentedControlItem>
+              <SegmentedControlItem value="all">{t("全部接口")}</SegmentedControlItem>
+            </>
+          )}
+          <SegmentedControlItem
+            value="custom"
+            onClick={() => {
+              if (savedMode === "custom" && !open) {
+                openPopover();
+              }
+            }}
+          >
+            {t("自定义")}
+          </SegmentedControlItem>
+        </SegmentedControl>
+        <Popover
+          open={open}
+          onOpenChange={(next) => {
+            if (!next && !saving) {
+              closePopover();
+            }
+          }}
+        >
+          <PopoverPopup align="end" sideOffset={8} flush anchor={controlRef} className="w-80">
+            <form onSubmit={submit}>
+              <div className="flex flex-col gap-3 p-4">
+                <div className="field-label">{title}</div>
+                <Field invalid={!!error}>
                   <Input
-                    autoFocus={savedMode !== "custom"}
-                    className="min-w-0 flex-1"
-                    value={value}
+                    autoFocus
+                    size="sm"
+                    value={draft}
                     placeholder={proxy ? "http://127.0.0.1:7890" : "192.168.1.8"}
-                    aria-label={t(proxy ? "自定义代理地址" : "自定义地址")}
+                    aria-label={title}
                     aria-invalid={!!error || undefined}
-                    disabled={!present || saving}
+                    disabled={saving}
                     onChange={(event) => {
                       setDraft(event.target.value);
-                      setError("");
+                      if (error) setError("");
                     }}
                   />
-                  <Button
-                    type="submit"
-                    disabled={!present || unchanged}
-                    loading={saving}
-                    onMouseDown={(event) => event.preventDefault()}
-                  >
-                    {t("保存")}
-                  </Button>
-                </div>
-                {error ? <p role="alert" className="caption text-destructive-foreground">{t(error)}</p> : null}
-              </form>
-            )}
-          </AnimatedField>
-        ) : null}
-      </AnimatePresence>
+                  {error ? <p role="alert" className="caption text-destructive-foreground">{error}</p> : null}
+                </Field>
+              </div>
+              <div className="popover-actions-sm">
+                <Button type="button" size="sm" variant="outline" disabled={saving} onClick={closePopover}>
+                  {t("取消")}
+                </Button>
+                <Button type="submit" size="sm" disabled={unchanged} loading={saving}>
+                  {t("保存")}
+                </Button>
+              </div>
+            </form>
+          </PopoverPopup>
+        </Popover>
+      </div>
     </Field>
   );
 }

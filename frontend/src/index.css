@@ -930,6 +930,7 @@ body {
   .dialog-actions { @apply flex flex-col-reverse gap-2 px-6 sm:flex-row sm:justify-end sm:rounded-b-[calc(var(--radius-2xl)-1px)]; }
   .dialog-actions-default { @apply border-t bg-muted/72 py-4; }
   .popover-actions { @apply flex items-center justify-end gap-2 rounded-b-[calc(var(--radius-xl)-1px)] border-t bg-muted/72 px-5 py-3; }
+  .popover-actions-sm { @apply flex items-center justify-end gap-2 rounded-b-[calc(var(--radius-xl)-1px)] border-t bg-muted/72 px-4 py-2.5; }
 
   /* System tray attached popover */
   .tray-shell {
@@ -1019,7 +1020,10 @@ body {
   .field-control:has(input:focus-visible), [data-slot="number-field-group"]:focus-within {
     border-color: var(--taste-soft);
   }
-  .field-control:is([aria-invalid="true"], :has(input[aria-invalid="true"])) { border-color: var(--destructive); }
+  .field-control:is([aria-invalid="true"], :has(input[aria-invalid="true"]), :has(input[data-invalid])):is(:hover, :focus-within, *) {
+    border-color: var(--destructive);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--destructive) 16%, transparent);
+  }
   .field-control:has(input:disabled), .field-control[data-disabled] { opacity: .5; pointer-events: none; }
   .field-compact { min-height: var(--taste-compact); padding-inline: 9px; }
   .field-large { min-height: 36px; }
