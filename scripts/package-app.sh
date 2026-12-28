@@ -12,8 +12,12 @@ cp build/bin/akproxy-cli "$app/Contents/MacOS/akproxy-cli"
 cp build/bin/iconfile.icns "$app/Contents/Resources/iconfile.icns"
 cp build/darwin/Info.plist "$app/Contents/Info.plist"
 if [[ "${1:-dev}" != dev ]]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $1" "$app/Contents/Info.plist"
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $1" "$app/Contents/Info.plist"
+  # The executable and CLI keep the full SemVer. Apple uses a numeric
+  # marketing version and a separate build number for each release run.
+  short_version="${1%-rc.*}"
+  build_version="${GITHUB_RUN_NUMBER:-$short_version}"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_version" "$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $short_version" "$app/Contents/Info.plist"
 fi
 # Sealing the app does not sign nested executables, and a lipo-merged CLI has
 # no signature at all.

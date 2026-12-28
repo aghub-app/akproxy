@@ -11,12 +11,33 @@ export interface BuildInfo {
 }
 
 /**
- * UpdatePrefsStatus is what the 关于 tab shows for update preferences.
+ * UpdatePrefsStatus is the main window's snapshot, including events that
+ * happened before its WebView loaded.
  */
 export interface UpdatePrefsStatus {
     "prefs": desktop$0.AppPrefs;
     "lastCheckAt": string;
     "lastCheckResult": string;
     "latestVersion": string;
+    "readyVersion": string;
+    "releaseNotes": string;
+    "state": UpdateState;
     "platform": string;
 }
+
+export enum UpdateState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    UpdateIdle = "",
+    UpdateChecking = "checking",
+    UpdateAvailable = "available",
+    UpdateSilent = "silent",
+    UpdateDownloading = "downloading",
+    UpdateReady = "ready",
+    UpdateCheckFailed = "check-failed",
+    UpdateDownloadFailed = "download-failed",
+    UpdateRestartFailed = "restart-failed",
+};

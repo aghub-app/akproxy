@@ -317,14 +317,18 @@ async function check(browser, locale, colorScheme) {
   });
   await scene("settings", "one", "settings", ".field-label", async () => {
     const tabs = find("[role=tab]");
-    assert.equal(await tabs.count(),7);
+    assert.equal(await tabs.count(),4);
     for (const tab of await tabs.all()) {
       await tab.click();
       await find("[role=tabpanel]:visible:not([inert])").waitFor();
       await geometry();
     }
-    await page.evaluate(() => dispatchEvent(new CustomEvent("updates:new-release",{detail:{version:"2.0.0"}})));
-    await find("[role=dialog]").waitFor();
+    await page.evaluate(() => {
+      window.fixtureUpdate = { state: "available", latestVersion: "2.0.0" };
+      dispatchEvent(new CustomEvent("updates:checked"));
+    });
+    await find("[data-slot=update-card]").waitFor();
+    assert.equal(await find("[role=dialog]").count(), 0);
   });
   await scene("failure", "error", "custom", "main [role=alert]", async () => {
     assert.equal(await find(".empty-state").count(), 0);

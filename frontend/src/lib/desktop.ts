@@ -12,7 +12,7 @@ export type {
   Account, AccountUsage, APISource, APISourceModel, AppPrefs, ClientKeyEntry,
   ProviderTemplate, SubscriptionUsageEntry, UsageWindow,
 } from "../../bindings/akproxy/internal/desktop/models";
-export type { BuildInfo, UpdatePrefsStatus } from "../../bindings/akproxy/models";
+export { UpdateState, type BuildInfo, type UpdatePrefsStatus } from "../../bindings/akproxy/models";
 export type AppError = AppErrorPayload;
 
 export type ServiceSettings = Omit<WireServiceSettings, "listenMode" | "proxyMode" | "clientApiKeys" | "clientKeyEntries"> & {

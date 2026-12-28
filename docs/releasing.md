@@ -35,15 +35,15 @@ CI 将这组材料及 Apple 官方 Developer ID 中间证书导入一次性钥�
 ## 发布流程
 
 1. 完成测试并提交代码。首次发布前先配置上述 Secrets。
-2. 创建并推送稳定语义版本 tag，例如 `v1.0.0`。构建版本由 tag 注入；预发布 tag 会被拒绝。
+2. 创建并推送正式版或 RC 标签，如 `v1.0.0`、`v1.0.0-rc.1`。RC 序号从 1 开始，所有数字段均不带前导零。桌面与 CLI 版本保留 RC 后缀，macOS 的两个版本字段只用数字和点。
 3. `release` 工作流在对应系统 runner 构建。macOS 生成 arm64/amd64 通用、Developer ID 签名且公证 stapled 的应用，随附的 `Contents/MacOS/akproxy-cli` 同样是通用二进制，并在封装应用前单独以 hardened runtime 签名，否则公证会拒绝；Windows/Linux 生成 amd64 可执行文件。
-4. 所有构建成功后汇总以下文件，生成 `SHA256SUMS`，创建同名 **草稿** Release：
+4. 所有构建成功后汇总以下文件，生成 `SHA256SUMS`，创建同名 **草稿** Release（RC 自动标记为预发布）：
    - `akproxy.dmg`：macOS 首次安装。打开后把 `akproxy.app` 拖进 Applications。
    - `akproxy-darwin-universal.zip`：完整 `.app` 更新包。
    - `akproxy-windows-amd64-full.zip`、`akproxy-linux-amd64-full.tar.gz`：Windows / Linux 完整安装包。解压时将桌面程序和随附的 `akproxy-cli` 放在同一目录。手动升级时一起替换两个文件。
    - `akproxy-windows-amd64.zip`、`akproxy-linux-amd64.tar.gz`：供 Wails 更新器使用，只含单个桌面可执行文件。应用内更新不会替换旁边的 CLI，需要同步 CLI 时下载完整安装包。
    - `SHA256SUMS`：以上六个文件的 SHA-256 校验值。
-5. 检查签名、公证、资产和校验文件，下载并做真实升级验收，再手动发布。更新器忽略草稿、预发布和不高于当前版本的 Release。
+5. 检查签名、公证、资产和校验文件，下载并做真实升级验收，再手动发布。两个通道都忽略草稿和不高于当前版本的 Release。仅预览通道接收 RC，正式版发布后可从同版本 RC 升级。
 
 macOS 应用应复制到可写安装目录，不要直接从只读 DMG 运行更新。Windows/Linux 当前不做本机原生验收；Windows 未接入 Authenticode。开发版 `dev` 不执行更新。
 
@@ -73,13 +73,13 @@ Apple 侧迟迟不生效时，用 `notarytool history` 的 Correlation Key（`xc
 node scripts/update-fixture.mjs /绝对路径/更新包目录 0.0.2
 ```
 
-目录里放 `akproxy-darwin-universal.zip`，ZIP 必须只有一个顶层 `akproxy.app`。测试时不要求通用架构，但包内版本应与 fixture 一致。加上 `18765 bad-checksum` 可模拟校验失败。
+目录里放 `akproxy-darwin-universal.zip`，ZIP 必须只有一个顶层 `akproxy.app`。测试时不要求通用架构，但包内版本应与 fixture 一致。传入 `0.0.2-rc.1` 可验证预览通道，正式通道应查不到此包。加上 `18765 bad-checksum` 可模拟校验失败。
 
 先用 `wails3 task build` 生成前端；分别编译两份测试版本，构建时注入 `-X main.version=0.0.1 -X main.updateAPIBase=http://127.0.0.1:18765`（新版改为 `0.0.2`），macOS CGO 参数沿用 Taskfile；调用 `bash scripts/package-app.sh 版本号` 打包。旧版复制到临时可写目录，新版用 `ditto -c -k --norsrc --keepParent build/bin/akproxy.app 更新包目录/akproxy-darwin-universal.zip` 打包。不要拿正式安装目录做测试。
 
-验收：启动旧版后在应用更新对话框看到下载进度；等待「可以重启以完成更新」，期间旧版仍可使用；点击「重启」后确认 PID 改变、安装路径不变、设置页版本为新版、代理停止、监听端口关闭。对比重启前后配置和账号文件哈希。若启动代理触发上游令牌刷新，应在刷新完成后取基线，或单独在代理停止状态验证文件保持不变。
+验收：启动旧版后自动下载期间无提示，手动检查发现新版时在右下角看到进度。就绪后点「稍后」，确认旧版仍可使用，再从关于页点击重启更新后确认 PID 改变、安装路径不变、设置页版本为新版、代理停止、监听端口关闭。对比重启前后配置和账号文件哈希。若启动代理触发上游令牌刷新，应在刷新完成后取基线，或单独在代理停止状态验证文件保持不变。
 
-再验证设置页手动检查已是最新版本时只显示 toast；错误校验和出现「更新失败」且无重启按钮，点击「重试」会重新下载；检查阶段网络失败用 toast 提示，从设置重新检查。
+再验证设置页手动检查已是最新版本时只显示 toast；错误校验和出现「更新失败」且无重启按钮，点击「重试」会重新下载；后台检查网络失败只在关于页记录，手动检查失败在浮窗重试。关闭自动更新后切换通道，确认出现「下载 / 忽略」，切回正式版后旧 RC 不可安装。
 
 本地 ad-hoc 测试不等于正式签名验收。发布前还须用专用 Developer ID、公证包和实际 GitHub Release 完成升级验证。
 

@@ -2,7 +2,7 @@ import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@ta
 import { type ReactNode, useEffect, useState } from "react";
 import { ToastProvider } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { api, type Status, type UpdatePrefsStatus } from "@/lib/desktop";
+import { api, type Status } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
 import { playInteractionSound } from "@/lib/ui-sounds";
 import { Events } from "@wailsio/runtime";
@@ -72,21 +72,16 @@ export function Providers({ children }: { children: ReactNode }) {
           void client.invalidateQueries({ queryKey: ["tray-usage"] });
         });
     });
-    const offUpdateChecked = Events.On("updates:checked", (event) => {
-      client.setQueryData<UpdatePrefsStatus>(["update-prefs"], event.data as UpdatePrefsStatus);
-    });
-    const offUpdatePrefs = Events.On("updates:prefs", (event) => {
-      client.setQueryData<UpdatePrefsStatus>(["update-prefs"], event.data as UpdatePrefsStatus);
-    });
-    const offUpdateError = Events.On("updates:check-error", (event) => {
-      notifyAppError(event.data, { client });
-    });
+    // A save can race a fast channel check. Read the latest scheduler
+    // snapshot so a late preference event cannot restore an obsolete card.
+    const refreshUpdates = () => void client.invalidateQueries({ queryKey: ["update-prefs"] });
+    const offUpdateChecked = Events.On("updates:checked", refreshUpdates);
+    const offUpdatePrefs = Events.On("updates:prefs", refreshUpdates);
     return () => {
       offStatus();
       offLogin();
       offUpdateChecked();
       offUpdatePrefs();
-      offUpdateError();
     };
   }, [client]);
 

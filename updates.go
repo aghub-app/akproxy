@@ -65,7 +65,7 @@ func configureUpdates(app *application.App) error {
 		// restarted after StopPeriodicCheck.
 		CheckInterval: 0,
 		// The built-in window opens as soon as a check starts, including the
-		// startup check and the up-to-date result. The app window shows a dialog
+		// startup check and the up-to-date result. The app window shows a card
 		// only when there is something to act on.
 		Window: updater.WindowNone,
 	}); err != nil {
@@ -73,7 +73,7 @@ func configureUpdates(app *application.App) error {
 	}
 	scheduler = newUpdateScheduler(func(event string, data any) {
 		app.Event.Emit(event, data)
-	}, app.Updater)
+	}, app.Updater, p.SetChannel)
 	scheduler.Start()
 	app.OnShutdown(func() {
 		scheduler.Stop()
@@ -106,8 +106,7 @@ func (a *App) SaveUpdatePrefs(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 	return saved, err
 }
 
-// DownloadPendingUpdate downloads the release found by a find-only automatic
-// check, after the user picks 立即下载 in the new-release dialog.
+// DownloadPendingUpdate downloads the release selected in the update card.
 func (a *App) DownloadPendingUpdate() error {
 	if version == "dev" {
 		return errors.New("开发版本不执行更新，请使用正式安装包")
@@ -127,5 +126,5 @@ func (a *App) ApplyUpdate() error {
 	if version == "dev" {
 		return errors.New("开发版本不执行更新，请使用正式安装包")
 	}
-	return application.Get().Updater.Restart(a.ctx)
+	return scheduler.ApplyUpdate(a.ctx)
 }

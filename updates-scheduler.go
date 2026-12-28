@@ -11,53 +11,71 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
-// UpdatePrefsStatus is what the 关于 tab shows for update preferences.
+// UpdatePrefsStatus is the main window's snapshot, including events that
+// happened before its WebView loaded.
 type UpdatePrefsStatus struct {
 	Prefs           desktop.AppPrefs `json:"prefs"`
 	LastCheckAt     string           `json:"lastCheckAt"`
 	LastCheckResult string           `json:"lastCheckResult"`
 	LatestVersion   string           `json:"latestVersion"`
+	ReadyVersion    string           `json:"readyVersion"`
+	ReleaseNotes    string           `json:"releaseNotes"`
+	State           UpdateState      `json:"state"`
 	Platform        string           `json:"platform"`
 }
 
-// NewReleaseNotice carries the version found by an automatic check when
-// auto-download is off. The window shows a dialog; 立即下载 calls
-// DownloadPendingUpdate.
+type UpdateState string
+
+const (
+	UpdateIdle           UpdateState = ""
+	UpdateChecking       UpdateState = "checking"
+	UpdateAvailable      UpdateState = "available"
+	UpdateSilent         UpdateState = "silent"
+	UpdateDownloading    UpdateState = "downloading"
+	UpdateReady          UpdateState = "ready"
+	UpdateCheckFailed    UpdateState = "check-failed"
+	UpdateDownloadFailed UpdateState = "download-failed"
+	UpdateRestartFailed  UpdateState = "restart-failed"
+)
+
 type NewReleaseNotice struct {
 	Version string `json:"version"`
 	Notes   string `json:"notes"`
-}
-
-// updateScheduler owns the periodic update check. The updater's built-in
-// CheckInterval cannot restart after StopPeriodicCheck, so the app runs its
-// own timer to honor runtime preference changes.
-type updateScheduler struct {
-	emit    func(event string, data any)
-	updater updateClient
-
-	mu         sync.Mutex
-	checkMu    sync.Mutex
-	timer      *time.Timer
-	generation uint64
-	stopped    bool
-	prefs      desktop.AppPrefs
-	lastAt     time.Time
-	lastResult string
-	lastFound  string
-	pending    *updater.Release
 }
 
 type updateClient interface {
 	State() updater.State
 	Check(context.Context) (*updater.Release, error)
 	DownloadAndInstall(context.Context) error
+	Restart(context.Context) error
 }
 
-func newUpdateScheduler(emit func(event string, data any), client updateClient) *updateScheduler {
-	if emit == nil {
-		emit = func(string, any) {}
-	}
-	return &updateScheduler{emit: emit, updater: client, prefs: desktop.ReadAppPrefs(prefsRoot())}
+// checkMu serializes Wails operations. mu protects short-lived state changes
+// so a channel switch never has to wait for a network request.
+type updateScheduler struct {
+	emit       func(event string, data any)
+	updater    updateClient
+	setChannel func(string)
+
+	mu           sync.Mutex
+	checkMu      sync.Mutex
+	timer        *time.Timer
+	generation   uint64
+	channelEpoch uint64
+	stopped      bool
+	restarting   bool
+	prefs        desktop.AppPrefs
+	lastAt       time.Time
+	lastResult   string
+	state        UpdateState
+	pending      *updater.Release
+	ready        *updater.Release
+}
+
+func newUpdateScheduler(emit func(string, any), client updateClient, setChannel func(string)) *updateScheduler {
+	prefs := desktop.ReadAppPrefs(prefsRoot())
+	setChannel(prefs.UpdateChannel)
+	return &updateScheduler{emit: emit, updater: client, setChannel: setChannel, prefs: prefs}
 }
 
 func (s *updateScheduler) Start() {
@@ -81,11 +99,7 @@ func (s *updateScheduler) armLocked() {
 	s.timer = time.AfterFunc(interval, func() { s.tickAt(generation) })
 }
 
-// tick runs one automatic check. A check flow already in progress makes the
-// updater drop this tick, matching its own periodic behavior.
-func (s *updateScheduler) tick() {
-	s.tickAt(0)
-}
+func (s *updateScheduler) tick() { s.tickAt(0) }
 
 func (s *updateScheduler) tickAt(generation uint64) {
 	s.mu.Lock()
@@ -93,8 +107,7 @@ func (s *updateScheduler) tickAt(generation uint64) {
 		s.mu.Unlock()
 		return
 	}
-	current := s.generation
-	prefs := s.prefs
+	current, epoch := s.generation, s.channelEpoch
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -107,139 +120,223 @@ func (s *updateScheduler) tickAt(generation uint64) {
 		return
 	}
 	defer s.checkMu.Unlock()
-	switch s.updater.State() {
-	case updater.StateChecking, updater.StateDownloading, updater.StateVerifying, updater.StateInstalling, updater.StateReady:
-		return
-	}
-	_ = s.check(context.Background(), prefs.AutoUpdate, true)
+	_ = s.check(context.Background(), epoch, automaticCheck)
 }
 
-// check runs one update round. download=true keeps the historical
-// find-and-download behavior; download=false only records the found release
-// and notifies the window.
-func (s *updateScheduler) check(ctx context.Context, download, background bool) error {
-	rel, err := s.updater.Check(ctx)
-	s.record(err, rel)
-	s.emit("updates:checked", s.Status())
-	if err != nil && background {
-		s.emit("updates:check-error", err.Error())
-	}
-	if err != nil || rel == nil {
-		return err
-	}
-	if !download {
-		s.emit("updates:new-release", NewReleaseNotice{Version: rel.Version, Notes: rel.Notes})
-		return nil
-	}
-	if err := s.updater.DownloadAndInstall(ctx); err != nil {
-		return err
-	}
-	s.clearPending()
-	return nil
-}
+type checkSource int
+
+const (
+	automaticCheck checkSource = iota
+	manualCheck
+	channelCheck
+)
+
+var errUpdateBusy = errors.New("更新正在进行中")
 
 func (s *updateScheduler) ManualCheck(ctx context.Context) error {
 	if !s.checkMu.TryLock() {
-		return errors.New("更新正在进行中")
-	}
-	defer s.checkMu.Unlock()
-	switch s.updater.State() {
-	case updater.StateChecking, updater.StateDownloading, updater.StateVerifying, updater.StateInstalling:
-		return errors.New("更新正在进行中")
-	}
-	return s.check(ctx, true, false)
-}
-
-// DownloadPendingUpdate starts downloading the release found by a
-// find-only automatic check.
-func (s *updateScheduler) DownloadPendingUpdate() error {
-	if !s.checkMu.TryLock() {
-		return errors.New("更新正在进行中")
+		return errUpdateBusy
 	}
 	defer s.checkMu.Unlock()
 	s.mu.Lock()
-	pending := s.pending
+	epoch := s.channelEpoch
 	s.mu.Unlock()
-	if pending == nil {
-		return errors.New("没有待下载的新版本")
-	}
-	switch s.updater.State() {
-	case updater.StateDownloading, updater.StateVerifying, updater.StateInstalling:
-		return errors.New("更新正在进行中")
-	}
-	if err := s.updater.DownloadAndInstall(context.Background()); err != nil {
-		return err
-	}
-	s.clearPending()
-	return nil
+	return s.check(ctx, epoch, manualCheck)
 }
 
-func (s *updateScheduler) clearPending() {
+// A switch waits for any previous Wails operation to finish. The epoch check
+// drops superseded switches, including a quick stable -> rc -> stable.
+func (s *updateScheduler) checkChannel(epoch uint64) {
+	s.checkMu.Lock()
+	defer s.checkMu.Unlock()
+	_ = s.check(context.Background(), epoch, channelCheck)
+}
+
+func (s *updateScheduler) check(ctx context.Context, epoch uint64, source checkSource) error {
 	s.mu.Lock()
+	if s.stopped || epoch != s.channelEpoch || s.ready != nil || (source == automaticCheck && !s.prefs.AutoCheck) {
+		s.mu.Unlock()
+		return nil
+	}
+	s.state = UpdateChecking
 	s.pending = nil
 	s.mu.Unlock()
-}
+	s.publish()
 
-func (s *updateScheduler) record(err error, rel *updater.Release) {
+	rel, err := s.updater.Check(ctx)
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.stopped || epoch != s.channelEpoch {
+		s.mu.Unlock()
+		return nil
+	}
+	s.state = UpdateIdle
+	if source == automaticCheck && !s.prefs.AutoCheck {
+		s.mu.Unlock()
+		s.publish()
+		return nil
+	}
 	s.lastAt = time.Now()
-	s.pending = rel
+	download := s.prefs.AutoUpdate
 	switch {
 	case err != nil:
 		s.lastResult = "检查失败"
-		s.lastFound = ""
+		if source != automaticCheck {
+			s.state = UpdateCheckFailed
+		}
 	case rel == nil:
 		s.lastResult = "已是最新版本"
-		s.lastFound = ""
 	default:
-		s.lastFound = rel.Version
+		s.pending = rel
 		s.lastResult = "发现新版本"
+		if !download {
+			s.state = UpdateAvailable
+		}
 	}
+	s.mu.Unlock()
+	if err == nil && rel != nil && download {
+		return s.download(ctx, epoch, source == automaticCheck)
+	}
+	s.publish()
+	if err == nil && rel != nil {
+		s.emit("updates:new-release", NewReleaseNotice{Version: rel.Version, Notes: rel.Notes})
+	} else if err == nil && source == manualCheck {
+		s.emit("updates:up-to-date", nil)
+	}
+	return err
 }
 
-// Status returns the prefs and the last check outcome for the 关于 tab.
+func (s *updateScheduler) DownloadPendingUpdate() error {
+	if !s.checkMu.TryLock() {
+		return errUpdateBusy
+	}
+	defer s.checkMu.Unlock()
+	s.mu.Lock()
+	epoch := s.channelEpoch
+	s.mu.Unlock()
+	return s.download(context.Background(), epoch, false)
+}
+
+func (s *updateScheduler) download(ctx context.Context, epoch uint64, silent bool) error {
+	s.mu.Lock()
+	if s.stopped || epoch != s.channelEpoch {
+		s.mu.Unlock()
+		return nil
+	}
+	if s.pending == nil {
+		s.mu.Unlock()
+		return updater.ErrNoPendingRelease
+	}
+	s.state = UpdateDownloading
+	if silent {
+		s.state = UpdateSilent
+	}
+	s.mu.Unlock()
+	s.publish()
+
+	err := s.updater.DownloadAndInstall(ctx)
+	s.mu.Lock()
+	if s.stopped || epoch != s.channelEpoch {
+		s.mu.Unlock()
+		return nil
+	}
+	if err != nil {
+		s.state = UpdateDownloadFailed
+	} else {
+		s.ready, s.pending = s.pending, nil
+		s.state = UpdateReady
+	}
+	s.mu.Unlock()
+	s.publish()
+	return err
+}
+
+// Wails retains its last staged path even after a different channel was
+// checked. Only the scheduler knows if the staged release is still valid.
+func (s *updateScheduler) ApplyUpdate(ctx context.Context) error {
+	if !s.checkMu.TryLock() {
+		return errUpdateBusy
+	}
+	defer s.checkMu.Unlock()
+	s.mu.Lock()
+	if s.stopped || s.restarting || s.ready == nil || s.updater.State() != updater.StateReady {
+		s.mu.Unlock()
+		return updater.ErrNotReady
+	}
+	s.restarting = true
+	s.mu.Unlock()
+	if err := s.updater.Restart(ctx); err != nil {
+		s.mu.Lock()
+		s.restarting = false
+		s.state = UpdateRestartFailed
+		s.mu.Unlock()
+		s.publish()
+		return err
+	}
+	return nil
+}
+
+func (s *updateScheduler) publish() {
+	s.emit("updates:checked", s.Status())
+}
+
 func (s *updateScheduler) Status() UpdatePrefsStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	lastAt := ""
+	status := UpdatePrefsStatus{Prefs: s.prefs, State: s.state, LastCheckResult: s.lastResult, Platform: platformLabel()}
 	if !s.lastAt.IsZero() {
-		lastAt = s.lastAt.Format("2006-01-02 15:04")
+		status.LastCheckAt = s.lastAt.Format("2006-01-02 15:04")
 	}
-	return UpdatePrefsStatus{
-		Prefs:           s.prefs,
-		LastCheckAt:     lastAt,
-		LastCheckResult: s.lastResult,
-		LatestVersion:   s.lastFound,
-		Platform:        platformLabel(),
+	if s.pending != nil {
+		status.LatestVersion, status.ReleaseNotes = s.pending.Version, s.pending.Notes
 	}
+	if s.ready != nil {
+		status.ReadyVersion, status.ReleaseNotes = s.ready.Version, s.ready.Notes
+	}
+	return status
 }
 
-// Save applies the 关于 page's prefs. Turning auto-check on fires a check
-// immediately; other changes rearm the timer from now.
 func (s *updateScheduler) Save(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 	if in.CheckIntervalHours < 1 || in.CheckIntervalHours > desktop.MaxCheckIntervalHours {
 		return s.Status(), fmt.Errorf("间隔要填 1 到 %d 之间的小时数", desktop.MaxCheckIntervalHours)
 	}
 	s.mu.Lock()
-	// These legacy fields no longer have controls in the renderer.
 	in.SidebarPins = s.prefs.SidebarPins
 	in.CLIEnabled = s.prefs.CLIEnabled
-	turnedOn := in.AutoCheck && !s.prefs.AutoCheck
+	in = desktop.NormalizeAppPrefs(in)
+	switched := in.UpdateChannel != s.prefs.UpdateChannel
+	turnedOn := in.AutoCheck && (!s.prefs.AutoCheck || in.AutoUpdate && !s.prefs.AutoUpdate)
+	if switched && s.restarting {
+		s.mu.Unlock()
+		return s.Status(), errUpdateBusy
+	}
 	if err := desktop.WriteAppPrefs(prefsRoot(), in); err != nil {
 		s.mu.Unlock()
 		return s.Status(), err
 	}
-	s.prefs = desktop.NormalizeAppPrefs(in)
+	s.prefs = in
+	if switched {
+		s.channelEpoch++
+		s.setChannel(in.UpdateChannel)
+		s.pending, s.ready = nil, nil
+		s.lastAt, s.lastResult = time.Time{}, ""
+		s.state = UpdateIdle
+		if version != "dev" && !s.stopped {
+			s.state = UpdateChecking
+		}
+	}
+	epoch := s.channelEpoch
 	s.armLocked()
 	s.mu.Unlock()
-	if turnedOn && version != "dev" {
-		go s.tick()
+	if version != "dev" {
+		if switched {
+			go s.checkChannel(epoch)
+		} else if turnedOn {
+			go s.tick()
+		}
 	}
 	return s.Status(), nil
 }
 
-// Stop cancels the timer at shutdown.
 func (s *updateScheduler) Stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

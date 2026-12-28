@@ -11,6 +11,7 @@ import (
 // never touches config.yaml, whose parser drops unknown fields.
 type AppPrefs struct {
 	SidebarPins           [4]string `json:"sidebarPins"`
+	UpdateChannel         string    `json:"updateChannel"`
 	AutoUpdate            bool      `json:"autoUpdate"`
 	AutoCheck             bool      `json:"autoCheck"`
 	CheckIntervalHours    int       `json:"checkIntervalHours"`
@@ -34,12 +35,15 @@ const (
 
 // DefaultAppPrefs matches the historical built-in behavior.
 func DefaultAppPrefs() AppPrefs {
-	return AppPrefs{AutoUpdate: true, AutoCheck: true, CheckIntervalHours: DefaultCheckIntervalHours, UsageEnabled: true, UsagePercentMode: "left", UsageResetMode: "countdown", UsageShowExtra: true, UsageShowResets: true, Language: "system", Theme: "system", CLIEnabled: true}
+	return AppPrefs{UpdateChannel: "stable", AutoUpdate: true, AutoCheck: true, CheckIntervalHours: DefaultCheckIntervalHours, UsageEnabled: true, UsagePercentMode: "left", UsageResetMode: "countdown", UsageShowExtra: true, UsageShowResets: true, Language: "system", Theme: "system", CLIEnabled: true}
 }
 
 // Normalize clamps a parsed prefs value into the accepted range.
 func NormalizeAppPrefs(in AppPrefs) AppPrefs {
 	out := in
+	if out.UpdateChannel != "rc" {
+		out.UpdateChannel = "stable"
+	}
 	if out.CheckIntervalHours < 1 || out.CheckIntervalHours > MaxCheckIntervalHours {
 		out.CheckIntervalHours = DefaultCheckIntervalHours
 	}

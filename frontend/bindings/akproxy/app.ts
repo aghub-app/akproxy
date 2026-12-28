@@ -111,8 +111,7 @@ export function DeleteAccount(id: string): $CancellablePromise<void> {
 }
 
 /**
- * DownloadPendingUpdate downloads the release found by a find-only automatic
- * check, after the user picks 立即下载 in the new-release dialog.
+ * DownloadPendingUpdate downloads the release selected in the update card.
  */
 export function DownloadPendingUpdate(): $CancellablePromise<void> {
     return $Call.ByID(639904889);
