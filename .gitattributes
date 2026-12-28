@@ -1,0 +1,3 @@
+# The offline Taste canvas embeds this CSS verbatim, including the first LF.
+frontend/src/taste.css text eol=lf
+taste/akproxy/index.html text eol=lf

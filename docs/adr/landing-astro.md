@@ -22,11 +22,11 @@
 - 每页有自己的 `<html lang>`、`<title>`、`description`、`canonical`，以及 `hreflang` 为 `zh`、`en` 和 `x-default`（指向中文根路径）的互链。站点地址固定为 `https://akproxy.akr.moe`。
 - `@astrojs/sitemap` 生成带 `hreflang` 的站点地图，`robots.txt` 指向它。
 - 语言切换是指向另一语言地址的普通链接。不根据浏览器语言自动跳转，也不记住上次的选择，避免搜索引擎和访客拿到与地址不符的内容。
-- 页面里只剩下载按钮识别系统、点击复制地址和 WebGL 三段脚本。图片和图标改用根路径引用（`/public/…`、`/favicon.svg`），两个语言地址都能取到。
+- 页面里只剩下载按钮识别系统、点击复制地址和 WebGL 三段脚本。macOS 下载 DMG，Windows 和 Linux 下载含命令行的 `-full` 完整包，单文件更新包留给应用内更新器。图片和图标改用根路径引用（`/public/…`、`/favicon.svg`），两个语言地址都能取到。
 
 ### 部署
 
-官网部署在 Netlify 的 `akproxy` 站点，仓库根目录的 `netlify.toml` 指定在 `landing/` 里执行 `pnpm run build`，发布 `landing/dist`（Netlify 按仓库根目录解析 `publish`）。`landing/package.json` 用 `packageManager` 固定 pnpm 版本。`akproxy.akr.moe` 在 Cloudflare 上是指向 `akproxy.netlify.app` 的 CNAME，不开代理，证书由 Netlify 签发；它优先于 `*.akr.moe` 通配记录。站点关闭了 Netlify 的 “built with” 徽标。
+官网部署在 Netlify 的 `akproxy` 站点，仓库根目录的 `netlify.toml` 指定在 `landing/` 里执行 `pnpm run build`，将 `publish` 设为相对站点基目录的 `dist`，实际发布仓库中的 `landing/dist`。`landing/package.json` 用 `packageManager` 固定 pnpm 版本。`akproxy.akr.moe` 在 Cloudflare 上是指向 `akproxy.netlify.app` 的 CNAME，不开代理，证书由 Netlify 签发；它优先于 `*.akr.moe` 通配记录。站点关闭了 Netlify 的 “built with” 徽标。
 
 分享卡片 `static/public/og-zh.jpg`、`og-en.jpg`（1200×630）由 `landing/og/og.html` 渲染截图得到，改动标题或配图时一起重新生成。
 
