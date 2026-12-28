@@ -128,13 +128,19 @@ jobs:
         run: wails3 task build VERSION="$VERSION"
       - name: Test
         run: go test ./...
-      - name: Package Windows update
+      # Wails replaces one executable and rejects multi-entry update archives.
+      # Fresh installations also need the CLI beside the desktop executable.
+      - name: Package Windows update and full installation
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path build/bin/akproxy.exe -DestinationPath build/bin/akproxy-windows-amd64.zip
-      - name: Package Linux update
+        run: |
+          Compress-Archive -Path build/bin/akproxy.exe -DestinationPath build/bin/akproxy-windows-amd64.zip
+          Compress-Archive -Path build/bin/akproxy.exe,build/bin/akproxy-cli.exe -DestinationPath build/bin/akproxy-windows-amd64-full.zip
+      - name: Package Linux update and full installation
         if: runner.os == 'Linux'
-        run: tar -C build/bin -czf build/bin/akproxy-linux-amd64.tar.gz akproxy
+        run: |
+          tar -C build/bin -czf build/bin/akproxy-linux-amd64.tar.gz akproxy
+          tar -C build/bin -czf build/bin/akproxy-linux-amd64-full.tar.gz akproxy akproxy-cli
       - uses: actions/upload-artifact@v7.0.1
         with:
           name: akproxy-${{ matrix.platform }}-update
@@ -160,6 +166,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          sha256sum akproxy.dmg akproxy-darwin-universal.zip akproxy-windows-amd64.zip akproxy-linux-amd64.tar.gz > SHA256SUMS
+          packages=(
+            akproxy.dmg akproxy-darwin-universal.zip
+            akproxy-windows-amd64.zip akproxy-windows-amd64-full.zip
+            akproxy-linux-amd64.tar.gz akproxy-linux-amd64-full.tar.gz
+          )
+          sha256sum "${packages[@]}" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "$GITHUB_REF_NAME" --generate-notes \
-            akproxy.dmg akproxy-darwin-universal.zip akproxy-windows-amd64.zip akproxy-linux-amd64.tar.gz SHA256SUMS
+            "${packages[@]}" SHA256SUMS

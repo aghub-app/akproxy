@@ -131,13 +131,14 @@ func TestOfficialUpdaterWithGitHubReleases(t *testing.T) {
 func TestExactPlatformAssets(t *testing.T) {
 	assets := []github.ReleaseAsset{
 		{Name: "akproxy.dmg"}, {Name: "akproxy-darwin-universal.zip"},
+		{Name: "akproxy-windows-amd64-full.zip"}, {Name: "akproxy-linux-amd64-full.tar.gz"},
 		{Name: "akproxy-windows-amd64.zip"}, {Name: "akproxy-linux-amd64.tar.gz"},
 	}
 	for _, tc := range []struct {
 		platform, arch string
 		index          int
 	}{
-		{"darwin", "arm64", 1}, {"darwin", "amd64", 1}, {"windows", "amd64", 2}, {"linux", "amd64", 3}, {"linux", "arm64", -1},
+		{"darwin", "arm64", 1}, {"darwin", "amd64", 1}, {"windows", "amd64", 4}, {"linux", "amd64", 5}, {"linux", "arm64", -1},
 	} {
 		if got := MatchAsset(updater.CheckRequest{Platform: tc.platform, Arch: tc.arch}, assets); got != tc.index {
 			t.Fatalf("%s/%s = %d", tc.platform, tc.arch, got)

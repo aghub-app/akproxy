@@ -40,8 +40,9 @@ CI 将这组材料及 Apple 官方 Developer ID 中间证书导入一次性钥�
 4. 所有构建成功后汇总以下文件，生成 `SHA256SUMS`，创建同名 **草稿** Release：
    - `akproxy.dmg`：macOS 首次安装。打开后把 `akproxy.app` 拖进 Applications。
    - `akproxy-darwin-universal.zip`：完整 `.app` 更新包。
-   - `akproxy-windows-amd64.zip`：Windows 安装/更新包。
-   - `akproxy-linux-amd64.tar.gz`：Linux 安装/更新包。
+   - `akproxy-windows-amd64-full.zip`、`akproxy-linux-amd64-full.tar.gz`：Windows / Linux 完整安装包。解压时将桌面程序和随附的 `akproxy-cli` 放在同一目录。手动升级时一起替换两个文件。
+   - `akproxy-windows-amd64.zip`、`akproxy-linux-amd64.tar.gz`：供 Wails 更新器使用，只含单个桌面可执行文件。应用内更新不会替换旁边的 CLI，需要同步 CLI 时下载完整安装包。
+   - `SHA256SUMS`：以上六个文件的 SHA-256 校验值。
 5. 检查签名、公证、资产和校验文件，下载并做真实升级验收，再手动发布。更新器忽略草稿、预发布和不高于当前版本的 Release。
 
 macOS 应用应复制到可写安装目录，不要直接从只读 DMG 运行更新。Windows/Linux 当前不做本机原生验收；Windows 未接入 Authenticode。开发版 `dev` 不执行更新。
