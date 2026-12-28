@@ -59,6 +59,7 @@ export function UpdateCenter({ children }: { children: ReactNode }) {
           prompt={prompt}
           version={version}
           notes={data.state === "available" || data.state === "ready" ? data.releaseNotes : ""}
+          error={data.state.endsWith("-failed") ? (data.lastError ?? null) : null}
           pending={pending}
           run={action.mutate}
           dismiss={() => setDismissed(true)}

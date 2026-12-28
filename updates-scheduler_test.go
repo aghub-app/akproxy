@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"akproxy/internal/desktop"
+	"akproxy/internal/updates"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
@@ -400,5 +401,28 @@ func TestRetryDoesNotAuthorizeAnotherVersion(t *testing.T) {
 	s := &updateScheduler{updater: client, emit: func(string, any) {}, state: UpdateDownloadFailed, pending: first}
 	if err := s.DownloadPendingUpdate(); err != nil || s.Status().State != UpdateAvailable || s.Status().LatestVersion != next.Version || client.downloads != 0 {
 		t.Fatalf("retry should offer changed release: %+v, %v", s.Status(), err)
+	}
+}
+
+func TestSchedulerSurfacesStructuredGitHubRateLimitError(t *testing.T) {
+	resetAt := time.Date(2026, 12, 29, 4, 20, 0, 0, time.Local)
+	client := &fakeUpdateClient{checkErr: &updates.RateLimitError{StatusCode: 403, ResetAt: resetAt}}
+	s := &updateScheduler{updater: client, prefs: desktop.DefaultAppPrefs(), emit: func(string, any) {}}
+	if err := s.ManualCheck(t.Context()); err == nil {
+		t.Fatal("expected check error")
+	}
+	got := s.Status()
+	if got.State != UpdateCheckFailed || got.LastCheckResult != "GitHub 限流" {
+		t.Fatalf("unexpected rate limit status: %+v", got)
+	}
+	if got.LastError == nil || got.LastError.Code != desktop.ErrCodeGitHubRateLimit || got.LastError.Fix != desktop.FixOpenSettingsService || got.LastError.Params["resetAt"] != "04:20" {
+		t.Fatalf("unexpected lastError: %+v", got.LastError)
+	}
+	client.checkErr = nil
+	if err := s.ManualCheck(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if cleared := s.Status(); cleared.LastError != nil || cleared.LastCheckResult != "已是最新版本" {
+		t.Fatalf("lastError was not cleared after recovery: %+v", cleared)
 	}
 }

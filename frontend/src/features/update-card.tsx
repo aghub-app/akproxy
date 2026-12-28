@@ -7,6 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { fixActionLabel, notifyAppError, runErrorFix } from "@/lib/error-toast";
+import { type AppErrorPayload, formatAppError } from "@/lib/errors";
 import { useUIMotion } from "@/lib/ui-motion";
 import { downloadPercent, type UpdateAction, type updatePrompt } from "@/lib/update-prompt";
 import { usePresentation } from "@/presentation";
@@ -42,17 +44,21 @@ type CardProps = {
   prompt: NonNullable<ReturnType<typeof updatePrompt>>;
   version: string;
   notes: string;
+  error?: AppErrorPayload | null;
   pending: UpdateAction | null;
   run: (action: UpdateAction) => void;
   dismiss: () => void;
 };
 
-export function UpdateCard({ prompt, version, notes, pending, run, dismiss }: CardProps) {
-  const { t } = usePresentation();
+export function UpdateCard({ prompt, version, notes, error, pending, run, dismiss }: CardProps) {
+  const { t, locale } = usePresentation();
   const { reduced, transition } = useUIMotion(0.18);
   const [expanded, setExpanded] = useState(false);
   const { action } = prompt;
   const hasNotes = !!notes.trim();
+  const formattedError = error && error.code && error.code !== "UNKNOWN" ? formatAppError(error, locale) : null;
+  const detailText = formattedError ? formattedError.title : t(prompt.detail);
+  const fix = formattedError?.fix;
 
   return (
     <motion.aside
@@ -68,7 +74,7 @@ export function UpdateCard({ prompt, version, notes, pending, run, dismiss }: Ca
           <h2 className="card-title wrap-anywhere">{t(prompt.title, { version })}</h2>
           {version.includes("-rc.") ? <Badge variant="secondary">RC</Badge> : null}
         </div>
-        {action ? <p className="caption soft">{t(prompt.detail)}</p> : <DownloadProgress />}
+        {action ? <p className="caption soft">{detailText}</p> : <DownloadProgress />}
       </motion.div>
       {hasNotes && expanded ? (
         <ScrollArea className="h-auto max-h-36 [&_[data-slot=scroll-area-viewport]]:max-h-36" scrollFade scrollbarGutter overscrollContain>
@@ -95,6 +101,18 @@ export function UpdateCard({ prompt, version, notes, pending, run, dismiss }: Ca
           </button>
         ) : null}
         <Button size="sm" variant="ghost" disabled={pending === "restart"} onClick={dismiss}>{t(prompt.dismiss)}</Button>
+        {fix ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!!pending}
+            onClick={() => {
+              void runErrorFix(fix, { locale }).catch((fixError: unknown) => notifyAppError(fixError, { locale }));
+            }}
+          >
+            {fixActionLabel(fix, locale)}
+          </Button>
+        ) : null}
         {action ? (
           <Button
             size="sm"

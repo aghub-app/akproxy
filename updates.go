@@ -63,7 +63,11 @@ func configureUpdates(app *application.App) error {
 	if err != nil {
 		return err
 	}
-	p, err := updates.NewProvider(updateAPIBase, paths.OutboundClient(30*time.Minute))
+	p, err := updates.NewProvider(
+		updateAPIBase,
+		paths.OutboundClient(30*time.Minute),
+		updates.WithTokenProvider(updates.GHTokenProvider(desktop.FindBinary)),
+	)
 	if err != nil {
 		return err
 	}

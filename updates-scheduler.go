@@ -14,14 +14,15 @@ import (
 // UpdatePrefsStatus is the main window's snapshot, including events that
 // happened before its WebView loaded.
 type UpdatePrefsStatus struct {
-	Prefs           desktop.AppPrefs `json:"prefs"`
-	LastCheckAt     string           `json:"lastCheckAt"`
-	LastCheckResult string           `json:"lastCheckResult"`
-	LatestVersion   string           `json:"latestVersion"`
-	ReadyVersion    string           `json:"readyVersion"`
-	ReleaseNotes    string           `json:"releaseNotes"`
-	State           UpdateState      `json:"state"`
-	Platform        string           `json:"platform"`
+	Prefs           desktop.AppPrefs  `json:"prefs"`
+	LastCheckAt     string            `json:"lastCheckAt"`
+	LastCheckResult string            `json:"lastCheckResult"`
+	LastError       *desktop.AppError `json:"lastError,omitempty"`
+	LatestVersion   string            `json:"latestVersion"`
+	ReadyVersion    string            `json:"readyVersion"`
+	ReleaseNotes    string            `json:"releaseNotes"`
+	State           UpdateState       `json:"state"`
+	Platform        string            `json:"platform"`
 }
 
 type UpdateState string
@@ -67,6 +68,7 @@ type updateScheduler struct {
 	prefs        desktop.AppPrefs
 	lastAt       time.Time
 	lastResult   string
+	lastErr      *desktop.AppError
 	state        UpdateState
 	pending      *updater.Release
 	ready        *updater.Release
@@ -165,6 +167,7 @@ func (s *updateScheduler) check(ctx context.Context, epoch uint64, source checkS
 	}
 	s.state = UpdateChecking
 	s.pending = nil
+	s.lastErr = nil
 	s.mu.Unlock()
 	s.publish()
 
@@ -184,17 +187,25 @@ func (s *updateScheduler) check(ctx context.Context, epoch uint64, source checkS
 	download := s.prefs.AutoUpdate
 	switch {
 	case err != nil:
-		s.lastResult = "检查失败"
+		classified := desktop.ClassifyError(err)
+		s.lastErr = classified
+		if classified != nil && classified.Code == desktop.ErrCodeGitHubRateLimit {
+			s.lastResult = "GitHub 限流"
+		} else {
+			s.lastResult = "检查失败"
+		}
 		if source != automaticCheck {
 			s.state = UpdateCheckFailed
 		}
 	case rel == nil:
+		s.lastErr = nil
 		s.lastResult = "已是最新版本"
 	default:
 		// A retry authorizes the same version. If the feed changed, apply
 		// the usual download preference to the newly selected release.
 		download = download || (source == retryDownload && rel.Version == retryVersion)
 		s.pending = rel
+		s.lastErr = nil
 		s.lastResult = "发现新版本"
 		if !download {
 			s.state = UpdateAvailable
@@ -244,6 +255,7 @@ func (s *updateScheduler) download(ctx context.Context, epoch uint64, silent boo
 	if silent {
 		s.state = UpdateSilent
 	}
+	s.lastErr = nil
 	s.mu.Unlock()
 	s.publish()
 
@@ -254,9 +266,11 @@ func (s *updateScheduler) download(ctx context.Context, epoch uint64, silent boo
 		return nil
 	}
 	if err != nil {
+		s.lastErr = desktop.ClassifyError(err)
 		s.state = UpdateDownloadFailed
 	} else {
 		s.ready, s.pending = s.pending, nil
+		s.lastErr = nil
 		s.state = UpdateReady
 	}
 	s.mu.Unlock()
@@ -282,6 +296,7 @@ func (s *updateScheduler) ApplyUpdate(ctx context.Context) error {
 	if err := s.updater.Restart(ctx, target); err != nil {
 		s.mu.Lock()
 		s.restarting = false
+		s.lastErr = desktop.ClassifyError(err)
 		s.state = UpdateRestartFailed
 		s.mu.Unlock()
 		s.publish()
@@ -297,7 +312,13 @@ func (s *updateScheduler) publish() {
 func (s *updateScheduler) Status() UpdatePrefsStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	status := UpdatePrefsStatus{Prefs: s.prefs, State: s.state, LastCheckResult: s.lastResult, Platform: platformLabel()}
+	status := UpdatePrefsStatus{
+		Prefs:           s.prefs,
+		State:           s.state,
+		LastCheckResult: s.lastResult,
+		LastError:       s.lastErr,
+		Platform:        platformLabel(),
+	}
 	if !s.lastAt.IsZero() {
 		status.LastCheckAt = s.lastAt.Format("2006-01-02 15:04")
 	}
@@ -333,7 +354,7 @@ func (s *updateScheduler) Save(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 		s.channelEpoch++
 		s.setChannel(in.UpdateChannel)
 		s.pending, s.ready = nil, nil
-		s.lastAt, s.lastResult = time.Time{}, ""
+		s.lastAt, s.lastResult, s.lastErr = time.Time{}, "", nil
 		s.state = UpdateIdle
 		if version != "dev" && !s.stopped {
 			s.state = UpdateChecking

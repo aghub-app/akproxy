@@ -35,7 +35,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
           prefs,
           ...(switched && {
             state: UpdateState.UpdateIdle, readyVersion: "", latestVersion: "",
-            releaseNotes: "", lastCheckAt: "", lastCheckResult: "",
+            releaseNotes: "", lastCheckAt: "", lastCheckResult: "", lastError: null,
           }),
         });
       }

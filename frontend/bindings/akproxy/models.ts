@@ -18,6 +18,7 @@ export interface UpdatePrefsStatus {
     "prefs": desktop$0.AppPrefs;
     "lastCheckAt": string;
     "lastCheckResult": string;
+    "lastError"?: desktop$0.AppError | null;
     "latestVersion": string;
     "readyVersion": string;
     "releaseNotes": string;

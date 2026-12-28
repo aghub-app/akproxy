@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+	"time"
+
+	"akproxy/internal/updates"
 )
 
 func TestClassifyAndMarshalAppError(t *testing.T) {
@@ -120,5 +123,23 @@ func TestTokenExchangeRegionBlocked(t *testing.T) {
 	}
 	if got := ClassifyError(errors.New("API Key 无效或无权限（HTTP 403）")); got.Code != ErrCodeAuthInvalid {
 		t.Fatalf("ordinary 403 = %#v", got)
+	}
+}
+
+func TestGitHubRateLimitClassification(t *testing.T) {
+	resetAt := time.Date(2026, 12, 29, 3, 15, 0, 0, time.Local)
+	wrapped := fmt.Errorf("github: api request: %w", &updates.RateLimitError{
+		StatusCode: 403,
+		ResetAt:    resetAt,
+		Message:    "API rate limit exceeded",
+	})
+	got := ClassifyError(wrapped)
+	if got.Code != ErrCodeGitHubRateLimit || got.Fix != FixOpenSettingsService || got.Params["resetAt"] != "03:15" {
+		t.Fatalf("typed rate limit = %#v", got)
+	}
+
+	raw := ClassifyError(errors.New(`github: api 403: {"message":"API rate limit exceeded for 1.2.3.4"}`))
+	if raw.Code != ErrCodeGitHubRateLimit || raw.Fix != FixOpenSettingsService {
+		t.Fatalf("raw rate limit = %#v", raw)
 	}
 }

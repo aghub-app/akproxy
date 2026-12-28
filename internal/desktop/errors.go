@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"akproxy/internal/updates"
 )
 
 // ErrorCode is the stable, machine-readable error identifier sent across the Wails boundary.
@@ -21,6 +23,7 @@ const (
 	ErrCodeInvalidListenHost   ErrorCode = "INVALID_LISTEN_HOST"
 	ErrCodeInvalidProxyURL     ErrorCode = "INVALID_PROXY_URL"
 	ErrCodeRegionBlocked       ErrorCode = "REGION_BLOCKED"
+	ErrCodeGitHubRateLimit     ErrorCode = "GITHUB_RATE_LIMIT"
 	ErrCodeInvalidBaseURL      ErrorCode = "INVALID_BASE_URL"
 	ErrCodeEmptyAPIKey         ErrorCode = "EMPTY_API_KEY"
 	ErrCodeAuthInvalid         ErrorCode = "AUTH_INVALID"
@@ -129,6 +132,25 @@ func ClassifyError(err error) *AppError {
 		(strings.Contains(lower, "code_exchange_failed") && strings.Contains(lower, "403") &&
 			(strings.Contains(lower, "region") || strings.Contains(lower, "country") || strings.Contains(lower, "territory"))) {
 		return NewAppError(ErrCodeRegionBlocked, "当前地区不受支持，请检查出站代理和节点地区", FixOpenSettingsService, nil)
+	}
+
+	var ghRateLimit *updates.RateLimitError
+	if errors.As(err, &ghRateLimit) || errors.Is(err, updates.ErrRateLimited) ||
+		strings.Contains(lower, "api rate limit exceeded") ||
+		strings.Contains(lower, "secondary rate limit") ||
+		strings.Contains(lower, "github rate limit") ||
+		strings.Contains(raw, "GitHub 请求频率受限") {
+		params := map[string]string{}
+		if ghRateLimit != nil && !ghRateLimit.ResetAt.IsZero() {
+			params["resetAt"] = ghRateLimit.ResetAt.Local().Format("15:04")
+		}
+		return WrapAppError(
+			ErrCodeGitHubRateLimit,
+			"GitHub 请求频率受限，请稍后重试或切换代理节点",
+			FixOpenSettingsService,
+			nonEmptyParams(params),
+			err,
+		)
 	}
 
 	// 1. OS / network typed errors

@@ -15,13 +15,14 @@ Previously, Go desktop methods returned plain `error` strings (often wrapping ra
 Define `ErrorCode`, `FixAction`, and `AppError` in `internal/desktop/errors.go`:
 
 - `AppError` carries:
-  - `code`: stable machine-readable enum (`PORT_IN_USE`, `NO_CLIENT_KEYS`, `INVALID_PORT`, `INVALID_LISTEN_HOST`, `INVALID_PROXY_URL`, `REGION_BLOCKED`, `INVALID_BASE_URL`, `EMPTY_API_KEY`, `AUTH_INVALID`, `UPSTREAM_UNREACHABLE`, `UPSTREAM_TIMEOUT`, `TLS_ERROR`, `NO_MODELS_DETECTED`, `DUPLICATE_SOURCE`, `SERVICE_NOT_RUNNING`, `SERVICE_ALREADY_RUNNING`, `SERVICE_START_TIMEOUT`, `LOGIN_IN_PROGRESS`, `LOGIN_CANCELLED`, `NOT_FOUND`, `CONFIG_READ_FAILED`, `CONFIG_WRITE_FAILED`, `CLI_INSTALL_FAILED`, `UNKNOWN`).
+  - `code`: stable machine-readable enum (`PORT_IN_USE`, `NO_CLIENT_KEYS`, `INVALID_PORT`, `INVALID_LISTEN_HOST`, `INVALID_PROXY_URL`, `REGION_BLOCKED`, `GITHUB_RATE_LIMIT`, `INVALID_BASE_URL`, `EMPTY_API_KEY`, `AUTH_INVALID`, `UPSTREAM_UNREACHABLE`, `UPSTREAM_TIMEOUT`, `TLS_ERROR`, `NO_MODELS_DETECTED`, `DUPLICATE_SOURCE`, `SERVICE_NOT_RUNNING`, `SERVICE_ALREADY_RUNNING`, `SERVICE_START_TIMEOUT`, `LOGIN_IN_PROGRESS`, `LOGIN_CANCELLED`, `NOT_FOUND`, `CONFIG_READ_FAILED`, `CONFIG_WRITE_FAILED`, `CLI_INSTALL_FAILED`, `UNKNOWN`).
   - `message`: concise fallback message.
   - `detail`: optional diagnostic text for debugging.
   - `params`: optional key-value map (e.g., `{ "port": "8317" }`).
   - `fix`: optional actionable remediation identifier (`switch_free_port`, `open_settings_service`, `open_settings_keys`, `start_service`).
 - `ClassifyError(err)` maps already-typed `*AppError` values as well as standard OS/network/domain errors (`syscall.EADDRINUSE`, `context.DeadlineExceeded`, TLS/DNS/connection errors, known domain sentinels) into a structured `*AppError`.
 - `REGION_BLOCKED` takes precedence over generic authorization errors for a region-denied token exchange. It and `INVALID_PROXY_URL` link to service settings and omit raw provider responses or proxy credentials.
+- `GITHUB_RATE_LIMIT` takes precedence over generic HTTP 403 authorization errors for GitHub API rate-limit responses (HTTP 403 with `X-RateLimit-Remaining: 0` or rate-limit body, and HTTP 429). It carries optional `params.resetAt` and `fix: open_settings_service`, and `UpdatePrefsStatus.lastError` exposes structured update failures to the update card.
 - `Status` includes `errorDetail *AppError` alongside `error string` so asynchronous startup or runtime failures retain their code, parameters, and fix action across `Status()` polling and `server:status` events.
 - `Runtime.SwitchToAvailablePort()` (exposed via `App.SwitchToAvailablePort()`) finds an open TCP port on the configured listen host, persists it into `config.yaml`, and starts the proxy.
 

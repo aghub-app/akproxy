@@ -45,6 +45,12 @@ func DetectInstalledAgents() []string {
 	return found
 }
 
+// FindBinary locates an executable by name across process PATH, login-shell PATH,
+// and common user/system installation directories.
+func FindBinary(name string) (string, bool) {
+	return findExecutableInDirs(name, agentSearchDirs())
+}
+
 func detectAgentsInDirs(names, dirs []string) []string {
 	found := make([]string, 0, len(names))
 	for _, name := range names {
@@ -56,6 +62,11 @@ func detectAgentsInDirs(names, dirs []string) []string {
 }
 
 func hasExecutableInDirs(name string, dirs []string) bool {
+	_, ok := findExecutableInDirs(name, dirs)
+	return ok
+}
+
+func findExecutableInDirs(name string, dirs []string) (string, bool) {
 	candidates := []string{name}
 	if runtime.GOOS == "windows" {
 		candidates = []string{name + ".exe", name + ".cmd", name + ".bat", name}
@@ -71,11 +82,11 @@ func hasExecutableInDirs(name string, dirs []string) bool {
 				continue
 			}
 			if runtime.GOOS == "windows" || info.Mode()&0o111 != 0 {
-				return true
+				return full, true
 			}
 		}
 	}
-	return false
+	return "", false
 }
 
 func agentSearchDirs() []string {
@@ -111,6 +122,10 @@ func agentSearchDirs() []string {
 		}
 		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
 			add(filepath.Join(localAppData, "pnpm"))
+			add(filepath.Join(localAppData, "Programs", "GitHub CLI"))
+		}
+		if programFiles := os.Getenv("ProgramFiles"); programFiles != "" {
+			add(filepath.Join(programFiles, "GitHub CLI"))
 		}
 		if home != "" {
 			add(filepath.Join(home, ".bun", "bin"))

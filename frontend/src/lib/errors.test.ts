@@ -48,3 +48,24 @@ test("region-blocked login points to the outbound proxy, not API key replacement
   assert.equal(zh.fix, "open_settings_service");
   assert.equal(formatAppError(err, "en").title, "This region is unsupported. Check your outbound proxy and its exit region.");
 });
+
+test("GitHub rate limit error formats reset time and points to service settings", () => {
+  const withReset = {
+    code: "GITHUB_RATE_LIMIT",
+    fix: "open_settings_service",
+    params: { resetAt: "03:15" },
+  };
+  assert.equal(
+    formatAppError(withReset, "zh-CN").title,
+    "GitHub 请求频率受限（约 03:15 恢复），可切换代理节点或登录 gh 后重试",
+  );
+  assert.equal(formatAppError(withReset, "zh-CN").fix, "open_settings_service");
+  assert.equal(
+    formatAppError(withReset, "en").title,
+    "GitHub rate limit reached (resets around 03:15). Switch your proxy node or sign in with gh, then try again.",
+  );
+  assert.equal(
+    formatAppError({ code: "GITHUB_RATE_LIMIT" }, "zh-CN").title,
+    "GitHub 请求频率受限，可切换代理节点或登录 gh 后重试",
+  );
+});

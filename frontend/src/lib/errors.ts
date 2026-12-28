@@ -127,6 +127,11 @@ export function formatAppError(error: unknown, locale: Locale = currentLocale())
     case "REGION_BLOCKED":
       title = t("当前地区不受支持，请检查出站代理和节点地区");
       break;
+    case "GITHUB_RATE_LIMIT":
+      title = params.resetAt
+        ? t("GitHub 请求频率受限（约 {resetAt} 恢复），可切换代理节点或登录 gh 后重试", { resetAt: params.resetAt })
+        : t("GitHub 请求频率受限，可切换代理节点或登录 gh 后重试");
+      break;
     case "INVALID_BASE_URL":
       title = parsed.message ? localizeErrorMessage(parsed.message, locale) : t("Base URL 格式无效");
       break;

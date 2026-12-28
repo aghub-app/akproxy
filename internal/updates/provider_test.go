@@ -13,7 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
@@ -254,4 +256,256 @@ func TestReleaseChannels(t *testing.T) {
 			}
 		})
 	}
+}
+
+func testZipArchive(t *testing.T, content string) ([]byte, string) {
+	t.Helper()
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	entry, err := zw.Create("akproxy.app/Contents/MacOS/akproxy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	payload := archive.Bytes()
+	return payload, fmt.Sprintf("%x", sha256.Sum256(payload))
+}
+
+func TestGHTokenInjectionHostScopedAnd401SelfHeal(t *testing.T) {
+	const asset = "akproxy-darwin-universal.zip"
+	payload, digest := testZipArchive(t, "gh-token-payload")
+
+	var cdnSawAuth atomic.Bool
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			cdnSawAuth.Store(true)
+		}
+		switch r.URL.Path {
+		case "/sums":
+			fmt.Fprintf(w, "%s  %s\n", digest, asset)
+		case "/asset":
+			_, _ = w.Write(payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cdn.Close()
+
+	var apiSawAuth atomic.Int32
+	var rejectAuth atomic.Bool
+	var api *httptest.Server
+	api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if auth := r.Header.Get("Authorization"); auth != "" {
+			apiSawAuth.Add(1)
+			if rejectAuth.Load() {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+		}
+		switch r.URL.Path {
+		case "/repos/aghub-app/akproxy/releases/latest":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": "v1.1.0",
+				"assets": []map[string]any{
+					{"name": asset, "size": len(payload), "url": api.URL + "/redirect-asset"},
+					{"name": "SHA256SUMS", "url": api.URL + "/redirect-sums"},
+				},
+			})
+		case "/redirect-sums":
+			http.Redirect(w, r, cdn.URL+"/sums", http.StatusFound)
+		case "/redirect-asset":
+			http.Redirect(w, r, cdn.URL+"/asset", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer api.Close()
+
+	for _, env := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(env, t.TempDir())
+	}
+
+	var tokenCalls atomic.Int32
+	provider, err := NewProvider(api.URL, api.Client(), WithTokenProvider(func(context.Context) string {
+		tokenCalls.Add(1)
+		return "gho_test_secret_token"
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	u := updater.New(&testHost{})
+	if err := u.Init(updater.Config{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64", Providers: []updater.Provider{provider}, Window: updater.WindowNone}); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.CheckAndInstall(context.Background()); err != nil {
+		t.Fatalf("CheckAndInstall with gh token failed: %v", err)
+	}
+	if apiSawAuth.Load() == 0 {
+		t.Fatal("expected gh token to be attached to API requests")
+	}
+	if cdnSawAuth.Load() {
+		t.Fatal("gh token leaked to redirected CDN host")
+	}
+	if tokenCalls.Load() != 1 {
+		t.Fatalf("expected cached token lookup once, got %d", tokenCalls.Load())
+	}
+
+	// Simulate an expired/revoked gh token: 401 should invalidate cache and retry anonymously.
+	rejectAuth.Store(true)
+	rel, err := provider.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
+	if err != nil || rel == nil || rel.Version != "1.1.0" {
+		t.Fatalf("expected 401 self-heal anonymous retry to succeed, got rel=%+v err=%v", rel, err)
+	}
+}
+
+func TestRateLimitDetectionAndWebFallback(t *testing.T) {
+	const asset = "akproxy-darwin-universal.zip"
+	payload, digest := testZipArchive(t, "fallback-payload")
+	resetUnix := time.Now().Add(45 * time.Minute).Truncate(time.Second).Unix()
+
+	rateLimitedAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Mode") == "429" {
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"message":"You have exceeded a secondary rate limit"}`))
+			return
+		}
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", fmt.Sprintf("%d", resetUnix))
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"API rate limit exceeded for 1.2.3.4"}`))
+	}))
+	defer rateLimitedAPI.Close()
+
+	t.Run("typed rate limit error without fallback", func(t *testing.T) {
+		p, err := NewProvider(rateLimitedAPI.URL, rateLimitedAPI.Client())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = p.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"})
+		var rlErr *RateLimitError
+		if !errors.Is(err, ErrRateLimited) || !errors.As(err, &rlErr) {
+			t.Fatalf("expected RateLimitError, got %v", err)
+		}
+		if rlErr.StatusCode != http.StatusForbidden || rlErr.ResetAt.Unix() != resetUnix {
+			t.Fatalf("unexpected rate limit metadata: %+v", rlErr)
+		}
+	})
+
+	t.Run("stable fallback via web latest redirect and SHA256SUMS", func(t *testing.T) {
+		for _, env := range []string{"TMPDIR", "TMP", "TEMP"} {
+			t.Setenv(env, t.TempDir())
+		}
+		var web *httptest.Server
+		web = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "" {
+				t.Errorf("fallback request leaked Authorization header")
+			}
+			switch r.URL.Path {
+			case "/aghub-app/akproxy/releases/latest":
+				http.Redirect(w, r, web.URL+"/aghub-app/akproxy/releases/tag/v1.1.0", http.StatusFound)
+			case "/aghub-app/akproxy/releases/download/v1.1.0/SHA256SUMS":
+				fmt.Fprintf(w, "%s  %s\n", digest, asset)
+			case "/aghub-app/akproxy/releases/download/v1.1.0/" + asset:
+				_, _ = w.Write(payload)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer web.Close()
+
+		p, err := NewProvider(rateLimitedAPI.URL, rateLimitedAPI.Client(), WithWebBaseURL(web.URL))
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := updater.New(&testHost{})
+		if err := u.Init(updater.Config{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64", Providers: []updater.Provider{p}, Window: updater.WindowNone}); err != nil {
+			t.Fatal(err)
+		}
+		if err := u.CheckAndInstall(context.Background()); err != nil {
+			t.Fatalf("stable fallback CheckAndInstall failed: %v", err)
+		}
+		if u.State() != updater.StateReady {
+			t.Fatalf("state = %s, want ready", u.State())
+		}
+	})
+
+	t.Run("rc fallback via releases.atom selects highest valid SemVer", func(t *testing.T) {
+		for _, env := range []string{"TMPDIR", "TMP", "TEMP"} {
+			t.Setenv(env, t.TempDir())
+		}
+		var web *httptest.Server
+		web = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/aghub-app/akproxy/releases.atom":
+				_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry><id>tag:github.com,2008:Repository/1/v2.0.0-beta.1</id><link rel="alternate" href="%s/aghub-app/akproxy/releases/tag/v2.0.0-beta.1"/></entry>
+  <entry><id>tag:github.com,2008:Repository/1/v1.2.0-rc.2</id><link rel="alternate" href="%s/aghub-app/akproxy/releases/tag/v1.2.0-rc.2"/></entry>
+  <entry><id>tag:github.com,2008:Repository/1/v1.2.0-rc.10</id><link rel="alternate" href="%s/aghub-app/akproxy/releases/tag/v1.2.0-rc.10"/></entry>
+  <entry><id>tag:github.com,2008:Repository/1/v1.1.0</id><link rel="alternate" href="%s/aghub-app/akproxy/releases/tag/v1.1.0"/></entry>
+</feed>`, web.URL, web.URL, web.URL, web.URL)
+			case "/aghub-app/akproxy/releases/download/v1.2.0-rc.10/SHA256SUMS":
+				fmt.Fprintf(w, "%s  %s\n", digest, asset)
+			case "/aghub-app/akproxy/releases/download/v1.2.0-rc.10/" + asset:
+				_, _ = w.Write(payload)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer web.Close()
+
+		p, err := NewProvider(rateLimitedAPI.URL, rateLimitedAPI.Client(), WithWebBaseURL(web.URL))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.SetChannel("rc")
+
+		rel, err := p.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.2.0-rc.2", Platform: "darwin", Arch: "arm64"})
+		if err != nil || rel == nil || rel.Version != "1.2.0-rc.10" {
+			t.Fatalf("rc atom fallback = %+v, %v", rel, err)
+		}
+		// Never downgrade when already on newer stable.
+		rel, err = p.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.2.0", Platform: "darwin", Arch: "arm64"})
+		if err != nil || rel != nil {
+			t.Fatalf("expected up-to-date on 1.2.0, got %+v, %v", rel, err)
+		}
+	})
+
+	t.Run("fallback enforces missing checksum and preserves rate limit error when web fails", func(t *testing.T) {
+		var mode string
+		var web *httptest.Server
+		web = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if mode == "down" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			switch r.URL.Path {
+			case "/aghub-app/akproxy/releases/latest":
+				http.Redirect(w, r, web.URL+"/aghub-app/akproxy/releases/tag/v1.1.0", http.StatusFound)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer web.Close()
+
+		p, err := NewProvider(rateLimitedAPI.URL, rateLimitedAPI.Client(), WithWebBaseURL(web.URL))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"}); !errors.Is(err, ErrMissingChecksum) {
+			t.Fatalf("missing checksum in fallback = %v", err)
+		}
+
+		mode = "down"
+		if _, err := p.Check(context.Background(), updater.CheckRequest{CurrentVersion: "1.0.0", Platform: "darwin", Arch: "arm64"}); !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("when fallback also fails, expected original ErrRateLimited, got %v", err)
+		}
+	})
 }

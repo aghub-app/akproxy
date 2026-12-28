@@ -127,6 +127,7 @@ export enum ErrorCode {
     ErrCodeInvalidListenHost = "INVALID_LISTEN_HOST",
     ErrCodeInvalidProxyURL = "INVALID_PROXY_URL",
     ErrCodeRegionBlocked = "REGION_BLOCKED",
+    ErrCodeGitHubRateLimit = "GITHUB_RATE_LIMIT",
     ErrCodeInvalidBaseURL = "INVALID_BASE_URL",
     ErrCodeEmptyAPIKey = "EMPTY_API_KEY",
     ErrCodeAuthInvalid = "AUTH_INVALID",
