@@ -755,8 +755,8 @@ const fallback = new URL(localePath(defaultLocale), Astro.site).href;
       const ua = navigator.userAgent;
       if (/iPhone|iPad|iPod|Android/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return null;
       if (/Mac/.test(ua)) return { os: "macOS", file: "akproxy.dmg" };
-      if (/Windows/.test(ua)) return { os: "Windows", file: "akproxy-windows-amd64.zip" };
-      if (/Linux/.test(ua)) return { os: "Linux", file: "akproxy-linux-amd64.tar.gz" };
+      if (/Windows/.test(ua)) return { os: "Windows", file: "akproxy-windows-amd64-full.zip" };
+      if (/Linux/.test(ua)) return { os: "Linux", file: "akproxy-linux-amd64-full.tar.gz" };
       return null;
     })();
 

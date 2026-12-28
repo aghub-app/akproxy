@@ -22,7 +22,7 @@
 - 每页有自己的 `<html lang>`、`<title>`、`description`、`canonical`，以及 `hreflang` 为 `zh`、`en` 和 `x-default`（指向中文根路径）的互链。站点地址固定为 `https://akproxy.akr.moe`。
 - `@astrojs/sitemap` 生成带 `hreflang` 的站点地图，`robots.txt` 指向它。
 - 语言切换是指向另一语言地址的普通链接。不根据浏览器语言自动跳转，也不记住上次的选择，避免搜索引擎和访客拿到与地址不符的内容。
-- 页面里只剩下载按钮识别系统、点击复制地址和 WebGL 三段脚本。图片和图标改用根路径引用（`/public/…`、`/favicon.svg`），两个语言地址都能取到。
+- 页面里只剩下载按钮识别系统、点击复制地址和 WebGL 三段脚本。macOS 下载 DMG，Windows 和 Linux 下载含命令行的 `-full` 完整包，单文件更新包留给应用内更新器。图片和图标改用根路径引用（`/public/…`、`/favicon.svg`），两个语言地址都能取到。
 
 ### 部署
 
