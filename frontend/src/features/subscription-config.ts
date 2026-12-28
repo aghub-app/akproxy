@@ -1,11 +1,18 @@
-import type { KeySubscription } from "@/lib/providers";
+import type { KeySubscription, SubscriptionID } from "@/lib/providers";
+import { subscriptionDescriptors } from "../lib/subscriptions.generated.ts";
 
-export const sessionLimitProviders = new Set(["codex", "claude", "xai", "devin", "antigravity", "kimi", "kimi-ai", "kimi.ai", "meta", "copilot"]);
+export const sessionLimitProviders = new Set<string>();
+export const deviceLoginConfig = new Map<SubscriptionID, { event: string; title: string }>();
+export const siteLabels: Record<string, string> = { kimi: "中文站", "kimi-ai": "国际站" };
 
-export const deviceLoginConfig: Record<string, { event: string; title: string }> = {
-  meta: { event: "login:meta-code", title: "授权 Meta 账号" },
-  copilot: { event: "login:copilot-code", title: "授权 GitHub Copilot 账号" },
-};
+for (const service of subscriptionDescriptors) {
+  if (service.supportsUsage && service.authKind !== "api-key") {
+    for (const provider of service.providerAliases) sessionLimitProviders.add(provider);
+  }
+  if (service.authKind === "device") {
+    deviceLoginConfig.set(service.id, { event: service.deviceEvent, title: `授权 ${service.name} 账号` });
+  }
+}
 
 type CatalogGuide = {
   title: string;

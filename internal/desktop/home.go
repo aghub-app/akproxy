@@ -49,7 +49,7 @@ func (r *Runtime) Home() (HomeSnapshot, error) {
 		if record == nil {
 			continue
 		}
-		if accountPage(record.Provider) != "" {
+		if r.subscriptions().providers[record.Provider].service != nil {
 			out.HasCredentials = true
 			break
 		}

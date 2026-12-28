@@ -40,7 +40,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { addSilentToast, toastManager } from "@/components/ui/toast";
 import { defaultUsageOptions, UsageBars } from "@/features/usage";
-import { catalogGuides, deviceLoginConfig, sessionLimitProviders } from "@/features/subscription-config";
+import { catalogGuides, deviceLoginConfig, sessionLimitProviders, siteLabels } from "@/features/subscription-config";
 import { SubscriptionDetails } from "@/features/subscription-details";
 import { api, errorText, type Account, type APISource } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
@@ -53,6 +53,10 @@ import { usePresentation } from "@/presentation";
 type FlatAccountItem =
   | { kind: "oauth"; service: Subscription; account: Account }
   | { kind: "key"; service: Subscription & { id: KeySubscription }; source: APISource };
+
+function supportsUsage(item: FlatAccountItem) {
+  return item.kind === "key" ? item.service.supportsUsage : sessionLimitProviders.has(item.account.provider);
+}
 
 type PendingDelete =
   | { kind: "oauth"; account: Account }
@@ -67,7 +71,7 @@ export function SubscriptionIndex() {
   const statusQuery = useQuery({ queryKey: ["status"], queryFn: api.status });
   const [addOpen, setAddOpen] = useState(false);
   const [selectedServiceId, setSelectedServiceId] = useState<SubscriptionID | null>(null);
-  const [kimiSite, setKimiSite] = useState<"kimi" | "kimi-ai">("kimi");
+  const [loginSite, setLoginSite] = useState("");
   const [signingIn, setSigningIn] = useState(false);
   const [deviceCode, setDeviceCode] = useState<{ serviceId: SubscriptionID; code: string; url: string } | null>(null);
   const [deviceCopied, setDeviceCopied] = useState<boolean | null>(null);
@@ -100,8 +104,7 @@ export function SubscriptionIndex() {
   }, []);
 
   useEffect(() => {
-    const offs = (["meta", "copilot"] as const).map((serviceId) => {
-      const cfg = deviceLoginConfig[serviceId];
+    const offs = Array.from(deviceLoginConfig, ([serviceId, cfg]) => {
       return Events.On(cfg.event, (event) => {
         if (deviceLoginServiceRef.current !== serviceId) return;
         const code = event.data as { code: string; url: string };
@@ -144,14 +147,12 @@ export function SubscriptionIndex() {
     }
   }
 
-  const hasUsageAccounts = items.some((item) =>
-    item.kind === "key" || sessionLimitProviders.has(item.account.provider),
-  );
+  const hasUsageAccounts = items.some(supportsUsage);
 
   const refreshAllUsage = useMutation({
     mutationFn: async () => {
       const activeIds = services
-        .filter((s) => (s.summary?.count ?? 0) > 0)
+        .filter((service) => service.supportsUsage && (service.summary?.count ?? 0) > 0)
         .map((s) => s.id);
       await Promise.all(
         activeIds.map(async (id) => {
@@ -261,7 +262,7 @@ export function SubscriptionIndex() {
   });
 
   async function runLogin(loginId: string, serviceId: SubscriptionID, reauthorize = false) {
-    if (serviceId === "meta" || serviceId === "copilot") {
+    if (deviceLoginConfig.has(serviceId)) {
       deviceLoginServiceRef.current = serviceId;
     }
     setSigningIn(true);
@@ -325,7 +326,7 @@ export function SubscriptionIndex() {
   const selectedKeyGuide = selectedServiceId && usesKey(selectedServiceId)
     ? catalogGuides[selectedServiceId]
     : null;
-  const selectedDeviceLogin = selectedServiceId ? deviceLoginConfig[selectedServiceId] : undefined;
+  const selectedDeviceLogin = selectedServiceId ? deviceLoginConfig.get(selectedServiceId) : undefined;
 
   const addDialog = (
     <Dialog
@@ -344,9 +345,9 @@ export function SubscriptionIndex() {
             </DialogHeader>
             <div className="dialog-body">
               <div className="picker-grid">
-                {services.map(({ id, icon: Icon, label, summary }) => {
+                {services.map(({ id, icon: Icon, label, summary, sites }) => {
                   const count = summary?.count ?? 0;
-                  const immediateLogin = !usesKey(id) && id !== "kimi";
+                  const immediateLogin = sites.length === 1;
                   return (
                     <button
                       key={id}
@@ -355,11 +356,11 @@ export function SubscriptionIndex() {
                       className="picker-service-item"
                       onClick={() => {
                         setSelectedServiceId(id);
-                        setKimiSite("kimi");
+                        setLoginSite(sites[0] ?? "");
                         setApiKey("");
                         setKeyError("");
                         if (immediateLogin) {
-                          void runLogin(id, id);
+                          void runLogin(sites[0], id);
                         }
                       }}
                     >
@@ -464,25 +465,24 @@ export function SubscriptionIndex() {
                   ? selectedDeviceLogin
                     ? t("正在获取验证码…")
                     : t("正在等待授权…")
-                  : selectedService.id === "kimi"
+                  : selectedService.sites.length > 1
                     ? t("选择账号所在的站点。")
                     : t("使用已有账号在浏览器中登录。")}
               </DialogDescription>
             </DialogHeader>
-            {selectedService.id === "kimi" ? (
+            {selectedService.sites.length > 1 ? (
               <div className="dialog-body">
                 <Field>
                   <FieldLabel>{t("账号站点")}</FieldLabel>
                   <SegmentedControl
                     disabled={signingIn}
                     aria-label={t("账号站点")}
-                    value={kimiSite}
-                    onValueChange={(value) => {
-                      if (value === "kimi" || value === "kimi-ai") setKimiSite(value);
-                    }}
+                    value={loginSite}
+                    onValueChange={(value) => { if (value) setLoginSite(value); }}
                   >
-                    <SegmentedControlItem value="kimi">{t("中文站")}</SegmentedControlItem>
-                    <SegmentedControlItem value="kimi-ai">{t("国际站")}</SegmentedControlItem>
+                    {selectedService.sites.map((site) => (
+                      <SegmentedControlItem key={site} value={site}>{t(siteLabels[site] ?? site)}</SegmentedControlItem>
+                    ))}
                   </SegmentedControl>
                 </Field>
               </div>
@@ -505,12 +505,7 @@ export function SubscriptionIndex() {
                 {!signingIn && (
                   <Button
                     disabled={loginActive}
-                    onClick={() =>
-                      void runLogin(
-                        selectedService.id === "kimi" ? kimiSite : selectedService.id,
-                        selectedService.id,
-                      )
-                    }
+                    onClick={() => void runLogin(loginSite, selectedService.id)}
                   >
                     {t("登录")}
                   </Button>
@@ -523,7 +518,7 @@ export function SubscriptionIndex() {
     </Dialog>
   );
 
-  const activeDeviceCfg = deviceCode ? deviceLoginConfig[deviceCode.serviceId] : undefined;
+  const activeDeviceCfg = deviceCode ? deviceLoginConfig.get(deviceCode.serviceId) : undefined;
   const deviceDialog = (
     <Dialog
       open={deviceCode !== null}
@@ -693,9 +688,7 @@ export function SubscriptionIndex() {
               || (!usageItem && (usageState?.isFetching ?? false));
             const plan = usageItem?.plan?.trim() || "";
             const needsReauth = item.kind === "oauth" && running && item.account.needsReauthorization;
-            const showUsage = usageEnabled && !needsReauth && (
-              item.kind === "key" || sessionLimitProviders.has(item.account.provider)
-            );
+            const showUsage = usageEnabled && !needsReauth && supportsUsage(item);
             const titleText = item.kind === "oauth"
               ? maskAccountLabel(item.account.label || item.account.id, livestream)
               : maskAccountLabel(sourceKeyLabel(item.source.keyMask, livestream), livestream);
@@ -858,9 +851,7 @@ export function SubscriptionIndex() {
           const usageLoading = (usageState?.isLoading ?? false)
             || (!usageItem && (usageState?.isFetching ?? false));
           const needsReauth = item.kind === "oauth" && running && item.account.needsReauthorization;
-          const showUsage = usageEnabled && !needsReauth && (
-            item.kind === "key" || sessionLimitProviders.has(item.account.provider)
-          );
+          const showUsage = usageEnabled && !needsReauth && supportsUsage(item);
           const fallbackLabel = item.kind === "oauth"
             ? (item.account.label || item.account.id)
             : item.source.keyMask;

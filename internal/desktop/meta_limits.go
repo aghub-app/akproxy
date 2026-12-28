@@ -7,7 +7,22 @@ import (
 	"math"
 	"net/http"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
+
+type metaSubscription struct{}
+
+func (metaSubscription) Spec() Spec {
+	return Spec{ID: "meta", Name: "Meta",
+		ExcludeTemplates: []string{"meta"}}
+}
+
+func (metaSubscription) DeviceEvent() string { return "login:meta-code" }
+func (metaSubscription) DeviceAuth(emit Emit) auth.Authenticator {
+	return metaAuthenticator{emit: emit}
+}
 
 type metaQuotaWindow struct {
 	UsedPercent        *float64 `json:"used_percent"`
@@ -24,8 +39,8 @@ type metaQuotaResponse struct {
 	} `json:"subs_usage"`
 }
 
-func fetchMetaLimits(ctx context.Context, metadata map[string]any) (AccountUsage, error) {
-	return fetchMetaLimitsAt(ctx, metadata, metaKeyURL, &http.Client{Timeout: limitsTimeout})
+func (metaSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
+	return fetchMetaLimitsAt(ctx, record.Metadata, metaKeyURL, &http.Client{Timeout: limitsTimeout})
 }
 
 func fetchMetaLimitsAt(ctx context.Context, metadata map[string]any, endpoint string, client *http.Client) (AccountUsage, error) {

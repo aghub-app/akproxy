@@ -9,10 +9,24 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
+type devinSubscription struct{}
+
+func (devinSubscription) Spec() Spec {
+	return Spec{ID: "devin", Name: "Devin"}
+}
+
+func (devinSubscription) BrowserRoutes() []BrowserRoute {
+	return []BrowserRoute{{LoginID: "devin", Provider: "devin", Authenticator: auth.NewDevinAuthenticator()}}
+}
+
 // Devin 的额度来自 GetUserStatus（Connect-RPC，JSON 编码）。会话令牌长期有效，无需刷新。
-func fetchDevinLimits(ctx context.Context, sessionToken string) (AccountUsage, error) {
+func (devinSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
+	sessionToken := metadataString(record.Metadata, "session_token")
 	if sessionToken == "" {
 		return AccountUsage{}, fmt.Errorf("这个账号没有可用的登录令牌")
 	}

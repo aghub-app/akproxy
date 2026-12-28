@@ -9,10 +9,25 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
+type grokSubscription struct{}
+
+func (grokSubscription) Spec() Spec {
+	return Spec{ID: "grok", Name: "Grok",
+		ExcludeTemplates: []string{"xai"}, CatalogByProvider: map[string]string{"xai": "xai"}}
+}
+
+func (grokSubscription) BrowserRoutes() []BrowserRoute {
+	return []BrowserRoute{{LoginID: "grok", Provider: "xai", Authenticator: auth.NewXAIAuthenticator()}}
+}
+
 // Grok 的周窗口百分比来自 credits 计费接口，套餐名来自设置接口。按月计费的旧账号没有周窗口。
-func fetchGrokLimits(ctx context.Context, token string) (AccountUsage, error) {
+func (grokSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
+	token := accessToken(record.Metadata)
 	if token == "" {
 		return AccountUsage{}, fmt.Errorf("这个账号没有可用的登录令牌")
 	}

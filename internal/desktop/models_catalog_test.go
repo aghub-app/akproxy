@@ -90,7 +90,7 @@ func TestModelsCatalogFetchPersistAndOfflineFallback(t *testing.T) {
 	cat.client = srv.Client()
 	cat.now = func() time.Time { return now }
 
-	provider, err := cat.Provider(context.Background(), catalogProviderOpenCodeGo, false)
+	provider, err := cat.Provider(context.Background(), pageOpenCodeGo, false)
 	if err != nil {
 		t.Fatalf("Provider(opencode-go) failed: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestModelsCatalogFetchPersistAndOfflineFallback(t *testing.T) {
 	}
 
 	// Second call within TTL uses cache without hitting server.
-	cmdProvider, err := cat.Provider(context.Background(), catalogProviderCommandCode, false)
+	cmdProvider, err := cat.Provider(context.Background(), pageCommandCode, false)
 	if err != nil {
 		t.Fatalf("Provider(commandcode) failed: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestModelsCatalogFetchPersistAndOfflineFallback(t *testing.T) {
 	catOffline.client = srv.Client()
 	catOffline.now = func() time.Time { return now.Add(24 * time.Hour) }
 
-	fallback, err := catOffline.Provider(context.Background(), catalogProviderOpenCodeGo, true)
+	fallback, err := catOffline.Provider(context.Background(), pageOpenCodeGo, true)
 	if err != nil {
 		t.Fatalf("expected offline fallback to succeed, got: %v", err)
 	}

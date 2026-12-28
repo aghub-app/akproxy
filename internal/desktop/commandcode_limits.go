@@ -4,12 +4,25 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 )
+
+type commandCodeSubscription struct{}
+
+const pageCommandCode = "commandcode"
+
+func (commandCodeSubscription) Spec() Spec {
+	return Spec{ID: pageCommandCode, Name: "Command Code Goat", Aliases: []string{"command-code", "command-code-goat", "goat"}}
+}
+
+func (commandCodeSubscription) CatalogID() string { return pageCommandCode }
+
+func (plan commandCodeSubscription) ValidateKey(ctx context.Context, client *http.Client, apiKey string, catalog CatalogProvider) error {
+	return validateUsageKey(ctx, client, apiKey, catalog.API, plan.Spec().Name, commandCodeCreditsURL, commandCodeUserAgent)
+}
 
 var (
 	commandCodeCreditsURL       = "https://api.commandcode.ai/alpha/billing/credits"
@@ -18,7 +31,7 @@ var (
 
 const commandCodeUserAgent = "cli"
 
-func fetchCommandCodeLimits(ctx context.Context, apiKey string) (AccountUsage, error) {
+func (commandCodeSubscription) KeyUsage(ctx context.Context, apiKey string) (AccountUsage, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
 		return AccountUsage{}, fmt.Errorf("缺少可用 API Key")
@@ -35,11 +48,11 @@ func fetchCommandCodeLimits(ctx context.Context, apiKey string) (AccountUsage, e
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		creditsBody, _, creditsErr = doCommandCodeRequest(ctx, commandCodeCreditsURL, apiKey)
+		creditsBody, _, creditsErr = keyLimits(ctx, commandCodeCreditsURL, apiKey, commandCodeUserAgent)
 	}()
 	go func() {
 		defer wg.Done()
-		subsBody, _, subsErr = doCommandCodeRequest(ctx, commandCodeSubscriptionsURL, apiKey)
+		subsBody, _, subsErr = keyLimits(ctx, commandCodeSubscriptionsURL, apiKey, commandCodeUserAgent)
 	}()
 	wg.Wait()
 
@@ -57,30 +70,6 @@ func fetchCommandCodeLimits(ctx context.Context, apiKey string) (AccountUsage, e
 		}
 	}
 	return usage, nil
-}
-
-func doCommandCodeRequest(ctx context.Context, endpoint, apiKey string) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, 0, fmt.Errorf("额度暂时读不到")
-	}
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	req.Header.Set("User-Agent", commandCodeUserAgent)
-	req.Header.Set("Accept", "application/json")
-	client := &http.Client{Timeout: limitsTimeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, 0, fmt.Errorf("额度暂时读不到")
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("额度暂时读不到")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, fmt.Errorf("额度接口返回 %d", resp.StatusCode)
-	}
-	return body, resp.StatusCode, nil
 }
 
 func parseCommandCodeCredits(body []byte) (AccountUsage, error) {

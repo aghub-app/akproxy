@@ -51,7 +51,7 @@ func TestIsEligibleCodexSupplementalModel(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isEligibleCodexSupplementalModel(tc.model); got != tc.want {
+			if got := defaultRegistry.syncSpecs[codexProviderName].isEligible(tc.model); got != tc.want {
 				t.Fatalf("isEligibleCodexSupplementalModel(%+v) = %v, want %v", tc.model, got, tc.want)
 			}
 		})
@@ -59,7 +59,7 @@ func TestIsEligibleCodexSupplementalModel(t *testing.T) {
 }
 
 func TestCodexSupplementalModelInfoMapping(t *testing.T) {
-	info := codexSupplementalModelInfo(CatalogModel{
+	info := defaultRegistry.syncSpecs[codexProviderName].toModelInfo(CatalogModel{
 		ID:               "gpt-7-astra",
 		Name:             "GPT-7 Astra",
 		ContextLimit:     1050000,
@@ -91,7 +91,7 @@ func TestCodexSupplementalModelInfoMapping(t *testing.T) {
 		t.Fatalf("expected default reasoning levels, got %+v", info.Thinking)
 	}
 
-	nonReasoning := codexSupplementalModelInfo(CatalogModel{
+	nonReasoning := defaultRegistry.syncSpecs[codexProviderName].toModelInfo(CatalogModel{
 		ID:        "gpt-5-plain",
 		Reasoning: false,
 	})
@@ -197,7 +197,7 @@ func TestCodexModelsSyncPreservesBuiltInAndSupplementsNew(t *testing.T) {
 	}
 
 	reg := cliproxy.GlobalModelRegistry()
-	syncer := newCodexModelsSync(reg, cat)
+	syncer := newModelsDevSync(reg, cat)
 	cliproxy.SetGlobalModelRegistryHook(syncer)
 	t.Cleanup(func() {
 		cliproxy.SetGlobalModelRegistryHook(nil)
@@ -362,7 +362,7 @@ func TestCodexModelsSyncHookAntiReentrancyAndNoDeadlock(t *testing.T) {
 	cat.mu.Unlock()
 
 	reg := newSyncHookRegistry()
-	syncer := newCodexModelsSync(reg, cat)
+	syncer := newModelsDevSync(reg, cat)
 	reg.hook = syncer
 
 	done := make(chan struct{})
@@ -420,7 +420,7 @@ func TestCodexModelsSyncCatalogRefreshHotReloadAndOfflineFallback(t *testing.T) 
 	cat.client = srv.Client()
 
 	reg := cliproxy.GlobalModelRegistry()
-	syncer := newCodexModelsSync(reg, cat)
+	syncer := newModelsDevSync(reg, cat)
 	cat.OnRefresh(func(ModelsCatalogCache) {
 		syncer.SyncAll()
 	})

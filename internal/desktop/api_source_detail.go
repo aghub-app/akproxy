@@ -31,9 +31,7 @@ func (r *Runtime) APISourceDetail(id string) (APISourceDetail, error) {
 	if strings.TrimSpace(id) == "" {
 		return APISourceDetail{}, errors.New("没有指定来源")
 	}
-	r.sourcesMu.Lock()
-	records, err := r.loadSourcesLocked()
-	r.sourcesMu.Unlock()
+	records, err := r.sourceRecords()
 	if err != nil {
 		return APISourceDetail{}, err
 	}

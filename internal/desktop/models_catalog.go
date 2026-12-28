@@ -22,32 +22,7 @@ const (
 	modelsCatalogFetchTimeout     = 20 * time.Second
 	modelsCatalogMaxBodyBytes     = 32 << 20
 	modelsCatalogTemplatesVersion = 1
-
-	catalogProviderOpenCodeGo  = "opencode-go"
-	catalogProviderCommandCode = "commandcode"
-	catalogProviderOpenAI      = "openai"
-	catalogProviderAnthropic   = "anthropic"
 )
-
-var trackedCatalogProviders = []string{
-	catalogProviderOpenCodeGo,
-	catalogProviderCommandCode,
-	catalogProviderOpenAI,
-	catalogProviderAnthropic,
-}
-
-var excludedTemplateProviderIDs = map[string]bool{
-	"opencode-go":           true,
-	"commandcode":           true,
-	"github-copilot":        true,
-	"meta":                  true,
-	"kimi-code-plan-cn":     true,
-	"kimi-code-plan-global": true,
-	"openai":                true,
-	"anthropic":             true,
-	"google":                true,
-	"xai":                   true,
-}
 
 var popularTemplateOrder = []string{
 	"deepseek",
@@ -119,11 +94,12 @@ type ModelsCatalogCache struct {
 
 // ModelsCatalog manages fetching, caching, and periodic syncing of models.dev metadata.
 type ModelsCatalog struct {
-	cachePath string
-	sourceURL string
-	client    *http.Client
-	ttl       time.Duration
-	now       func() time.Time
+	subscriptions *Registry
+	cachePath     string
+	sourceURL     string
+	client        *http.Client
+	ttl           time.Duration
+	now           func() time.Time
 
 	mu        sync.RWMutex
 	cache     ModelsCatalogCache
@@ -136,12 +112,13 @@ type ModelsCatalog struct {
 // NewModelsCatalog initializes a catalog manager backed by cachePath.
 func NewModelsCatalog(cachePath string) *ModelsCatalog {
 	return &ModelsCatalog{
-		cachePath: cachePath,
-		sourceURL: modelsDevDefaultURL,
-		client:    &http.Client{Timeout: modelsCatalogFetchTimeout},
-		ttl:       modelsCatalogRefreshInterval,
-		now:       time.Now,
-		stopCh:    make(chan struct{}),
+		subscriptions: defaultRegistry,
+		cachePath:     cachePath,
+		sourceURL:     modelsDevDefaultURL,
+		client:        &http.Client{Timeout: modelsCatalogFetchTimeout},
+		ttl:           modelsCatalogRefreshInterval,
+		now:           time.Now,
+		stopCh:        make(chan struct{}),
 	}
 }
 
@@ -295,7 +272,7 @@ func (c *ModelsCatalog) missingTrackedProviders() bool {
 	if c.cache.TemplatesVersion < modelsCatalogTemplatesVersion {
 		return true
 	}
-	for _, providerID := range trackedCatalogProviders {
+	for providerID := range c.subscriptions.tracked {
 		if p, ok := c.cache.Providers[providerID]; !ok || len(p.Models) == 0 {
 			return true
 		}
@@ -332,14 +309,14 @@ func (c *ModelsCatalog) TemplateProvider(ctx context.Context, templateID string,
 	if templateID == "" {
 		return CatalogProvider{}, fmt.Errorf("未选择提供商模板")
 	}
-	if excludedTemplateProviderIDs[templateID] {
+	if c.subscriptions.excluded[templateID] {
 		return CatalogProvider{}, fmt.Errorf("不支持的提供商模板")
 	}
 	provider, err := c.Provider(ctx, templateID, forceRefresh)
 	if err != nil {
 		return CatalogProvider{}, err
 	}
-	if !isProxyableCatalogProvider(provider) {
+	if !c.subscriptions.isProxyableCatalogProvider(provider) {
 		return CatalogProvider{}, fmt.Errorf("该提供商模板不支持反代")
 	}
 	return provider, nil
@@ -356,7 +333,7 @@ func (c *ModelsCatalog) cachedTemplates() []ProviderTemplate {
 	defer c.mu.RUnlock()
 	out := make([]ProviderTemplate, 0, len(c.cache.Providers))
 	for _, p := range c.cache.Providers {
-		if !isProxyableCatalogProvider(p) {
+		if !c.subscriptions.isProxyableCatalogProvider(p) {
 			continue
 		}
 		out = append(out, p.toTemplate())
@@ -473,7 +450,7 @@ func (c *ModelsCatalog) Refresh(ctx context.Context) (ModelsCatalogCache, error)
 		return ModelsCatalogCache{}, fmt.Errorf("models.dev 响应过大")
 	}
 
-	providers, err := parseModelsDevCatalog(body)
+	providers, err := c.subscriptions.parseModelsDevCatalog(body)
 	if err != nil {
 		return ModelsCatalogCache{}, err
 	}
@@ -570,10 +547,6 @@ type rawModelsDevModel struct {
 	} `json:"provider"`
 }
 
-func isTrackedProviderID(id string) bool {
-	return slices.Contains(trackedCatalogProviders, id)
-}
-
 func isSupportedTemplateNPM(providerID, npm string) bool {
 	switch strings.ToLower(strings.TrimSpace(npm)) {
 	case "", "@ai-sdk/openai-compatible", "@ai-sdk/openai", "@ai-sdk/anthropic":
@@ -605,8 +578,8 @@ func isProxyableTemplateEndpoint(rawAPI string) bool {
 	return true
 }
 
-func isProxyableCatalogProvider(p CatalogProvider) bool {
-	if p.ID == "" || excludedTemplateProviderIDs[p.ID] || len(p.Models) == 0 {
+func (registry *Registry) isProxyableCatalogProvider(p CatalogProvider) bool {
+	if p.ID == "" || registry.excluded[p.ID] || len(p.Models) == 0 {
 		return false
 	}
 	if !isSupportedTemplateNPM(p.ID, p.NPM) {
@@ -615,12 +588,12 @@ func isProxyableCatalogProvider(p CatalogProvider) bool {
 	return isProxyableTemplateEndpoint(p.API)
 }
 
-func parseModelsDevCatalog(data []byte) (map[string]CatalogProvider, error) {
+func (registry *Registry) parseModelsDevCatalog(data []byte) (map[string]CatalogProvider, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("解析 models.dev JSON 失败: %w", err)
 	}
-	out := make(map[string]CatalogProvider, len(trackedCatalogProviders))
+	out := make(map[string]CatalogProvider, len(registry.tracked))
 	for providerID, chunk := range raw {
 		if len(chunk) == 0 {
 			continue
@@ -636,7 +609,7 @@ func parseModelsDevCatalog(data []byte) (map[string]CatalogProvider, error) {
 		if id == "" {
 			continue
 		}
-		tracked := isTrackedProviderID(id)
+		tracked := registry.tracked[id]
 		candidate := CatalogProvider{
 			ID:   id,
 			Name: strings.TrimSpace(rp.Name),
@@ -645,7 +618,7 @@ func parseModelsDevCatalog(data []byte) (map[string]CatalogProvider, error) {
 			Env:  cleanStringSlice(rp.Env),
 			Doc:  strings.TrimSpace(rp.Doc),
 		}
-		if !tracked && (!isSupportedTemplateNPM(id, candidate.NPM) || excludedTemplateProviderIDs[id] || !isProxyableTemplateEndpoint(candidate.API)) {
+		if !tracked && (!isSupportedTemplateNPM(id, candidate.NPM) || registry.excluded[id] || !isProxyableTemplateEndpoint(candidate.API)) {
 			continue
 		}
 		models := make([]CatalogModel, 0, len(rp.Models))

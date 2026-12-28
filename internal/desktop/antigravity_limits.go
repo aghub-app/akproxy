@@ -11,7 +11,28 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
+
+type geminiSubscription struct{}
+
+func (geminiSubscription) Spec() Spec {
+	return Spec{ID: "gemini", Name: "Gemini",
+		ExcludeTemplates: []string{"google"}, CatalogByProvider: map[string]string{"antigravity": "google"}}
+}
+
+func (geminiSubscription) BrowserRoutes() []BrowserRoute {
+	return []BrowserRoute{{
+		LoginID: "gemini", Provider: "antigravity", Authenticator: auth.NewAntigravityAuthenticator(),
+		CallbackPort: 51121, CallbackPath: "/oauth-callback",
+	}}
+}
+
+func (geminiSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
+	return fetchAntigravityLimits(ctx, record.Metadata)
+}
 
 const (
 	antigravitySessionSeconds = int64(5 * time.Hour / time.Second)

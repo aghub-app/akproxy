@@ -33,11 +33,11 @@ export function useDirectoryState(running: boolean) {
   });
 
   const usageQueries = useQueries({
-    queries: services.map(({ id, summary }) => ({
+    queries: services.map(({ id, summary, supportsUsage }) => ({
       ...background,
       queryKey: ["account-usage", id],
       queryFn: () => api.accountUsage(id),
-      enabled: prefs.data?.prefs.usageEnabled === true && !!summary?.count,
+      enabled: supportsUsage && prefs.data?.prefs.usageEnabled === true && !!summary?.count,
     })),
   });
   const usageQueriesByService = new Map(

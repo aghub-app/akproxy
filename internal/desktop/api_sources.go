@@ -18,9 +18,7 @@ import (
 )
 
 const (
-	pageOpenCodeGo  = "opencode-go"
-	pageCommandCode = "commandcode"
-	pageCustom      = "custom"
+	pageCustom = "custom"
 
 	sourcesFilename = "sources.json"
 )
@@ -147,28 +145,33 @@ func (r *Runtime) saveSourcesLocked(records []apiSourceRecord) error {
 	return nil
 }
 
+func (r *Runtime) sourceRecords() ([]apiSourceRecord, error) {
+	r.sourcesMu.Lock()
+	defer r.sourcesMu.Unlock()
+	return r.loadSourcesLocked()
+}
+
 // APISources reads all managed cards in one snapshot, or filters to one page.
 func (r *Runtime) APISources(page string) ([]APISource, error) {
-	if page != "all" && !isAPISourcePage(page) {
+	if page != "all" && !r.subscriptions().isAPISourcePage(page) {
 		return []APISource{}, nil
 	}
-	r.sourcesMu.Lock()
-	records, err := r.loadSourcesLocked()
-	r.sourcesMu.Unlock()
+	records, err := r.sourceRecords()
 	if err != nil {
 		return nil, err
 	}
 	out := make([]APISource, 0, len(records))
 	for _, rec := range records {
-		if isAPISourcePage(rec.Page) && (page == "all" || rec.Page == page) {
+		if r.subscriptions().isAPISourcePage(rec.Page) && (page == "all" || rec.Page == page) {
 			out = append(out, rec.toDTO())
 		}
 	}
 	return out, nil
 }
 
-func isAPISourcePage(page string) bool {
-	return page == pageOpenCodeGo || page == pageCommandCode || page == pageCustom
+func (registry *Registry) isAPISourcePage(page string) bool {
+	service := registry.byID[page]
+	return page == pageCustom || service != nil && service.keyPlan != nil
 }
 
 func newSourceID() (string, error) {
@@ -290,7 +293,8 @@ func (r *Runtime) AddCustomSource(apiKey, rawBaseURL string) (APISource, error) 
 
 // AddCatalogSource validates the API key, syncs models from models.dev, and registers the provider.
 func (r *Runtime) AddCatalogSource(page, apiKey string) (APISource, error) {
-	if page != pageOpenCodeGo && page != pageCommandCode {
+	service := r.subscriptions().byID[page]
+	if service == nil || service.keyPlan == nil {
 		return APISource{}, fmt.Errorf("不支持的上游类型")
 	}
 	apiKey = strings.TrimSpace(apiKey)
@@ -301,11 +305,11 @@ func (r *Runtime) AddCatalogSource(page, apiKey string) (APISource, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), modelsCatalogFetchTimeout)
 	defer cancel()
 
-	catalog, err := r.catalog.Provider(ctx, page, false)
+	catalog, err := r.catalog.Provider(ctx, service.catalogID, false)
 	if err != nil {
 		return APISource{}, err
 	}
-	if err := r.validateCatalogKey(ctx, page, apiKey, catalog); err != nil {
+	if err := service.keyPlan.ValidateKey(ctx, r.probeHTTPClient(), apiKey, catalog); err != nil {
 		return APISource{}, err
 	}
 
@@ -441,7 +445,11 @@ func (r *Runtime) RefreshAPISource(id string) (APISource, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), modelsCatalogFetchTimeout)
 	defer cancel()
-	catalog, err := r.catalog.Provider(ctx, current.Page, true)
+	service := r.subscriptions().byID[current.Page]
+	if service == nil || service.keyPlan == nil {
+		return APISource{}, fmt.Errorf("不支持的上游类型")
+	}
+	catalog, err := r.catalog.Provider(ctx, service.catalogID, true)
 	if err != nil {
 		return APISource{}, err
 	}
@@ -510,60 +518,6 @@ func (r *Runtime) probeHTTPClient() *http.Client {
 		return r.httpClient
 	}
 	return &http.Client{Timeout: customProbeTimeout}
-}
-
-func (r *Runtime) validateCatalogKey(ctx context.Context, page, apiKey string, catalog CatalogProvider) error {
-	if r.validateKeyFn != nil {
-		return r.validateKeyFn(ctx, page, apiKey, catalog)
-	}
-	switch page {
-	case pageOpenCodeGo:
-		_, statusCode, err := doOpenCodeGoUsageRequest(ctx, openCodeGoUsageURL, apiKey)
-		if err == nil {
-			return nil
-		}
-		if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
-			return fmt.Errorf("API Key 无效或无权限（HTTP %d）", statusCode)
-		}
-		// Fallback to models endpoint if usage endpoint returned 404/5xx.
-		if catalog.API != "" {
-			attempt := probeOpenAIModels(ctx, r.probeHTTPClient(), catalog.API, apiKey)
-			if attempt.err == nil {
-				return nil
-			}
-			if attempt.statusCode == http.StatusUnauthorized || attempt.statusCode == http.StatusForbidden {
-				return fmt.Errorf("API Key 无效或无权限（HTTP %d）", attempt.statusCode)
-			}
-		}
-		return fmt.Errorf("校验 OpenCode Go API Key 失败，请检查密钥与网络")
-
-	case pageCommandCode:
-		_, statusCode, err := doCommandCodeRequest(ctx, commandCodeCreditsURL, apiKey)
-		if err == nil {
-			return nil
-		}
-		if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
-			return fmt.Errorf("API Key 无效或无权限（HTTP %d）", statusCode)
-		}
-		if catalog.API != "" {
-			req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(catalog.API, "/")+"/models", nil)
-			if reqErr == nil {
-				req.Header.Set("Authorization", "Bearer "+apiKey)
-				req.Header.Set("User-Agent", commandCodeUserAgent)
-				req.Header.Set("Accept", "application/json")
-				attempt := executeModelsProbe(r.probeHTTPClient(), req, protocolOpenAI, catalog.API)
-				if attempt.err == nil {
-					return nil
-				}
-				if attempt.statusCode == http.StatusUnauthorized || attempt.statusCode == http.StatusForbidden {
-					return fmt.Errorf("API Key 无效或无权限（HTTP %d）", attempt.statusCode)
-				}
-			}
-		}
-		return fmt.Errorf("校验 Command Code Goat API Key 失败，请检查密钥与网络")
-	default:
-		return fmt.Errorf("不支持的上游类型")
-	}
 }
 
 func buildCustomSourceRecord(id, apiKey string, probe CustomProbeResult) apiSourceRecord {

@@ -37,59 +37,78 @@ type UsageExtra struct {
 	Kind     string  `json:"kind"`
 }
 
-func supportsSessionLimit(provider string) bool {
-	switch provider {
-	case "codex", "claude", "xai", "devin", "antigravity", "kimi", "kimi-ai", "kimi.ai", "meta", "copilot":
-		return true
-	default:
-		return false
-	}
-}
-
-func sessionLimits(ctx context.Context, provider string, metadata map[string]any) (AccountUsage, error) {
+func accessToken(metadata map[string]any) string {
 	token := metadataString(metadata, "access_token")
 	if token == "" {
 		if nested, ok := metadata["token"].(map[string]any); ok {
 			token = metadataString(nested, "access_token")
 		}
 	}
-	switch provider {
-	case "claude":
-		return fetchClaudeLimits(ctx, token)
-	case "codex":
-		return fetchCodexLimits(ctx, token, metadataString(metadata, "account_id"))
-	case "xai":
-		return fetchGrokLimits(ctx, token)
-	case "devin":
-		return fetchDevinLimits(ctx, metadataString(metadata, "session_token"))
-	case "antigravity":
-		return fetchAntigravityLimits(ctx, metadata)
-	case "kimi", "kimi-ai", "kimi.ai":
-		return fetchKimiLimits(ctx, provider, metadata)
-	case "meta":
-		return fetchMetaLimits(ctx, metadata)
-	case "copilot":
-		return fetchCopilotLimits(ctx, metadata)
-	default:
-		return AccountUsage{}, fmt.Errorf("这个平台没有额度接口")
+	return token
+}
+
+func keyRequest(ctx context.Context, endpoint, apiKey, userAgent string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("额度暂时读不到")
 	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Accept", "application/json")
+	if userAgent != "" {
+		req.Header.Set("User-Agent", userAgent)
+	}
+	return req, nil
+}
+
+func keyLimits(ctx context.Context, endpoint, apiKey, userAgent string) ([]byte, int, error) {
+	req, err := keyRequest(ctx, endpoint, apiKey, userAgent)
+	if err != nil {
+		return nil, 0, err
+	}
+	return limitsResponse(req)
+}
+
+func validateUsageKey(ctx context.Context, client *http.Client, apiKey, baseURL, name, endpoint, userAgent string) error {
+	_, status, err := keyLimits(ctx, endpoint, apiKey, userAgent)
+	if err == nil {
+		return nil
+	}
+	if status != http.StatusUnauthorized && status != http.StatusForbidden && baseURL != "" {
+		req, err := keyRequest(ctx, strings.TrimRight(baseURL, "/")+"/models", apiKey, userAgent)
+		if err == nil {
+			attempt := executeModelsProbe(client, req, protocolOpenAI, baseURL)
+			if attempt.err == nil {
+				return nil
+			}
+			status = attempt.statusCode
+		}
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return fmt.Errorf("API Key 无效或无权限（HTTP %d）", status)
+	}
+	return fmt.Errorf("校验 %s API Key 失败，请检查密钥与网络", name)
 }
 
 func doLimits(req *http.Request) ([]byte, error) {
+	body, _, err := limitsResponse(req)
+	return body, err
+}
+
+func limitsResponse(req *http.Request) ([]byte, int, error) {
 	client := &http.Client{Timeout: limitsTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("额度暂时读不到")
+		return nil, 0, fmt.Errorf("额度暂时读不到")
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("额度暂时读不到")
+		return nil, resp.StatusCode, fmt.Errorf("额度暂时读不到")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("额度接口返回 %d", resp.StatusCode)
+		return nil, resp.StatusCode, fmt.Errorf("额度接口返回 %d", resp.StatusCode)
 	}
-	return body, nil
+	return body, resp.StatusCode, nil
 }
 
 func jsonNumber(value any) (float64, bool) {

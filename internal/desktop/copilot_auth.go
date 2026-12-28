@@ -81,7 +81,7 @@ func (a copilotAuthenticator) Login(ctx context.Context, cfg *config.Config, _ *
 		return nil, errors.New("GitHub Copilot 返回了无效的验证链接")
 	}
 	if a.emit != nil && ctx.Err() == nil {
-		a.emit("login:copilot-code", CopilotLoginCode{Code: device.UserCode, URL: verificationURL})
+		a.emit(copilotSubscription{}.DeviceEvent(), CopilotLoginCode{Code: device.UserCode, URL: verificationURL})
 	}
 
 	limit := 15 * time.Minute

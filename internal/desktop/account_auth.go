@@ -27,7 +27,7 @@ func (s sameAccountStore) Save(ctx context.Context, record *coreauth.Auth) (stri
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if record == nil || record.ID != s.target.ID || !sameAuthProvider(record.Provider, s.target.Provider) {
+	if record == nil || record.ID != s.target.ID || record.Provider != s.target.Provider {
 		return "", fmt.Errorf("重新授权得到的不是所选账号，请在浏览器中选择原账号")
 	}
 	if s.authDir != "" {
@@ -42,10 +42,6 @@ func (s sameAccountStore) Save(ctx context.Context, record *coreauth.Auth) (stri
 	return s.Store.Save(ctx, record)
 }
 
-func sameAuthProvider(got, expected string) bool {
-	return got == expected || got == "kimi-ai" && expected == "kimi.ai"
-}
-
 func needsReauthorization(record *coreauth.Auth) bool {
 	if record == nil || record.Status != coreauth.StatusError {
 		return false
@@ -55,21 +51,6 @@ func needsReauthorization(record *coreauth.Auth) bool {
 		return true
 	default:
 		return false
-	}
-}
-
-func reauthProvider(provider string) (string, bool) {
-	switch provider {
-	case "codex", "claude", "kimi", "kimi-ai", "devin", "meta", "copilot":
-		return provider, true
-	case "xai":
-		return "xai", true
-	case "antigravity":
-		return "antigravity", true
-	case "kimi.ai":
-		return "kimi-ai", true
-	default:
-		return "", false
 	}
 }
 
