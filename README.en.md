@@ -79,10 +79,10 @@ Data lives in `akproxy/` under the OS user config directory. On macOS that is `~
 
 ## Development
 
-You need Go 1.26, Node.js, pnpm, and the Wails build dependencies for your OS. The Go module and the frontend runtime are pinned to Wails `v3.0.0-beta.24`.
+You need Go 1.26, Node.js, pnpm, and the Wails build dependencies for your OS. The Go module and the frontend runtime are pinned to Wails `v3.2.0`.
 
 ```sh
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.24
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 wails3 task dev
 ```
 

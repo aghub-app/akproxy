@@ -10,7 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const wailsModule = "github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.24"
+const wailsModule = "github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0"
 
 // Report is the macOS job that builds this repo with wails and uploads a DMG.
 type Report struct {

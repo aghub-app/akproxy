@@ -65,6 +65,11 @@ func TestOfficialUpdaterWithGitHubReleases(t *testing.T) {
 			downloads := 0
 			var server *httptest.Server
 			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if (r.URL.Path == "/sums" || r.URL.Path == "/asset") && r.Header.Get("Accept") != "application/octet-stream" {
+					t.Errorf("expected binary asset request for %s", r.URL.Path)
+					http.Error(w, "expected binary download", http.StatusNotAcceptable)
+					return
+				}
 				switch r.URL.Path {
 				case "/repos/aghub-app/akproxy/releases/latest":
 					if tc.status != 0 {
@@ -73,10 +78,10 @@ func TestOfficialUpdaterWithGitHubReleases(t *testing.T) {
 					}
 					assets := []map[string]any{}
 					if !tc.noAsset {
-						assets = append(assets, map[string]any{"name": asset, "size": len(payload), "browser_download_url": server.URL + "/asset"})
+						assets = append(assets, map[string]any{"name": asset, "size": len(payload), "url": server.URL + "/asset"})
 					}
 					if tc.checksum != "missing" {
-						assets = append(assets, map[string]any{"name": "SHA256SUMS", "browser_download_url": server.URL + "/sums"})
+						assets = append(assets, map[string]any{"name": "SHA256SUMS", "url": server.URL + "/sums"})
 					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": tc.tag, "prerelease": tc.prerelease, "assets": assets})
 				case "/sums":
