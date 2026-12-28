@@ -116,6 +116,27 @@ async function check(browser, locale, colorScheme) {
     return route.fulfill({contentType: types[file.fileName.split(".").pop()], body: Buffer.from(body)});
   });
   const find = selector => page.locator(selector);
+  if (process.argv.includes("--updates")) {
+    await page.goto("http://desktop.test/index.html?mode=updates#/settings?tab=about");
+    await find(".about-hero").waitFor();
+    await page.evaluate(() => {
+      window.fixtureUpdate = { state: "ready", readyVersion: "2.0.0-rc.2" };
+      dispatchEvent(new CustomEvent("updates:checked"));
+    });
+    const card = find("[data-slot=update-card]");
+    await card.getByRole("button", {name: /^(稍后|Later)$/}).click();
+    await card.waitFor({state: "hidden"});
+    const restart = find(".about-hero").getByRole("button", {name: /v2\.0\.0-rc\.2/});
+    await restart.click();
+    await page.waitForFunction(() => window.fixtureRestart === "2.0.0-rc.2");
+    await find("#update-channel-stable").click();
+    await page.waitForFunction(() => window.fixtureChannel === "stable");
+    await restart.waitFor({state: "hidden"});
+    assert.ok(await card.isHidden());
+    console.log(label, "Later → About restart → channel reset passed");
+    await page.close();
+    return;
+  }
   const viewport = find("main [data-slot=scroll-area-viewport]").first();
   const key = value => page.keyboard.press(value);
   const cases = [];
@@ -367,7 +388,7 @@ async function check(browser, locale, colorScheme) {
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
-    await checkCanvas(browser);
+    if (!process.argv.includes("--updates")) await checkCanvas(browser);
     for (const locale of ["zh-CN", "en"]) {
       await Promise.all(["light", "dark"].map(theme => check(browser, locale, theme)));
     }
