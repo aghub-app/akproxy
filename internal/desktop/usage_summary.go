@@ -112,6 +112,10 @@ func (r *Runtime) usage(ctx context.Context, target *subscription) ([]Subscripti
 			}
 		}
 	}
+	// Share one transport across all providers and their concurrent subrequests.
+	client := r.paths.OutboundClient(limitsTimeout)
+	defer client.CloseIdleConnections()
+	ctx = context.WithValue(ctx, limitsClientKey{}, client)
 	out := make([]SubscriptionUsageEntry, len(jobs))
 	var group errgroup.Group
 	group.SetLimit(8)

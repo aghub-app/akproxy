@@ -121,6 +121,12 @@ export function formatAppError(error: unknown, locale: Locale = currentLocale())
     case "INVALID_LISTEN_HOST":
       title = t("监听地址格式无效，请检查服务设置");
       break;
+    case "INVALID_PROXY_URL":
+      title = t("请填写有效的出站代理地址");
+      break;
+    case "REGION_BLOCKED":
+      title = t("当前地区不受支持，请检查出站代理和节点地区");
+      break;
     case "INVALID_BASE_URL":
       title = parsed.message ? localizeErrorMessage(parsed.message, locale) : t("Base URL 格式无效");
       break;

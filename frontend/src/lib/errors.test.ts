@@ -40,3 +40,11 @@ test("formatAppError falls back cleanly for plain string errors", () => {
   assert.equal(res.code, "UNKNOWN");
   assert.equal(res.title, "Operation failed");
 });
+
+test("region-blocked login points to the outbound proxy, not API key replacement", () => {
+  const err = { cause: { code: "REGION_BLOCKED", fix: "open_settings_service", message: "code_exchange_failed" } };
+  const zh = formatAppError(err, "zh-CN");
+  assert.equal(zh.title, "当前地区不受支持，请检查出站代理和节点地区");
+  assert.equal(zh.fix, "open_settings_service");
+  assert.equal(formatAppError(err, "en").title, "This region is unsupported. Check your outbound proxy and its exit region.");
+});

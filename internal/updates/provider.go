@@ -17,12 +17,12 @@ var ErrMissingChecksum = errors.New("更新缺少有效的 SHA-256 校验信息"
 // Provider requires the checksum that the official GitHub provider treats as optional.
 type Provider struct{ *github.Provider }
 
-func NewProvider(baseURL string) (*Provider, error) {
+func NewProvider(baseURL string, client *http.Client) (*Provider, error) {
 	p, err := github.New(github.Config{
 		Repository: "aghub-app/akproxy", ChecksumAsset: "SHA256SUMS",
 		BaseURL:      baseURL,
 		AssetMatcher: MatchAsset,
-		HTTPClient:   &http.Client{Timeout: 30 * time.Minute},
+		HTTPClient:   client,
 	})
 	if err != nil {
 		return nil, err

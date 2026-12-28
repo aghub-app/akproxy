@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -108,10 +109,25 @@ func (r *Runtime) loginWithSDK(ctx context.Context, route loginRoute, target *re
 		return nil, err
 	}
 	cfg.AuthDir = r.paths.Auth
+	proxy, err := outboundConfig(cfg.ProxyURL)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ProxyURL = proxy.HTTPSProxy
+	if route.TokenHost != "" && cfg.ProxyURL != "" {
+		target := &url.URL{Scheme: "https", Host: route.TokenHost}
+		if u, err := proxy.ProxyFunc()(target); err != nil {
+			return nil, err
+		} else if u == nil {
+			cfg.ProxyURL = "direct"
+		}
+	}
 	var store coreauth.Store = r.accountStore()
 	authenticator := route.Authenticator
 	if device := route.service.device; device != nil {
-		authenticator = device.DeviceAuth(r.emit)
+		client := outboundClient(30*time.Second, proxy.ProxyFunc())
+		defer client.CloseIdleConnections()
+		authenticator = device.DeviceAuth(r.emit, client)
 		store = cancelCheckStore{Store: store}
 	}
 	if target != nil {
@@ -140,7 +156,7 @@ func unblockCallbackLogin(route loginRoute) {
 	if err != nil {
 		return
 	}
-	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{}}).Do(req)
 	if err == nil {
 		_ = resp.Body.Close()
 	}

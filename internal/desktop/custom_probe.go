@@ -229,7 +229,7 @@ func probeEndpointInternal(ctx context.Context, client *http.Client, apiKey, raw
 		norm.HintAnthropic = true
 	}
 	if client == nil {
-		client = &http.Client{Timeout: customProbeTimeout}
+		client = Paths{}.OutboundClient(customProbeTimeout)
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, customProbeTimeout)

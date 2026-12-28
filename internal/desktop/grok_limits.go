@@ -22,7 +22,7 @@ func (grokSubscription) Spec() Spec {
 }
 
 func (grokSubscription) BrowserRoutes() []BrowserRoute {
-	return []BrowserRoute{{LoginID: "grok", Provider: "xai", Authenticator: auth.NewXAIAuthenticator()}}
+	return []BrowserRoute{{LoginID: "grok", Provider: "xai", TokenHost: "auth.x.ai", Authenticator: auth.NewXAIAuthenticator()}}
 }
 
 // Grok 的周窗口百分比来自 credits 计费接口，套餐名来自设置接口。按月计费的旧账号没有周窗口。

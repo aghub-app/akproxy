@@ -128,7 +128,7 @@ func (r *Runtime) probeHTTPClient() *http.Client {
 	if r.httpClient != nil {
 		return r.httpClient
 	}
-	return &http.Client{Timeout: customProbeTimeout}
+	return r.paths.OutboundClient(customProbeTimeout)
 }
 
 func hostLabel(rawURL string) string {

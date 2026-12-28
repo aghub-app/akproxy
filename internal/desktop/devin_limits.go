@@ -21,7 +21,7 @@ func (devinSubscription) Spec() Spec {
 }
 
 func (devinSubscription) BrowserRoutes() []BrowserRoute {
-	return []BrowserRoute{{LoginID: "devin", Provider: "devin", Authenticator: auth.NewDevinAuthenticator()}}
+	return []BrowserRoute{{LoginID: "devin", Provider: "devin", TokenHost: "api.devin.ai", Authenticator: auth.NewDevinAuthenticator()}}
 }
 
 // Devin 的额度来自 GetUserStatus（Connect-RPC，JSON 编码）。会话令牌长期有效，无需刷新。
