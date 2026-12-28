@@ -43,34 +43,22 @@ func (grokSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth)
 }
 
 func fetchGrokBillingAndPlan(ctx context.Context, token string) ([]byte, string, error) {
-	billingBody := make(chan []byte, 1)
-	var billingErr error
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		body, err := grokGet(ctx, token, "https://cli-chat-proxy.grok.com/v1/billing?format=credits")
-		billingBody <- body
-		if err != nil {
-			billingErr = err
+	var (
+		wg         sync.WaitGroup
+		billing    []byte
+		billingErr error
+		plan       string
+	)
+	wg.Go(func() {
+		billing, billingErr = grokGet(ctx, token, "https://cli-chat-proxy.grok.com/v1/billing?format=credits")
+	})
+	wg.Go(func() {
+		if body, err := grokGet(ctx, token, "https://cli-chat-proxy.grok.com/v1/settings"); err == nil {
+			plan = grokPlanName(body)
 		}
-	}()
-	plan := make(chan string, 1)
-	go func() {
-		defer wg.Done()
-		body, err := grokGet(ctx, token, "https://cli-chat-proxy.grok.com/v1/settings")
-		if err != nil {
-			plan <- ""
-			return
-		}
-		plan <- grokPlanName(body)
-	}()
+	})
 	wg.Wait()
-	body := <-billingBody
-	if billingErr != nil {
-		return nil, <-plan, billingErr
-	}
-	return body, <-plan, nil
+	return billing, plan, billingErr
 }
 
 func grokGet(ctx context.Context, token, url string) ([]byte, error) {

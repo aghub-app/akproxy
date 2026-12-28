@@ -3,7 +3,8 @@ package main
 import (
 	"bytes"
 	_ "embed"
-	"image/color"
+	"image"
+	"image/draw"
 	"image/png"
 	"math"
 	"sync"
@@ -166,17 +167,10 @@ func trayIconWithAlpha(pngBytes []byte, factor float64) []byte {
 	if err != nil {
 		return pngBytes
 	}
-	img := toNRGBA(src)
-	b := img.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			c := img.NRGBAAt(x, y)
-			if c.A == 0 {
-				continue
-			}
-			a := uint8(math.Round(float64(c.A) * factor))
-			img.SetNRGBA(x, y, color.NRGBA{R: c.R, G: c.G, B: c.B, A: a})
-		}
+	img := image.NewNRGBA(src.Bounds())
+	draw.Draw(img, img.Bounds(), src, src.Bounds().Min, draw.Src)
+	for i := 3; i < len(img.Pix); i += 4 {
+		img.Pix[i] = uint8(math.Round(float64(img.Pix[i]) * factor))
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {

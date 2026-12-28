@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -105,12 +107,14 @@ type ModelsCatalog struct {
 	cache     ModelsCatalogCache
 	loaded    bool
 	onRefresh []func(ModelsCatalogCache)
-	stopCh    chan struct{}
-	stopOne   sync.Once
+	refresh   singleflight.Group
+	lifetime  context.Context
+	stop      context.CancelFunc
 }
 
 // NewModelsCatalog initializes a catalog manager backed by cachePath.
 func NewModelsCatalog(cachePath string) *ModelsCatalog {
+	lifetime, stop := context.WithCancel(context.Background())
 	return &ModelsCatalog{
 		subscriptions: defaultRegistry,
 		cachePath:     cachePath,
@@ -118,7 +122,8 @@ func NewModelsCatalog(cachePath string) *ModelsCatalog {
 		client:        &http.Client{Timeout: modelsCatalogFetchTimeout},
 		ttl:           modelsCatalogRefreshInterval,
 		now:           time.Now,
-		stopCh:        make(chan struct{}),
+		lifetime:      lifetime,
+		stop:          stop,
 	}
 }
 
@@ -217,9 +222,7 @@ func (c *ModelsCatalog) Start() {
 	c.loadFromDisk()
 	go func() {
 		if c.isStale() || c.missingTrackedProviders() {
-			ctx, cancel := context.WithTimeout(context.Background(), modelsCatalogFetchTimeout)
-			_, _ = c.Refresh(ctx)
-			cancel()
+			_, _ = c.Refresh(c.lifetime)
 		}
 		interval := c.ttl
 		if interval <= 0 {
@@ -229,24 +232,18 @@ func (c *ModelsCatalog) Start() {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-c.stopCh:
+			case <-c.lifetime.Done():
 				return
 			case <-ticker.C:
-				ctx, cancel := context.WithTimeout(context.Background(), modelsCatalogFetchTimeout)
-				_, _ = c.Refresh(ctx)
-				cancel()
+				_, _ = c.Refresh(c.lifetime)
 			}
 		}
 	}()
 }
 
-// Stop halts the background sync loop.
+// Stop halts periodic syncing and cancels any shared download.
 func (c *ModelsCatalog) Stop() {
-	c.stopOne.Do(func() {
-		if c.stopCh != nil {
-			close(c.stopCh)
-		}
-	})
+	c.stop()
 }
 
 func (c *ModelsCatalog) isStale() bool {
@@ -425,6 +422,27 @@ func (c *ModelsCatalog) cachedProvider(providerID string) (CatalogProvider, bool
 
 // Refresh downloads models.dev/api.json, extracts tracked providers, and atomically persists the cache.
 func (c *ModelsCatalog) Refresh(ctx context.Context) (ModelsCatalogCache, error) {
+	if err := ctx.Err(); err != nil {
+		return ModelsCatalogCache{}, err
+	}
+	// The catalog owns the shared download. A caller may stop waiting independently.
+	result := c.refresh.DoChan("models.dev", func() (any, error) {
+		fetchCtx, cancel := context.WithTimeout(c.lifetime, modelsCatalogFetchTimeout)
+		defer cancel()
+		return c.download(fetchCtx)
+	})
+	select {
+	case <-ctx.Done():
+		return ModelsCatalogCache{}, ctx.Err()
+	case r := <-result:
+		if err := ctx.Err(); err != nil {
+			return ModelsCatalogCache{}, err
+		}
+		return r.Val.(ModelsCatalogCache), r.Err
+	}
+}
+
+func (c *ModelsCatalog) download(ctx context.Context) (ModelsCatalogCache, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.sourceURL, nil)
 	if err != nil {
 		return ModelsCatalogCache{}, fmt.Errorf("models.dev 地址无效: %w", err)

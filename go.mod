@@ -10,6 +10,7 @@ require (
 	github.com/router-for-me/CLIProxyAPI/v8 v8.1.31
 	github.com/spf13/cobra v1.10.2
 	github.com/wailsapp/wails/v3 v3.2.0
+	golang.org/x/image v0.45.0
 	golang.org/x/mod v0.41.0
 	golang.org/x/net v0.62.0
 	golang.org/x/sync v0.24.0

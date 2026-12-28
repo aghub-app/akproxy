@@ -12,6 +12,7 @@ akproxy 新增 OpenCode Go、Command Code Goat 与自定义（OpenAI / Anthropic
    - 从 `https://models.dev/api.json` 抽取受管目录（`opencode-go`、`commandcode`、`openai`、`anthropic`）以及**所有通过可反代与去重过滤的自定义模板提供商**，仅保留端点、`npm`、`env`、文档链接及精简后的模型字段（ID、显示名、状态、上下文/输出上限、推理标志、输入/输出模态与单模型协议覆盖），原子写入应用数据目录的 `models-dev-cache.json`（`0600`）。
    - `internal/desktop/models_catalog.go` 要求模板有非空且不含 `${...}` 占位符的非本机 `http(s)` `api` 地址、至少 1 个模型、协议属于 OpenAI / OpenAI 兼容 / Anthropic（并放行 `openrouter` 的 `@openrouter/ai-sdk-provider`），同时排除订阅注册表声明的提供商 ID（`opencode-go`、`commandcode`、`github-copilot`、`meta`、`kimi-code-plan-cn`、`kimi-code-plan-global`、`openai`、`anthropic`、`google`、`xai`）。
    - `Runtime` 启动时加载本地缓存；若缓存缺失、缺少受管目录/模板集合或超过 12 小时，在后台异步拉取更新，并每 12 小时定期同步；`Shutdown()` 时取消后台同步循环。网络异常时静默保留现有缓存，永不阻断启动与代理服务。
+   - 同一 `ModelsCatalog` 用 `singleflight` 合并并发刷新。一次下载最多等待 20 秒，成功后只更新一次缓存、通知每个监听者一次。取消某个调用只结束该调用的等待，返回其上下文错误。目录的 `Stop()` 会取消共享下载。
    - 渲染层通过 `ProviderTemplates()` 获取过滤并按热门优先、其余字母序排列的模板摘要列表（`ID`、`Name`、`BaseURL`、`Doc`、`KeyPlaceholder`、`ModelCount`），打开弹窗即可基于本地缓存秒开搜索。
 
 2. **受管来源与端点规划（`internal/desktop/api_sources.go`）**

@@ -13,6 +13,7 @@
 2. **原生单色模板图标与运行态区分**：
    - 基于仓库矢量图标 [akproxy.icon](file:///Users/akrc/Developer/akproxy/build/akproxy.icon/Assets/generated_01a0ca0d-1774-75ee-b4cf-be3628266335.svg.svg) 生成 `44×44`（`@2x`，留出光学边距匹配 22pt 菜单栏高度）的单色模板 PNG，使用 `SetTemplateIcon` 自动适配浅色与深色菜单栏。
    - 运行时以不透明黑色像素渲染（由 macOS 模板着色），停止时以约 42% alpha 模板图标呈现轻微降淡态；监听代理运行态变化自动切换图标。
+   - macOS Dock 使用独立的彩色图标。`dock_icon.go` 用 `golang.org/x/image/draw` 的 `BiLinear.Scale` 将原图缩放到 1024×1024 透明画布内，四边各留 100 像素，处理失败时沿用原图。缩小时采用库的采样权重，边距和画布尺寸保持不变，图案内部像素与旧插值器有差异。
 3. **关闭主窗口隐藏到状态栏**：
    - `MacOptions.ApplicationShouldTerminateAfterLastWindowClosed` 改为 `false`。
    - 通过 `mainWindow.RegisterHook(events.Common.WindowClosing, ...)` 在非主动退出时隐藏主窗口并取消关闭；主动退出（托盘「退出」或 `⌘Q`）跳过拦截直接退出并触发 `ServiceShutdown` 停止代理。

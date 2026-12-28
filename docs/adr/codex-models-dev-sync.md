@@ -12,7 +12,7 @@ akproxy 内嵌 `CLIProxyAPI/v8`（CPA）作为本地代理运行时。当 OpenAI
 
 1. **复用 `ModelsCatalog` 缓存与刷新事件（`internal/desktop/models_catalog.go`）**
    - 注册表从模型补全能力跟踪 `openai` 与 `anthropic`，落盘缓存保留 `models.dev` 中对应目录的模型 ID、显示名、状态（`status`，如 `deprecated`）、上下文/输出上限、推理能力标志及输入/输出模态。
-   - 为 `ModelsCatalog` 增加 `OnRefresh` 回调与非阻塞 `CachedProvider` 读取方法；启动时若本地缓存缺失任意受管目录（例如旧版本缓存尚未包含 `openai` 或 `anthropic`）或超过 TTL，后台异步拉取并在成功后通知监听者。网络失败时保留现有缓存，不阻断启动或代理服务。
+   - 为 `ModelsCatalog` 增加 `OnRefresh` 回调与非阻塞 `CachedProvider` 读取方法；启动时若本地缓存缺失任意受管目录（例如旧版本缓存尚未包含 `openai` 或 `anthropic`）或超过 TTL，后台异步拉取并在成功后通知监听者。并发刷新共享一次下载，注册表只收到一次更新通知。网络失败时保留现有缓存，不阻断启动或代理服务。
 
 2. **基于 CPA 公开 Registry Hook 的统一增量补注册引擎（`internal/desktop/models_dev_sync.go`、`codex_limits.go`、`claude_limits.go`）**
    - `Runtime` 初始化时构造 `modelsDevSync`（从订阅注册表读取 Codex 与 Claude 两条同步规则），通过 `cliproxy.SetGlobalModelRegistryHook` 监听全局模型注册表，并在 `Shutdown()` 时解除挂载；同时订阅 `catalog.OnRefresh` 以在后台日常更新或手动刷新后调用 `SyncAll()` 增量同步所有活跃的 Codex 与 Claude 客户端。

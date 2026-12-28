@@ -45,15 +45,12 @@ func (commandCodeSubscription) KeyUsage(ctx context.Context, apiKey string) (Acc
 		subsErr     error
 	)
 
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		creditsBody, _, creditsErr = keyLimits(ctx, commandCodeCreditsURL, apiKey, commandCodeUserAgent)
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	wg.Go(func() {
 		subsBody, _, subsErr = keyLimits(ctx, commandCodeSubscriptionsURL, apiKey, commandCodeUserAgent)
-	}()
+	})
 	wg.Wait()
 
 	if creditsErr != nil {
