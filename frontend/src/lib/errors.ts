@@ -1,28 +1,7 @@
+import type { ErrorCode as WireErrorCode } from "../../bindings/akproxy/internal/desktop/models";
 import { currentLocale, localizeErrorMessage, translate, type Locale } from "./i18n.ts";
 
-export type ErrorCode =
-  | "PORT_IN_USE"
-  | "NO_CLIENT_KEYS"
-  | "INVALID_PORT"
-  | "INVALID_LISTEN_HOST"
-  | "INVALID_BASE_URL"
-  | "EMPTY_API_KEY"
-  | "AUTH_INVALID"
-  | "UPSTREAM_UNREACHABLE"
-  | "UPSTREAM_TIMEOUT"
-  | "TLS_ERROR"
-  | "NO_MODELS_DETECTED"
-  | "DUPLICATE_SOURCE"
-  | "SERVICE_NOT_RUNNING"
-  | "SERVICE_ALREADY_RUNNING"
-  | "SERVICE_START_TIMEOUT"
-  | "LOGIN_IN_PROGRESS"
-  | "LOGIN_CANCELLED"
-  | "NOT_FOUND"
-  | "CONFIG_READ_FAILED"
-  | "CONFIG_WRITE_FAILED"
-  | "CLI_INSTALL_FAILED"
-  | "UNKNOWN";
+export type ErrorCode = Exclude<`${WireErrorCode}`, "">;
 
 export type ErrorFix =
   | "switch_free_port"

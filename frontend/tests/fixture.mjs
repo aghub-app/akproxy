@@ -61,7 +61,7 @@ export const SubscriptionAccountDetail = async (page, id) => ({
 });
 export const AccountUsage = async page => (groups[page] || sources.filter(s => s.page === page))
   .map(({id}, i) => ({
-    id, plan: i ? "Business Plus" : "Pro", error: "",
+    id, plan: i ? "Business Plus" : "Pro", error: "", extra: null, resetCredits: null,
     windows: [{kind: "5h", used: 24, resetsAt: "", durationSeconds: 18000},
       {kind: "weekly", used: 52, resetsAt: "", durationSeconds: 604800}],
   }));

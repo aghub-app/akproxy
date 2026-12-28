@@ -1,98 +1,27 @@
-import { subscriptionDescriptors } from "./subscriptions.generated";
 import * as app from "../../bindings/akproxy/app";
 import type {
-  AppPrefs as WireAppPrefs,
-  ServiceSettings as WireServiceSettings,
+  AppPrefs, ClientKeyEntry, ProviderTemplate, ServiceSettings as WireServiceSettings,
+  Status as WireStatus, SubscriptionUsageEntry,
 } from "../../bindings/akproxy/internal/desktop/models";
-import type { BuildInfo as WireBuildInfo, UpdatePrefsStatus as WireUpdatePrefsStatus } from "../../bindings/akproxy/models";
 import { currentLocale, type Locale } from "@/lib/i18n";
 import { formatAppError, type AppErrorPayload } from "@/lib/errors";
+import { groupSources } from "./navigation";
 
+export type {
+  Account, AccountUsage, APISource, APISourceModel, AppPrefs, ClientKeyEntry,
+  ProviderTemplate, SubscriptionUsageEntry, UsageWindow,
+} from "../../bindings/akproxy/internal/desktop/models";
+export type { BuildInfo, UpdatePrefsStatus } from "../../bindings/akproxy/models";
 export type AppError = AppErrorPayload;
 
-export type AppPrefs = WireAppPrefs;
-
-export type UpdatePrefsStatus = WireUpdatePrefsStatus;
-export type BuildInfo = WireBuildInfo;
-
-export type ClientKeyEntry = {
-  key: string;
-  label: string;
-  createdAt: string;
-};
-
-export type ServiceSettings = {
+export type ServiceSettings = Omit<WireServiceSettings, "listenMode" | "clientApiKeys" | "clientKeyEntries"> & {
   listenMode: "local" | "all" | "custom";
-  customHost: string;
-  port: number;
   clientApiKeys: string[];
   clientKeyEntries: ClientKeyEntry[];
-  proxyUrl: string;
-  routingStrategy: string;
-  debug: boolean;
 };
 
-export type Account = {
-  id: string;
-  provider: string;
-  label: string;
-  needsReauthorization: boolean;
-};
-
-export type APISource = {
-  id: string;
-  page: string;
-  templateId?: string;
-  label: string;
-  keyMask: string;
-  baseUrl: string;
-  protocol: string;
-  modelCount: number;
-  updatedAt: string;
-};
-
-export type ProviderTemplate = {
-  id: string;
-  name: string;
-  baseUrl: string;
-  doc?: string;
-  keyPlaceholder: string;
-  modelCount: number;
-};
-
-export type UsageWindow = {
-  kind: string;
-  used: number;
-  resetsAt: string;
-  durationSeconds: number;
-};
-
-export type AccountUsage = {
-  id: string;
-  plan: string;
-  windows: UsageWindow[] | null;
-  extra?: { amount: number; currency: string; kind: string } | null;
-  resetCredits?: number | null;
-  error: string;
-};
-
-export type SubscriptionUsageEntry = {
-  service: string;
-  name: string;
-  label: string;
-  usage: AccountUsage;
-};
-
-export type Status = {
-  running: boolean;
+export type Status = Omit<WireStatus, "action"> & {
   action: "start" | "stop" | "restart";
-  address: string;
-  allInterfaces: boolean;
-  restartRequired: boolean;
-  savedAddress: string;
-  error: string;
-  errorDetail?: AppError | null;
-  loginActive: boolean;
 };
 
 export function rawErrorText(error: unknown): string {
@@ -144,8 +73,7 @@ export const api = {
   apiSources: async () => {
     const rows = await app.APISources("all");
     if (!rows) throw new Error("读取 API 上游列表失败");
-    const pages = subscriptionDescriptors.filter((service) => service.authKind === "api-key").map(({ id }) => id);
-    return Object.fromEntries([...pages, "custom"].map((page) => [page, rows.filter((row) => row.page === page)]));
+    return groupSources(rows);
   },
   apiSourceDetail: (id: string) => app.APISourceDetail(id),
   providerTemplates: async (forceRefresh = false): Promise<ProviderTemplate[]> =>

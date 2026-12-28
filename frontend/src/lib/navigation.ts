@@ -1,4 +1,13 @@
 import type { Account, APISource } from "./desktop.ts";
+import { subscriptionDescriptors } from "./subscriptions.generated.ts";
+
+const sourcePages = subscriptionDescriptors.filter((service) => service.authKind === "api-key").map(({ id }) => id);
+
+export function groupSources(rows: APISource[]) {
+  const groups = new Map<string, APISource[]>([...sourcePages, "custom"].map((page) => [page, []]));
+  for (const row of rows) groups.get(row.page)?.push(row);
+  return Object.fromEntries(groups);
+}
 
 export function subscriptionSummary(rows: (Account | APISource)[], running: boolean) {
   const warnings = running
