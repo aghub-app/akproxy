@@ -4,7 +4,7 @@
 
 ## 背景与决定
 
-Wails 官方应用内更新能力位于 v3，用户已接受框架迁移并要求优先独立提交。固定 Go 模块与 CLI 为 `v3.0.0-beta.24`，前端 runtime 为 `3.0.0-beta.24`。
+Wails 官方应用内更新能力位于 v3，用户已接受框架迁移并要求优先独立提交。固定 Go 模块与 CLI 为 `v3.2.0`，前端 runtime 为 `3.2.0`。
 
 使用 v3 application、service 生命周期及生成的 TypeScript 绑定，替换 v2 context runtime 和 `window.go`。保留 `internal/desktop` 的业务边界与数据路径。前端事件改用 v3 runtime，取消订阅使用注册时返回的清理函数。
 
@@ -12,8 +12,8 @@ Wails 官方应用内更新能力位于 v3，用户已接受框架迁移并要�
 
 ## 取舍
 
-保留 v2 无法直接采用 v3 官方更新服务。迁移 beta 框架扩大回归范围，因此固定版本，并验证原有服务、绑定、窗口和构建。此次不混入更新器代码或发布流程扩展。
+保留 v2 无法直接采用 v3 官方更新服务。Go 模块、CLI 和前端 runtime 使用同一个稳定版本，避免生成的绑定与实际运行时不匹配。升级时重新生成绑定，并验证原有服务、窗口、托盘和构建。
 
 ## 验证
 
-`go test ./...`、`pnpm --dir frontend run build`、`wails3 task package`；macOS 真实窗口与主窗口关闭的退出路径。
+运行 `go test -mod=readonly ./...`、`pnpm --dir frontend run build` 和 `wails3 task package`。在 macOS 验证主窗口关闭后仍常驻托盘，主动退出时停止代理。

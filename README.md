@@ -79,10 +79,10 @@ macOS 发布流程会对包签名并公证。自己在本地构建的是 ad-hoc 
 
 ## 开发
 
-需要 Go 1.26、Node.js、pnpm，以及本机的 Wails 构建依赖。Go 和前端 runtime 固定为 Wails `v3.0.0-beta.24`。
+需要 Go 1.26、Node.js、pnpm，以及本机的 Wails 构建依赖。Go 和前端 runtime 固定为 Wails `v3.2.0`。
 
 ```sh
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.24
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 wails3 task dev
 ```
 
