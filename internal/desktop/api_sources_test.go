@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -34,6 +33,49 @@ func newTestRuntimeWithCatalog(t *testing.T, catalogSrv *httptest.Server) *Runti
 	}
 }
 
+func stubKeyValidation(t *testing.T, endpoint string) {
+	oldOpenCode, oldCommand := openCodeGoUsageURL, commandCodeCreditsURL
+	openCodeGoUsageURL, commandCodeCreditsURL = endpoint, endpoint
+	t.Cleanup(func() { openCodeGoUsageURL, commandCodeCreditsURL = oldOpenCode, oldCommand })
+}
+
+func TestKeyPlansOnlyProbeModelsAfterNonAuthFailures(t *testing.T) {
+	for _, id := range []string{pageOpenCodeGo, pageCommandCode} {
+		t.Run(id, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+				if id == pageCommandCode && req.UserAgent() != "cli" {
+					t.Errorf("%s: unexpected user agent %q", req.URL.Path, req.UserAgent())
+				}
+				switch req.Header.Get("Authorization") {
+				case "Bearer denied":
+					if req.URL.Path != "/usage" {
+						t.Error("retried a rejected credential")
+					}
+					writer.WriteHeader(http.StatusForbidden)
+				case "Bearer accepted":
+					if req.URL.Path == "/v1/models" {
+						writer.Write([]byte(`{"data":[{"id":"test"}]}`))
+						return
+					}
+					writer.WriteHeader(http.StatusNotFound)
+				default:
+					t.Error("missing bearer token")
+				}
+			}))
+			defer server.Close()
+			stubKeyValidation(t, server.URL+"/usage")
+			plan := defaultRegistry.byID[id].keyPlan
+			catalog := CatalogProvider{API: server.URL + "/v1/"}
+			if err := plan.ValidateKey(t.Context(), server.Client(), "denied", catalog); err == nil || !strings.Contains(err.Error(), "403") {
+				t.Fatalf("expected rejection, got %v", err)
+			}
+			if err := plan.ValidateKey(t.Context(), server.Client(), "accepted", catalog); err != nil {
+				t.Fatalf("models fallback: %v", err)
+			}
+		})
+	}
+}
+
 func TestAPISourcesLifecycleAndConfigPreservation(t *testing.T) {
 	catalogSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(sampleModelsDevJSON))
@@ -51,12 +93,7 @@ func TestAPISourcesLifecycleAndConfigPreservation(t *testing.T) {
 
 	rt := newTestRuntimeWithCatalog(t, catalogSrv)
 	rt.httpClient = customSrv.Client()
-	rt.validateKeyFn = func(ctx context.Context, page, apiKey string, catalog CatalogProvider) error {
-		if strings.HasPrefix(apiKey, "bad-") {
-			return http.ErrAbortHandler
-		}
-		return nil
-	}
+	stubKeyValidation(t, catalogSrv.URL)
 
 	// Pre-populate a manual OpenAI-compatible entry in config.yaml to verify preservation.
 	if err := rt.edit(func(cfg *config.Config) error {
@@ -220,7 +257,7 @@ func TestOpenCodeGoAndCommandCodeUsageParsingAndIsolation(t *testing.T) {
 	defer catalogSrv.Close()
 
 	rt := newTestRuntimeWithCatalog(t, catalogSrv)
-	rt.validateKeyFn = func(ctx context.Context, page, apiKey string, catalog CatalogProvider) error { return nil }
+	commandCodeCreditsURL = catalogSrv.URL
 
 	okSrc, err := rt.AddCatalogSource(pageCommandCode, "cmd_ok_key_123456")
 	if err != nil {
@@ -231,6 +268,7 @@ func TestOpenCodeGoAndCommandCodeUsageParsingAndIsolation(t *testing.T) {
 		t.Fatalf("add fail source failed: %v", err)
 	}
 
+	commandCodeCreditsURL = usageSrv.URL + "/alpha/billing/credits"
 	items, err := rt.AccountUsage(pageCommandCode)
 	if err != nil {
 		t.Fatalf("AccountUsage(commandcode) should not fail whole page: %v", err)
@@ -391,7 +429,7 @@ func TestManagedDirectoryKeepsKeySubscriptionsSeparate(t *testing.T) {
 	}))
 	defer catalog.Close()
 	rt := newTestRuntimeWithCatalog(t, catalog)
-	rt.validateKeyFn = func(context.Context, string, string, CatalogProvider) error { return nil }
+	stubKeyValidation(t, catalog.URL)
 	first, err := rt.AddCatalogSource(pageOpenCodeGo, "example-secret-first")
 	if err != nil {
 		t.Fatal(err)

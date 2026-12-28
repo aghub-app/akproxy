@@ -9,24 +9,30 @@ import KimiMono from "@lobehub/icons/es/Kimi/components/Mono";
 import MetaAIColor from "@lobehub/icons/es/MetaAI/components/Color";
 import OpenCodeMono from "@lobehub/icons/es/OpenCode/components/Mono";
 import type { FC } from "react";
+import { subscriptionDescriptors } from "./subscriptions.generated";
 
-export const subscriptions = [
-  { id: "codex", label: "Codex", hint: "ChatGPT Plus · Pro · Business", icon: CodexColor },
-  { id: "grok", label: "Grok", hint: "SuperGrok · X Premium+", icon: GrokMono },
-  { id: "claude", label: "Claude", hint: "Pro · Max · Team", icon: ClaudeColor },
-  { id: "gemini", label: "Gemini", hint: "Antigravity · AI Pro · Ultra", icon: GeminiColor },
-  { id: "kimi", label: "Kimi", hint: "Coding Plan · 中文 / 国际站", icon: KimiMono },
-  { id: "devin", label: "Devin", hint: "Core · Team · Enterprise", icon: DevinColor },
-  { id: "meta", label: "Meta", hint: "Muse 订阅 · 设备码登录", icon: MetaAIColor },
-  { id: "copilot", label: "GitHub Copilot", hint: "Pro · Pro+ · 设备码登录", icon: GithubCopilotMono },
-  { id: "opencode-go", label: "OpenCode Go", hint: "Go 订阅 · API Key 绑定", icon: OpenCodeMono },
-  { id: "commandcode", label: "Command Code Goat", hint: "GOAT 套餐 · API Key 绑定", icon: CommandCodeColor },
-] as const satisfies readonly { id: string; label: string; hint: string; icon: FC<{ size?: number }> }[];
+type Descriptor = typeof subscriptionDescriptors[number];
+export type SubscriptionID = Descriptor["id"];
+export type KeySubscription = Extract<Descriptor, { authKind: "api-key" }>["id"];
 
+const branding = {
+  "codex": { hint: "ChatGPT Plus · Pro · Business", icon: CodexColor },
+  "grok": { hint: "SuperGrok · X Premium+", icon: GrokMono },
+  "claude": { hint: "Pro · Max · Team", icon: ClaudeColor },
+  "gemini": { hint: "Antigravity · AI Pro · Ultra", icon: GeminiColor },
+  "kimi": { hint: "Coding Plan · 中文 / 国际站", icon: KimiMono },
+  "devin": { hint: "Core · Team · Enterprise", icon: DevinColor },
+  "meta": { hint: "Muse 订阅 · 设备码登录", icon: MetaAIColor },
+  "copilot": { hint: "Pro · Pro+ · 设备码登录", icon: GithubCopilotMono },
+  "opencode-go": { hint: "Go 订阅 · API Key 绑定", icon: OpenCodeMono },
+  "commandcode": { hint: "GOAT 套餐 · API Key 绑定", icon: CommandCodeColor },
+} satisfies Record<SubscriptionID, { hint: string; icon: FC<{ size?: number }> }>;
+
+export const subscriptions = subscriptionDescriptors.map((service) => ({
+  ...service, label: service.name, ...branding[service.id],
+}));
 export type Subscription = typeof subscriptions[number];
-export type SubscriptionID = Subscription["id"];
-export type KeySubscription = "opencode-go" | "commandcode";
 
-export function usesKey(id: SubscriptionID): id is KeySubscription {
-  return id === "opencode-go" || id === "commandcode";
+export function usesKey(id: string): id is KeySubscription {
+  return subscriptionDescriptors.some((service) => service.id === id && service.authKind === "api-key");
 }

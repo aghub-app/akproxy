@@ -3,159 +3,181 @@ package desktop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
-	"sync/atomic"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
-// Some SDK authenticators ignore context cancellation and only return after
-// their own callback timeout. Cancelling a login must free the slot at once,
-// so a follow-up login can start instead of hitting the busy-slot error.
+type fixtureLogin struct {
+	provider string
+	login    func(context.Context) (*coreauth.Auth, error)
+}
+
+func (fixture fixtureLogin) Provider() string    { return fixture.provider }
+func (fixtureLogin) RefreshLead() *time.Duration { return nil }
+func (fixture fixtureLogin) Login(ctx context.Context, _ *config.Config, _ *auth.LoginOptions) (*coreauth.Auth, error) {
+	return fixture.login(ctx)
+}
+
+func fixtureAccount(provider, id string) *coreauth.Auth {
+	return &coreauth.Auth{ID: id, FileName: id, Provider: provider, Metadata: map[string]any{"type": provider, "email": id + "@example.test", "access_token": "fixture-token"}}
+}
+
+type fixtureBrowser struct {
+	spec   Spec
+	routes []BrowserRoute
+}
+
+func (browser fixtureBrowser) Spec() Spec                    { return browser.spec }
+func (browser fixtureBrowser) BrowserRoutes() []BrowserRoute { return browser.routes }
+
+func browserFixture(login func(context.Context) (*coreauth.Auth, error)) fixtureBrowser {
+	return fixtureBrowser{
+		spec:   Spec{ID: "extra", Name: "Extra", Aliases: []string{"test-web"}, ExcludeTemplates: []string{"extra-plan"}, CatalogByProvider: map[string]string{"extra-sdk": "extra-catalog"}},
+		routes: []BrowserRoute{{LoginID: "extra-site", Provider: "extra-sdk", LegacyProviders: []string{"extra.old"}, Authenticator: fixtureLogin{"extra-sdk", login}}},
+	}
+}
+
+func fixtureRuntime(t *testing.T, adapters ...Adapter) *Runtime {
+	t.Helper()
+	registry, err := NewRegistry(append(builtinSubscriptions(), adapters...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := newTestRuntimeWithCatalog(t, nil)
+	runtime.catalog.subscriptions = registry
+	return runtime
+}
+
+func awaitResult[Value any](t *testing.T, result <-chan Value) Value {
+	t.Helper()
+	select {
+	case value := <-result:
+		return value
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for result")
+		panic("unreachable")
+	}
+}
+
 func TestCancelLoginFreesSlotWhileSDKStillBlocking(t *testing.T) {
-	r, err := NewRuntime(nil)
-	if err != nil {
-		t.Fatalf("NewRuntime: %v", err)
+	blocked, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	browser := browserFixture(func(context.Context) (*coreauth.Auth, error) { close(blocked); <-release; return nil, context.Canceled })
+	browser.routes = append(browser.routes, BrowserRoute{LoginID: "second", Provider: "second", Authenticator: fixtureLogin{"second", func(context.Context) (*coreauth.Auth, error) { return nil, errors.New("boom") }}})
+	runtime := fixtureRuntime(t, browser)
+	done := make(chan error, 1)
+	go func() { done <- runtime.Login("extra-site") }()
+	awaitResult(t, blocked)
+	if err := runtime.Login("second"); err == nil || err.Error() != "已经有一个登录在进行" {
+		t.Fatalf("busy slot: %v", err)
 	}
-	blocked := make(chan struct{})
-	r.runLogin = func(ctx context.Context, provider string, _ *reauthTarget) (*coreauth.Auth, error) {
-		close(blocked)
-		<-ctx.Done()
-		time.Sleep(50 * time.Millisecond)
-		return nil, context.Canceled
+	runtime.CancelLogin()
+	if err := awaitResult(t, done); err == nil || err.Error() != "登录已取消" {
+		t.Fatalf("cancel: %v", err)
 	}
-
-	loginDone := make(chan error, 1)
-	go func() {
-		loginDone <- r.Login("claude")
-	}()
-
-	select {
-	case <-blocked:
-	case <-time.After(2 * time.Second):
-		t.Fatal("runLogin was never called")
-	}
-
-	r.CancelLogin()
-	cancelled := make(chan error, 1)
-	go func() { cancelled <- r.Login("codex") }()
-
-	select {
-	case err := <-cancelled:
-		if err != nil && err.Error() != "已经有一个登录在进行" {
-			t.Fatalf("second login returned unexpected error: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("second login still blocked after cancel: slot not freed")
-	}
-
-	select {
-	case err := <-loginDone:
-		if err == nil || err.Error() != "登录已取消" {
-			t.Fatalf("first login error = %v, want 登录已取消", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("first login did not return after cancel")
+	if err := runtime.Login("second"); err == nil || err.Error() != "登录失败: boom" {
+		t.Fatalf("follow-up login: %v", err)
 	}
 }
 
-// Cancelling a codex login must send a synthetic error callback to the
-// authenticator's local callback server so it stops and frees the port.
 func TestCancelLoginUnblocksCallbackServer(t *testing.T) {
-	var hits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		if r.URL.Query().Get("error") == "" {
-			t.Errorf("callback query missing error param: %s", r.URL.RawQuery)
-		}
-	}))
+	blocked, callback := make(chan struct{}), make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) { callback <- req.URL.RequestURI() }))
 	defer server.Close()
-
-	r, err := NewRuntime(nil)
-	if err != nil {
-		t.Fatalf("NewRuntime: %v", err)
-	}
-	_, portStr, _ := net.SplitHostPort(server.Listener.Addr().String())
-	port, err := strconv.Atoi(portStr)
-	if err != nil {
-		t.Fatalf("parse test server port: %v", err)
-	}
-	previous := callbackLoginPorts["codex"]
-	callbackLoginPorts["codex"] = struct {
-		port int
-		path string
-	}{port: port, path: "/auth/callback"}
-	defer func() { callbackLoginPorts["codex"] = previous }()
-
-	blocked := make(chan struct{})
-	r.runLogin = func(ctx context.Context, provider string, _ *reauthTarget) (*coreauth.Auth, error) {
+	release := make(chan struct{})
+	defer close(release)
+	browser := browserFixture(func(ctx context.Context) (*coreauth.Auth, error) {
 		close(blocked)
-		<-ctx.Done()
-		time.Sleep(300 * time.Millisecond)
-		return nil, context.Canceled
+		<-release
+		return nil, ctx.Err()
+	})
+	browser.routes[0].CallbackPort = server.Listener.Addr().(*net.TCPAddr).Port
+	browser.routes[0].CallbackPath = "/extra/callback"
+	runtime := fixtureRuntime(t, browser)
+	done := make(chan error, 1)
+	go func() { done <- runtime.Login("extra-site") }()
+	awaitResult(t, blocked)
+	runtime.CancelLogin()
+	if err := awaitResult(t, done); err == nil || err.Error() != "登录已取消" {
+		t.Fatalf("cancel: %v", err)
 	}
-
-	go func() { _ = r.Login("codex") }()
-	select {
-	case <-blocked:
-	case <-time.After(2 * time.Second):
-		t.Fatal("runLogin was never called")
+	if path := awaitResult(t, callback); path != "/extra/callback?error=login_cancelled" {
+		t.Fatalf("callback: %s", path)
 	}
-
-	r.CancelLogin()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if hits.Load() > 0 {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatal("synthetic error callback was never delivered")
 }
 
-func TestLoginMapsSDKErrorAndEmitsDone(t *testing.T) {
-	r, err := NewRuntime(nil)
-	if err != nil {
-		t.Fatalf("NewRuntime: %v", err)
-	}
-	r.runLogin = func(ctx context.Context, provider string, _ *reauthTarget) (*coreauth.Auth, error) {
-		if provider != "claude" {
-			t.Fatalf("provider = %q, want claude", provider)
+func TestBrowserAdapterLoginAndReauthorization(t *testing.T) {
+	id := "browser.json"
+	browser := browserFixture(func(ctx context.Context) (*coreauth.Auth, error) {
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) < 5*time.Minute || time.Until(deadline) > 6*time.Minute {
+			return nil, errors.New("wrong browser deadline")
 		}
-		return &coreauth.Auth{ID: "a@x.com", Provider: "claude"}, nil
+		return fixtureAccount("extra-sdk", id), nil
+	})
+	runtime := fixtureRuntime(t, browser)
+	var saved []string
+	runtime.emit = func(event string, data any) {
+		if event == "login:done" {
+			saved = append(saved, data.(Account).ID)
+		}
 	}
-	events := make(chan string, 8)
-	r.emit = func(event string, _ any) { events <- event }
+	if err := runtime.Login("extra-site"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.Login("extra.old"); err == nil {
+		t.Fatal("legacy credential opened a new login")
+	}
+	accounts, err := runtime.SubscriptionAccounts()
+	if err != nil || len(accounts["extra"]) != 1 || accounts["extra"][0].Provider != "extra-sdk" {
+		t.Fatalf("groups: %+v, %v", accounts, err)
+	}
+	if err := runtime.ReauthorizeAccount(id); err != nil {
+		t.Fatal(err)
+	}
+	id = "other.json"
+	if err := runtime.ReauthorizeAccount("browser.json"); err == nil || !strings.Contains(err.Error(), "不是所选账号") {
+		t.Fatalf("wrong-account reauth: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(runtime.paths.Auth, id)); !os.IsNotExist(err) || strings.Join(saved, ",") != "browser.json,browser.json" {
+		t.Fatalf("saved: %v, %v", saved, err)
+	}
+}
 
-	if err := r.Login("claude"); err != nil {
-		t.Fatalf("Login: %v", err)
-	}
-	var sawLoginDone bool
-	for i := 0; i < 8; i++ {
-		select {
-		case event := <-events:
-			if event == "login:done" {
-				sawLoginDone = true
+func TestLegacyKimiReauthorizesOnlyInternationalAccount(t *testing.T) {
+	routes := kimiSubscription{}.BrowserRoutes()
+	for index, route := range routes {
+		routes[index].Authenticator = fixtureLogin{route.Provider, func(context.Context) (*coreauth.Auth, error) {
+			if route.LoginID != "kimi-ai" {
+				return nil, fmt.Errorf("wrong login site: %s", route.LoginID)
 			}
-		case <-time.After(time.Second):
-			break
-		}
+			return fixtureAccount(route.Provider, "kimi-saved.json"), nil
+		}}
 	}
-	if !sawLoginDone {
-		t.Fatal("login:done not emitted")
+	registry, err := NewRegistry(fixtureBrowser{kimiSubscription{}.Spec(), routes})
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	r.runLogin = func(ctx context.Context, provider string, _ *reauthTarget) (*coreauth.Auth, error) {
-		return nil, errors.New("boom")
+	runtime := newTestRuntimeWithCatalog(t, nil)
+	runtime.catalog.subscriptions = registry
+	if _, err := runtime.accountStore().Save(t.Context(), fixtureAccount("kimi.ai", "kimi-saved.json")); err != nil {
+		t.Fatal(err)
 	}
-	err = r.Login("claude")
-	if err == nil || err.Error() != "登录失败: boom" {
-		t.Fatalf("error = %v, want 登录失败: boom", err)
+	if err := runtime.ReauthorizeAccount("kimi-saved.json"); err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := runtime.SubscriptionAccounts()
+	if err != nil || len(accounts["kimi"]) != 1 || accounts["kimi"][0].Provider != "kimi-ai" {
+		t.Fatalf("reauthorized accounts: %+v, %v", accounts, err)
 	}
 }

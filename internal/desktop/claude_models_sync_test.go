@@ -47,7 +47,7 @@ func TestIsEligibleClaudeSupplementalModel(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isEligibleClaudeSupplementalModel(tc.model); got != tc.want {
+			if got := defaultRegistry.syncSpecs[claudeProviderName].isEligible(tc.model); got != tc.want {
 				t.Fatalf("isEligibleClaudeSupplementalModel(%+v) = %v, want %v", tc.model, got, tc.want)
 			}
 		})
@@ -55,7 +55,7 @@ func TestIsEligibleClaudeSupplementalModel(t *testing.T) {
 }
 
 func TestClaudeSupplementalModelInfoMapping(t *testing.T) {
-	info := claudeSupplementalModelInfo(CatalogModel{
+	info := defaultRegistry.syncSpecs[claudeProviderName].toModelInfo(CatalogModel{
 		ID:               "claude-opus-6",
 		Name:             "Claude Opus 6",
 		ContextLimit:     1000000,
@@ -87,7 +87,7 @@ func TestClaudeSupplementalModelInfoMapping(t *testing.T) {
 		t.Fatalf("expected default claude adaptive thinking, got %+v", info.Thinking)
 	}
 
-	nonReasoning := claudeSupplementalModelInfo(CatalogModel{
+	nonReasoning := defaultRegistry.syncSpecs[claudeProviderName].toModelInfo(CatalogModel{
 		ID:        "claude-haiku-6",
 		Reasoning: false,
 	})
@@ -191,7 +191,7 @@ func TestClaudeModelsSyncPreservesBuiltInAndSupplementsNew(t *testing.T) {
 	}
 
 	reg := cliproxy.GlobalModelRegistry()
-	syncer := newClaudeModelsSync(reg, cat)
+	syncer := newModelsDevSync(reg, cat)
 	cliproxy.SetGlobalModelRegistryHook(syncer)
 	t.Cleanup(func() {
 		cliproxy.SetGlobalModelRegistryHook(nil)
@@ -285,7 +285,7 @@ func TestClaudeModelsSyncSkipsCompatAPIKeyClient(t *testing.T) {
 	cat.loaded = true
 
 	reg := newSyncHookRegistry()
-	syncer := newClaudeModelsSync(reg, cat)
+	syncer := newModelsDevSync(reg, cat)
 	reg.hook = syncer
 
 	// Third-party Anthropic-compatible client (e.g. OpenCode Go / Custom API with IsCompat=true).
@@ -363,7 +363,7 @@ func TestClaudeModelsSyncReentrancyAndNoDeadlock(t *testing.T) {
 	cat.loaded = true
 
 	reg := newSyncHookRegistry()
-	syncer := newClaudeModelsSync(reg, cat)
+	syncer := newModelsDevSync(reg, cat)
 	reg.hook = syncer
 
 	reg.RegisterClient("claude-sync-reentrant", "claude", []*cliproxy.ModelInfo{
@@ -486,7 +486,7 @@ func TestClaudeModelsSyncMultipleAccountsHotReloadAndUnregister(t *testing.T) {
 	cat.loaded = true
 
 	reg := newSyncHookRegistry()
-	syncer := newClaudeModelsSync(reg, cat)
+	syncer := newModelsDevSync(reg, cat)
 	reg.hook = syncer
 
 	reg.RegisterClient("claude-acct-a", "claude", []*cliproxy.ModelInfo{

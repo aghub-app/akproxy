@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -39,23 +40,10 @@ type modelsDevSync struct {
 }
 
 func newModelsDevSync(registry cliproxy.ModelRegistry, catalog *ModelsCatalog) *modelsDevSync {
-	return newProviderModelsSync(registry, catalog, codexProviderSyncSpec(), claudeProviderSyncSpec())
-}
-
-func newProviderModelsSync(registry cliproxy.ModelRegistry, catalog *ModelsCatalog, specs ...providerModelSyncSpec) *modelsDevSync {
-	specMap := make(map[string]providerModelSyncSpec, len(specs))
-	for _, spec := range specs {
-		key := strings.ToLower(strings.TrimSpace(spec.provider))
-		if key == "" {
-			continue
-		}
-		spec.provider = key
-		specMap[key] = spec
-	}
 	return &modelsDevSync{
 		registry: registry,
 		catalog:  catalog,
-		specs:    specMap,
+		specs:    catalog.subscriptions.syncSpecs,
 		clients:  make(map[string]*trackedSyncedClient),
 	}
 }
@@ -256,7 +244,7 @@ func buildMergedSupplementalModels(baseModels []*cliproxy.ModelInfo, catalog Cat
 	}
 
 	for _, cm := range catalog.Models {
-		if spec.isEligible != nil && !spec.isEligible(cm) {
+		if !spec.isEligible(cm) {
 			continue
 		}
 		key := strings.ToLower(strings.TrimSpace(cm.ID))
@@ -312,6 +300,28 @@ func isEligibleSupplementalChatModel(m CatalogModel) bool {
 		}
 	}
 	return true
+}
+
+func supplementalModelMapper(owner, kind, thinking string) func(CatalogModel) *cliproxy.ModelInfo {
+	return func(model CatalogModel) *cliproxy.ModelInfo {
+		id := strings.TrimSpace(model.ID)
+		name := strings.TrimSpace(model.Name)
+		if name == "" {
+			name = id
+		}
+		info := &cliproxy.ModelInfo{
+			ID: id, Object: "model", OwnedBy: owner, Type: kind, DisplayName: name,
+			ContextLength: model.ContextLimit, InputTokenLimit: model.ContextLimit,
+			MaxCompletionTokens: model.OutputLimit, OutputTokenLimit: model.OutputLimit,
+			SupportedParameters:       []string{"tools"},
+			SupportedInputModalities:  normalizeModalities(model.InputModalities),
+			SupportedOutputModalities: normalizeModalities(model.OutputModalities),
+		}
+		if model.Reasoning {
+			_ = json.Unmarshal([]byte(thinking), &info.Thinking)
+		}
+		return info
+	}
 }
 
 func normalizeModalities(modalities []string) []string {

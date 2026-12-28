@@ -20,54 +20,19 @@ type SubscriptionAccountDetail struct {
 	ModelDetails         []APISourceModel `json:"modelDetails,omitempty"`
 }
 
-func catalogProviderForSubscription(page, provider string) string {
-	switch page {
-	case "codex":
-		return "openai"
-	case "claude":
-		return "anthropic"
-	case "grok":
-		return "xai"
-	case "gemini":
-		return "google"
-	case "kimi":
-		if provider == "kimi-ai" || provider == "kimi.ai" {
-			return "moonshotai"
-		}
-		return "moonshotai-cn"
-	case "opencode-go":
-		return "opencode-go"
-	case "commandcode":
-		return "commandcode"
-	default:
-		return ""
-	}
-}
-
-func authKindForSubscription(page string) string {
-	switch page {
-	case pageOpenCodeGo, pageCommandCode:
-		return "api-key"
-	case "meta", "copilot":
-		return "device"
-	default:
-		return "oauth"
-	}
-}
-
 // SubscriptionAccountDetail returns local metadata and currently available models for one subscription account.
 // It strictly reads local storage and in-memory registries without making network requests.
 func (r *Runtime) SubscriptionAccountDetail(page, id string) (SubscriptionAccountDetail, error) {
 	page = strings.TrimSpace(page)
 	id = strings.TrimSpace(id)
-	if page == "" || id == "" {
+	registry := r.subscriptions()
+	service := registry.byID[page]
+	if service == nil || id == "" {
 		return SubscriptionAccountDetail{}, errors.New("账号不存在")
 	}
 
-	if page == pageOpenCodeGo || page == pageCommandCode {
-		r.sourcesMu.Lock()
-		records, err := r.loadSourcesLocked()
-		r.sourcesMu.Unlock()
+	if service.keyPlan != nil {
+		records, err := r.sourceRecords()
 		if err != nil {
 			return SubscriptionAccountDetail{}, err
 		}
@@ -82,7 +47,7 @@ func (r *Runtime) SubscriptionAccountDetail(page, id string) (SubscriptionAccoun
 			if cleaned == "" {
 				continue
 			}
-			models = append(models, r.enrichSubscriptionModel(page, page, APISourceModel{ID: cleaned}))
+			models = append(models, r.enrichSubscriptionModel(service.catalogID, APISourceModel{ID: cleaned}))
 		}
 		dto := rec.toDTO()
 		return SubscriptionAccountDetail{
@@ -90,19 +55,19 @@ func (r *Runtime) SubscriptionAccountDetail(page, id string) (SubscriptionAccoun
 			Page:         page,
 			Provider:     page,
 			Label:        dto.KeyMask,
-			AuthKind:     "api-key",
+			AuthKind:     service.kind,
 			UpdatedAt:    rec.UpdatedAt,
 			KeyMask:      dto.KeyMask,
 			ModelDetails: models,
 		}, nil
 	}
 
-	records, err := r.accountsForPage(page)
+	records, err := r.accountRecords()
 	if err != nil {
 		return SubscriptionAccountDetail{}, err
 	}
 	for _, record := range records {
-		if record == nil || record.ID != id {
+		if record == nil || record.ID != id || registry.providers[record.Provider].service != service {
 			continue
 		}
 		detail := SubscriptionAccountDetail{
@@ -110,21 +75,13 @@ func (r *Runtime) SubscriptionAccountDetail(page, id string) (SubscriptionAccoun
 			Page:     page,
 			Provider: record.Provider,
 			Label:    accountLabel(record),
-			AuthKind: authKindForSubscription(page),
+			AuthKind: service.kind,
 		}
 		updatedAt := record.UpdatedAt
-		r.mu.Lock()
-		manager := r.coreAuth
-		if !r.running {
-			manager = nil
-		}
-		r.mu.Unlock()
-		if manager != nil {
-			if current, ok := manager.GetByID(record.ID); ok && current != nil {
-				detail.NeedsReauthorization = needsReauthorization(current)
-				if current.UpdatedAt.After(updatedAt) {
-					updatedAt = current.UpdatedAt
-				}
+		if current := r.activeAccount(record.ID); current != nil {
+			detail.NeedsReauthorization = needsReauthorization(current)
+			if current.UpdatedAt.After(updatedAt) {
+				updatedAt = current.UpdatedAt
 			}
 		}
 		if !updatedAt.IsZero() {
@@ -139,14 +96,14 @@ func (r *Runtime) SubscriptionAccountDetail(page, id string) (SubscriptionAccoun
 				rawModels = reg.GetAvailableModelsByProvider(record.Provider)
 			}
 		}
-		detail.ModelDetails = r.buildSubscriptionModels(page, record.Provider, rawModels)
+		detail.ModelDetails = r.buildSubscriptionModels(registry.providers[record.Provider].catalogID, rawModels)
 		return detail, nil
 	}
 
 	return SubscriptionAccountDetail{}, errors.New("账号不存在")
 }
 
-func (r *Runtime) buildSubscriptionModels(page, provider string, raw []*cliproxy.ModelInfo) []APISourceModel {
+func (r *Runtime) buildSubscriptionModels(catProvider string, raw []*cliproxy.ModelInfo) []APISourceModel {
 	if len(raw) == 0 {
 		return []APISourceModel{}
 	}
@@ -178,28 +135,14 @@ func (r *Runtime) buildSubscriptionModels(page, provider string, raw []*cliproxy
 		if info.Thinking != nil {
 			item.Reasoning = true
 		}
-		if len(info.SupportedInputModalities) > 0 {
-			mods := make([]string, 0, len(info.SupportedInputModalities))
-			for _, mod := range info.SupportedInputModalities {
-				if cleaned := strings.ToLower(strings.TrimSpace(mod)); cleaned != "" {
-					mods = append(mods, cleaned)
-				}
-			}
-			if len(mods) > 0 {
-				item.InputModalities = mods
-			}
-		}
-		out = append(out, r.enrichSubscriptionModel(page, provider, item))
+		item.InputModalities = detailModalities(info.SupportedInputModalities)
+		out = append(out, r.enrichSubscriptionModel(catProvider, item))
 	}
 	return out
 }
 
-func (r *Runtime) enrichSubscriptionModel(page, provider string, item APISourceModel) APISourceModel {
-	if r.catalog == nil {
-		return item
-	}
-	catProvider := catalogProviderForSubscription(page, provider)
-	if catProvider == "" {
+func (r *Runtime) enrichSubscriptionModel(catProvider string, item APISourceModel) APISourceModel {
+	if r.catalog == nil || catProvider == "" {
 		return item
 	}
 	meta, ok := r.catalog.CachedModel(catProvider, item.ID)
@@ -220,16 +163,18 @@ func (r *Runtime) enrichSubscriptionModel(page, provider string, item APISourceM
 	if !item.Reasoning && meta.Reasoning {
 		item.Reasoning = true
 	}
-	if len(item.InputModalities) == 0 && len(meta.InputModalities) > 0 {
-		mods := make([]string, 0, len(meta.InputModalities))
-		for _, mod := range meta.InputModalities {
-			if cleaned := strings.ToLower(strings.TrimSpace(mod)); cleaned != "" {
-				mods = append(mods, cleaned)
-			}
-		}
-		if len(mods) > 0 {
-			item.InputModalities = mods
-		}
+	if len(item.InputModalities) == 0 {
+		item.InputModalities = detailModalities(meta.InputModalities)
 	}
 	return item
+}
+
+func detailModalities(values []string) []string {
+	var modalities []string
+	for _, value := range values {
+		if cleaned := strings.ToLower(strings.TrimSpace(value)); cleaned != "" {
+			modalities = append(modalities, cleaned)
+		}
+	}
+	return modalities
 }

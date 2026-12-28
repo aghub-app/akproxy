@@ -121,7 +121,7 @@ func (a metaAuthenticator) Login(ctx context.Context, cfg *config.Config, _ *aut
 		return nil, errors.New("Meta 返回了无效的验证链接")
 	}
 	if a.emit != nil && ctx.Err() == nil {
-		a.emit("login:meta-code", MetaLoginCode{Code: device.UserCode, URL: verificationURL})
+		a.emit(metaSubscription{}.DeviceEvent(), MetaLoginCode{Code: device.UserCode, URL: verificationURL})
 	}
 	interval := time.Duration(max(device.Interval, 1)) * time.Second
 	limit := 15 * time.Minute

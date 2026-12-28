@@ -87,7 +87,7 @@ func TestReauthorizationStoreRejectsDifferentAccountBeforeSave(t *testing.T) {
 	if _, err := store.Save(context.Background(), matching); err != nil || underlying.saved != matching {
 		t.Fatalf("matching account was not saved: %v", err)
 	}
-	if !sameAuthProvider("kimi-ai", "kimi.ai") || sameAuthProvider("kimi", "kimi.ai") {
+	if defaultRegistry.providers["kimi.ai"].Provider != "kimi-ai" || defaultRegistry.providers["kimi"].Provider != "kimi" {
 		t.Fatal("Kimi provider aliases were matched incorrectly")
 	}
 }

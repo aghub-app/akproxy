@@ -119,7 +119,7 @@ export function SubscriptionDetails({
     ? maskAccountLabel(sourceKeyLabel(detail.data?.keyMask || fallbackLabel, livestream), livestream)
     : maskAccountLabel(detail.data?.label || fallbackLabel, livestream);
   const plan = usage?.plan?.trim() || "";
-  const authKind = detail.data?.authKind ?? (isKeySub ? "api-key" : page === "meta" || page === "copilot" ? "device" : "oauth");
+  const authKind = detail.data?.authKind ?? service.authKind;
   const isReauth = needsReauth || detail.data?.needsReauthorization === true;
 
   const searchable = models.length > SEARCHABLE_MODEL_THRESHOLD;

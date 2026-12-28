@@ -12,7 +12,7 @@
 - 不读取 SDK `internal/` 包，不拦截进程 stdout，不自动打开浏览器，不运行 CLI 子进程。
 - 在 `internal/desktop/runtime_login.go` 中为 `copilot` 与 `meta` 共享 15 分钟登录超时与 `cancelCheckStore`（保存前检查上下文是否已取消），确保取消、超时、拒绝或交换失败均不落盘；重新授权继续经过 `sameAccountStore` 同账号校验（按 `copilot-<accountID>.json` 与 provider 匹配）。
 - `SubscriptionAccounts` 将 Copilot 账号归入 `copilot` 分组。缺少 `email` 时，`accountLabel` 回退到 `metadata["username"]`，重新加载后仍可显示 GitHub 用户名。
-- `frontend/src/features/subscriptions.tsx` 中的设备码弹窗由 Meta 与 GitHub Copilot 共用，事件名和标题来自 `subscription-config.ts`。弹窗支持自动复制、手动复制和打开浏览器链接，关闭即取消。
+- `frontend/src/features/subscriptions.tsx` 中的设备码弹窗由 Meta 与 GitHub Copilot 共用，`subscription-config.ts` 从订阅注册表生成的静态描述读取事件名和服务名，组装弹窗标题。弹窗支持自动复制、手动复制和打开浏览器链接，关闭即取消。
 - 订阅卡片和详情共用额度查询。`internal/desktop/copilot_limits.go` 读取 GitHub 返回的套餐与窗口，显示规则见 `docs/prd/copilot-oauth.md`。
 
 ## 备选与后果

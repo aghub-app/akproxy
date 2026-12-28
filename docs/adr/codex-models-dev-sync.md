@@ -11,11 +11,11 @@ akproxy 内嵌 `CLIProxyAPI/v8`（CPA）作为本地代理运行时。当 OpenAI
 ## 决定
 
 1. **复用 `ModelsCatalog` 缓存与刷新事件（`internal/desktop/models_catalog.go`）**
-   - 将 `openai` 与 `anthropic` 加入 `trackedCatalogProviders`，落盘缓存保留 `models.dev` 中对应目录的模型 ID、显示名、状态（`status`，如 `deprecated`）、上下文/输出上限、推理能力标志及输入/输出模态。
+   - 注册表从模型补全能力跟踪 `openai` 与 `anthropic`，落盘缓存保留 `models.dev` 中对应目录的模型 ID、显示名、状态（`status`，如 `deprecated`）、上下文/输出上限、推理能力标志及输入/输出模态。
    - 为 `ModelsCatalog` 增加 `OnRefresh` 回调与非阻塞 `CachedProvider` 读取方法；启动时若本地缓存缺失任意受管目录（例如旧版本缓存尚未包含 `openai` 或 `anthropic`）或超过 TTL，后台异步拉取并在成功后通知监听者。网络失败时保留现有缓存，不阻断启动或代理服务。
 
-2. **基于 CPA 公开 Registry Hook 的统一增量补注册引擎（`internal/desktop/models_dev_sync.go`、`codex_models_sync.go`、`claude_models_sync.go`）**
-   - `Runtime` 初始化时构造 `modelsDevSync`（注册 Codex 与 Claude 两条同步规则），通过 `cliproxy.SetGlobalModelRegistryHook` 监听全局模型注册表，并在 `Shutdown()` 时解除挂载；同时订阅 `catalog.OnRefresh` 以在后台日常更新或手动刷新后调用 `SyncAll()` 增量同步所有活跃的 Codex 与 Claude 客户端。
+2. **基于 CPA 公开 Registry Hook 的统一增量补注册引擎（`internal/desktop/models_dev_sync.go`、`codex_limits.go`、`claude_limits.go`）**
+   - `Runtime` 初始化时构造 `modelsDevSync`（从订阅注册表读取 Codex 与 Claude 两条同步规则），通过 `cliproxy.SetGlobalModelRegistryHook` 监听全局模型注册表，并在 `Shutdown()` 时解除挂载；同时订阅 `catalog.OnRefresh` 以在后台日常更新或手动刷新后调用 `SyncAll()` 增量同步所有活跃的 Codex 与 Claude 客户端。
    - 仅处理 `provider == "codex"`（对应 `models.dev` `openai` 目录）与原生 `provider == "claude"`（对应 `models.dev` `anthropic` 目录）客户端，不影响 Gemini、Copilot 等其他上游。对于第三方 Anthropic 兼容 API Key 源（如 OpenCode Go、Command Code Goat 或自定义 Anthropic 兼容源，其配置模型带 `IsCompat: true`），`claude` 同步规则会主动跳过，避免向非官方兼容端点注入 Anthropic 官方模型。按 `clientID` 独立追踪每个账号（兼容多账号不同套餐分级），在 `OnModelsUnregistered` 时清理追踪状态。
    - **严格保留 CPA 内置模型**：为每个受管客户端保存 CPA 注册时的原始 `baseModels` 快照；合并时按模型 ID（忽略大小写）去重，CPA 已注册的同名模型原样保留，绝不覆盖其 `Thinking` 等级（含 `xhigh`、`disable_type` 等）、套餐分级、上下文/输出上限、cloaking/baseline 规则或能力元数据。
    - **防重入、防死锁与并发安全**：
@@ -30,7 +30,7 @@ akproxy 内嵌 `CLIProxyAPI/v8`（CPA）作为本地代理运行时。当 OpenAI
      - 仅保留最小非对话模态兜底关键词排除：`embedding`、`embed`、`whisper`、`tts`、`transcribe`、`realtime`、`audio`、`image`、`dall-e`、`dalle`、`sora`、`video`、`moderation`。
      - 其余活跃文本模型（含未来新命名、无版本号或 `reasoning: false` 的模型）一律放行。
 
-4. **Provider 专属元数据映射（`internal/desktop/codex_models_sync.go`、`internal/desktop/claude_models_sync.go`）**
+4. **Provider 专属元数据映射（`internal/desktop/codex_limits.go`、`internal/desktop/claude_limits.go`）**
    - **Codex**：将 `OwnedBy` 与 `Type` 设为 `"openai"`，将 `models.dev` 的 `limit.context` / `limit.output` 映射至 `ContextLength`、`InputTokenLimit`、`MaxCompletionTokens`、`OutputTokenLimit`，将 `modalities.input` / `modalities.output` 规范化映射至 `SupportedInputModalities` / `SupportedOutputModalities`，并在 `reasoning == true` 时附加标准推理等级 `["low", "medium", "high"]`。
    - **Claude**：将 `OwnedBy` 设为 `"anthropic"`、`Type` 设为 `"claude"`，将 `limit.context` / `limit.output` 与 `modalities.input` / `modalities.output` 规范化映射到 `ModelInfo`，并在 `reasoning == true` 时附加 Claude 自适应推理配置（`zero_allowed: true`、`dynamic_allowed: true`、`levels: ["low", "medium", "high", "max"]`）。
 

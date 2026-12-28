@@ -9,7 +9,22 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
+
+type copilotSubscription struct{}
+
+func (copilotSubscription) Spec() Spec {
+	return Spec{ID: "copilot", Name: "GitHub Copilot", Aliases: []string{"github-copilot", "github"},
+		ExcludeTemplates: []string{"github-copilot"}}
+}
+
+func (copilotSubscription) DeviceEvent() string { return "login:copilot-code" }
+func (copilotSubscription) DeviceAuth(emit Emit) auth.Authenticator {
+	return copilotAuthenticator{emit: emit}
+}
 
 const (
 	copilotLimitsURL     = "https://api.github.com/copilot_internal/user"
@@ -93,8 +108,8 @@ func copilotGitHubToken(metadata map[string]any) string {
 	return ""
 }
 
-func fetchCopilotLimits(ctx context.Context, metadata map[string]any) (AccountUsage, error) {
-	return fetchCopilotLimitsAt(ctx, metadata, copilotLimitsURL, nil)
+func (copilotSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
+	return fetchCopilotLimitsAt(ctx, record.Metadata, copilotLimitsURL, nil)
 }
 
 func fetchCopilotLimitsAt(ctx context.Context, metadata map[string]any, endpoint string, client *http.Client) (AccountUsage, error) {

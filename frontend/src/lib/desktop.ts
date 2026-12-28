@@ -1,3 +1,4 @@
+import { subscriptionDescriptors } from "./subscriptions.generated";
 import * as app from "../../bindings/akproxy/app";
 import type {
   AppPrefs as WireAppPrefs,
@@ -143,11 +144,8 @@ export const api = {
   apiSources: async () => {
     const rows = await app.APISources("all");
     if (!rows) throw new Error("读取 API 上游列表失败");
-    return {
-      "opencode-go": rows.filter((row) => row.page === "opencode-go"),
-      commandcode: rows.filter((row) => row.page === "commandcode"),
-      custom: rows.filter((row) => row.page === "custom"),
-    };
+    const pages = subscriptionDescriptors.filter((service) => service.authKind === "api-key").map(({ id }) => id);
+    return Object.fromEntries([...pages, "custom"].map((page) => [page, rows.filter((row) => row.page === page)]));
   },
   apiSourceDetail: (id: string) => app.APISourceDetail(id),
   providerTemplates: async (forceRefresh = false): Promise<ProviderTemplate[]> =>

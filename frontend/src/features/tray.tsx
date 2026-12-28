@@ -19,7 +19,7 @@ import { api, type Status, type SubscriptionUsageEntry } from "@/lib/desktop";
 import { formatAppError } from "@/lib/errors";
 import { localizeErrorMessage } from "@/lib/i18n";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
-import { subscriptions, usesKey, type SubscriptionID } from "@/lib/providers";
+import { subscriptions, usesKey } from "@/lib/providers";
 import { playUiSound } from "@/lib/ui-sounds";
 import { usePresentation } from "@/presentation";
 
@@ -31,12 +31,6 @@ const serviceByID = new Map<string, (typeof subscriptions)[number]>(
 
 function displayListenAddress(address: string): string {
   return address.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-}
-
-function isKeyService(service: string): boolean {
-  return service === "opencode-go" || service === "commandcode"
-    ? usesKey(service as SubscriptionID)
-    : false;
 }
 
 export const TrayPopover: FC = () => {
@@ -221,7 +215,7 @@ export const TrayPopover: FC = () => {
               {entries.map((entry) => {
                 const service = serviceByID.get(entry.service);
                 const Icon = service?.icon;
-                const keySub = isKeyService(entry.service);
+                const keySub = usesKey(entry.service);
                 const rawLabel = entry.label || entry.usage.id;
                 const displayLabel = keySub
                   ? maskAccountLabel(sourceKeyLabel(rawLabel, livestream), livestream)

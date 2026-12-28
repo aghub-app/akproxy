@@ -13,16 +13,15 @@ import (
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
-// Login opens the system browser for one upstream.
 func (r *Runtime) Login(provider string) error {
-	loginProvider, ok := loginProviders[provider]
+	route, ok := r.subscriptions().logins[provider]
 	if !ok {
 		return fmt.Errorf("这个上游不能用浏览器登录")
 	}
-	return r.login(loginProvider, nil)
+	return r.login(route, nil)
 }
 
-// ReauthorizeAccount updates only the selected saved browser login.
+// ReauthorizeAccount updates only the selected saved login.
 func (r *Runtime) ReauthorizeAccount(id string) error {
 	if !filepath.IsLocal(id) || strings.TrimSpace(id) == "" {
 		return fmt.Errorf("账号无效")
@@ -35,23 +34,23 @@ func (r *Runtime) ReauthorizeAccount(id string) error {
 		if record == nil || record.ID != id {
 			continue
 		}
-		provider, ok := reauthProvider(record.Provider)
+		route, ok := r.subscriptions().providers[record.Provider]
 		if !ok {
 			return fmt.Errorf("这个上游不能用浏览器登录")
 		}
-		return r.login(provider, &reauthTarget{ID: id, Provider: record.Provider})
+		return r.login(route, &reauthTarget{ID: id, Provider: route.Provider})
 	}
 	return fmt.Errorf("账号不存在")
 }
 
-func (r *Runtime) login(loginProvider string, target *reauthTarget) error {
+func (r *Runtime) login(route loginRoute, target *reauthTarget) error {
 	r.loginMu.Lock()
 	if r.loginCancel != nil {
 		r.loginMu.Unlock()
 		return fmt.Errorf("已经有一个登录在进行")
 	}
 	timeout := 6 * time.Minute
-	if loginProvider == "meta" || loginProvider == "copilot" {
+	if route.service.device != nil {
 		timeout = 15 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -73,7 +72,7 @@ func (r *Runtime) login(loginProvider string, target *reauthTarget) error {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		record, err := r.runLogin(ctx, loginProvider, target)
+		record, err := r.loginWithSDK(ctx, route, target)
 		done <- outcome{record: record, err: err}
 	}()
 
@@ -81,7 +80,7 @@ func (r *Runtime) login(loginProvider string, target *reauthTarget) error {
 	select {
 	case result = <-done:
 	case <-ctx.Done():
-		unblockCallbackLogin(loginProvider)
+		unblockCallbackLogin(route)
 		release()
 		return fmt.Errorf("登录已取消")
 	}
@@ -102,32 +101,28 @@ func (r *Runtime) login(loginProvider string, target *reauthTarget) error {
 	return nil
 }
 
-// loginWithSDK runs the SDK browser login. Some authenticators ignore context
+// loginWithSDK runs the SDK login. Some authenticators ignore context
 // cancellation, so the caller must not hold the login slot while it blocks.
-func (r *Runtime) loginWithSDK(ctx context.Context, provider string, target *reauthTarget) (*coreauth.Auth, error) {
+func (r *Runtime) loginWithSDK(ctx context.Context, route loginRoute, target *reauthTarget) (*coreauth.Auth, error) {
 	cfg, err := loadConfig(r.paths.Config)
 	if err != nil {
 		return nil, err
 	}
 	cfg.AuthDir = r.paths.Auth
-	store := auth.GetTokenStore()
-	if setter, ok := store.(interface{ SetBaseDir(string) }); ok {
-		setter.SetBaseDir(r.paths.Auth)
+	var store coreauth.Store = r.accountStore()
+	authenticator := route.Authenticator
+	if device := route.service.device; device != nil {
+		authenticator = device.DeviceAuth(r.emit)
+		store = cancelCheckStore{Store: store}
 	}
 	if target != nil {
 		store = sameAccountStore{Store: store, target: *target, authDir: r.paths.Auth}
-	} else if provider == "meta" || provider == "copilot" {
-		store = cancelCheckStore{Store: store}
 	}
-	manager := auth.NewManager(store, newAuthenticators(r.emit)...)
-	record, _, err := manager.Login(ctx, provider, cfg, &auth.LoginOptions{})
-	if err != nil {
-		return nil, err
-	}
-	return record, nil
+	record, _, err := auth.NewManager(store, authenticator).Login(ctx, route.Provider, cfg, &auth.LoginOptions{})
+	return record, err
 }
 
-// CancelLogin stops the browser login that is waiting.
+// CancelLogin stops the login that is waiting.
 func (r *Runtime) CancelLogin() {
 	r.loginMu.Lock()
 	cancel := r.loginCancel
@@ -137,25 +132,11 @@ func (r *Runtime) CancelLogin() {
 	}
 }
 
-// callbackLoginPorts maps providers whose authenticators wait on a local HTTP
-// callback and ignore context cancellation. Cancelling leaves that callback
-// server bound until its own timeout; a synthetic error callback makes the
-// authenticator return at once and release the port for the next login.
-var callbackLoginPorts = map[string]struct {
-	port int
-	path string
-}{
-	"codex":       {port: 1455, path: "/auth/callback"},
-	"claude":      {port: 54545, path: "/callback"},
-	"antigravity": {port: 51121, path: "/oauth-callback"},
-}
-
-func unblockCallbackLogin(provider string) {
-	target, ok := callbackLoginPorts[provider]
-	if !ok {
+func unblockCallbackLogin(route loginRoute) {
+	if route.CallbackPort == 0 {
 		return
 	}
-	url := fmt.Sprintf("http://127.0.0.1:%d%s?error=login_cancelled", target.port, target.path)
+	url := fmt.Sprintf("http://127.0.0.1:%d%s?error=login_cancelled", route.CallbackPort, route.CallbackPath)
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
 	if err != nil {
 		return
@@ -166,18 +147,6 @@ func unblockCallbackLogin(provider string) {
 	}
 }
 
-var loginProviders = map[string]string{
-	"codex":   "codex",
-	"grok":    "xai",
-	"claude":  "claude",
-	"gemini":  "antigravity",
-	"kimi":    "kimi",
-	"kimi-ai": "kimi-ai",
-	"devin":   "devin",
-	"meta":    "meta",
-	"copilot": "copilot",
-}
-
 type cancelCheckStore struct{ coreauth.Store }
 
 func (s cancelCheckStore) Save(ctx context.Context, record *coreauth.Auth) (string, error) {
@@ -185,18 +154,4 @@ func (s cancelCheckStore) Save(ctx context.Context, record *coreauth.Auth) (stri
 		return "", err
 	}
 	return s.Store.Save(ctx, record)
-}
-
-func newAuthenticators(emit func(string, any)) []auth.Authenticator {
-	return []auth.Authenticator{
-		auth.NewCodexAuthenticator(),
-		auth.NewClaudeAuthenticator(),
-		auth.NewAntigravityAuthenticator(),
-		auth.NewKimiAuthenticator(),
-		auth.NewKimiAIAuthenticator(),
-		auth.NewXAIAuthenticator(),
-		auth.NewDevinAuthenticator(),
-		metaAuthenticator{emit: emit},
-		copilotAuthenticator{emit: emit},
-	}
 }

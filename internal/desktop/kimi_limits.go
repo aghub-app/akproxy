@@ -9,7 +9,26 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
+
+type kimiSubscription struct{}
+
+func (kimiSubscription) Spec() Spec {
+	return Spec{ID: "kimi", Name: "Kimi",
+		ExcludeTemplates: []string{"kimi-code-plan-cn", "kimi-code-plan-global"}, CatalogByProvider: map[string]string{"kimi": "moonshotai-cn", "kimi-ai": "moonshotai"}}
+}
+
+func (kimiSubscription) BrowserRoutes() []BrowserRoute {
+	return []BrowserRoute{{LoginID: "kimi", Provider: "kimi", Authenticator: auth.NewKimiAuthenticator()},
+		{LoginID: "kimi-ai", Provider: "kimi-ai", LegacyProviders: []string{"kimi.ai"}, Authenticator: auth.NewKimiAIAuthenticator()}}
+}
+
+func (kimiSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
+	return fetchKimiLimits(ctx, record.Provider, record.Metadata)
+}
 
 const (
 	kimiSessionSeconds = int64(5 * time.Hour / time.Second)
@@ -26,12 +45,7 @@ var kimiUsageHosts = map[string]string{
 
 // Kimi 的 Coding Plan 额度来自中国站或国际站的 usages 接口。不读开放平台余额。
 func fetchKimiLimits(ctx context.Context, provider string, metadata map[string]any) (AccountUsage, error) {
-	token := metadataString(metadata, "access_token")
-	if token == "" {
-		if nested, ok := metadata["token"].(map[string]any); ok {
-			token = metadataString(nested, "access_token")
-		}
-	}
+	token := accessToken(metadata)
 	if token == "" {
 		return AccountUsage{}, fmt.Errorf("这个账号没有可用的登录令牌")
 	}

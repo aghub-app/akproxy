@@ -7,9 +7,59 @@ import (
 	"math"
 	"net/http"
 	"strings"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
-func fetchClaudeLimits(ctx context.Context, token string) (AccountUsage, error) {
+const claudeProviderName = "claude"
+const catalogProviderAnthropic = "anthropic"
+
+type claudeSubscription struct{}
+
+func (claudeSubscription) Spec() Spec {
+	return Spec{ID: claudeProviderName, Name: "Claude", Aliases: []string{catalogProviderAnthropic},
+		ExcludeTemplates: []string{catalogProviderAnthropic}, CatalogByProvider: map[string]string{claudeProviderName: catalogProviderAnthropic}}
+}
+
+func (claudeSubscription) BrowserRoutes() []BrowserRoute {
+	return []BrowserRoute{{
+		LoginID: claudeProviderName, Provider: claudeProviderName, Authenticator: auth.NewClaudeAuthenticator(),
+		CallbackPort: 54545, CallbackPath: "/callback",
+	}}
+}
+
+func (claudeSubscription) SyncSpec() providerModelSyncSpec {
+	return providerModelSyncSpec{
+		provider:        claudeProviderName,
+		catalogProvider: catalogProviderAnthropic,
+		shouldSync:      isNativeClaudeClient,
+		isEligible:      isEligibleSupplementalChatModel,
+		toModelInfo:     supplementalModelMapper(catalogProviderAnthropic, claudeProviderName, `{"zero_allowed":true,"dynamic_allowed":true,"levels":["low","medium","high","max"]}`),
+	}
+}
+
+// isNativeClaudeClient excludes Anthropic-compatible third-party API key clients
+// (such as OpenCode Go, Command Code Goat, or custom compat endpoints whose
+// configured models carry IsCompat=true) so official Anthropic models are only
+// supplemented onto native Claude clients.
+func isNativeClaudeClient(baseModels []*cliproxy.ModelInfo) bool {
+	hasModel := false
+	for _, model := range baseModels {
+		if model == nil {
+			continue
+		}
+		hasModel = true
+		if model.IsCompat {
+			return false
+		}
+	}
+	return hasModel
+}
+
+func (claudeSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
+	token := accessToken(record.Metadata)
 	windows, extra, err := fetchClaudeUsageWindows(ctx, token)
 	if err != nil {
 		return AccountUsage{}, err

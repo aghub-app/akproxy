@@ -22,12 +22,12 @@ import (
 type Runtime struct {
 	paths Paths
 
-	controlMu  sync.Mutex
-	editMu     sync.Mutex
-	mu         sync.Mutex
-	autoManage bool
-	cancel     context.CancelFunc
-	done      chan struct{}
+	controlMu      sync.Mutex
+	editMu         sync.Mutex
+	mu             sync.Mutex
+	autoManage     bool
+	cancel         context.CancelFunc
+	done           chan struct{}
 	running        bool
 	coreAuth       *coreauth.Manager
 	bound          Listen
@@ -36,14 +36,12 @@ type Runtime struct {
 
 	loginMu     sync.Mutex
 	loginCancel context.CancelFunc
-	runLogin    func(ctx context.Context, provider string, target *reauthTarget) (*coreauth.Auth, error)
 
-	sourcesMu     sync.Mutex
-	catalog       *ModelsCatalog
-	modelsSync    *modelsDevSync
-	httpClient    *http.Client
-	validateKeyFn func(ctx context.Context, page, apiKey string, catalog CatalogProvider) error
-	detectAgents  func() []string
+	sourcesMu    sync.Mutex
+	catalog      *ModelsCatalog
+	modelsSync   *modelsDevSync
+	httpClient   *http.Client
+	detectAgents func() []string
 
 	emit func(event string, data any)
 }
@@ -67,9 +65,7 @@ func NewRuntime(emit func(event string, data any)) (*Runtime, error) {
 	})
 	cliproxy.SetGlobalModelRegistryHook(modelsSync)
 	catalog.Start()
-	r := &Runtime{paths: paths, catalog: catalog, modelsSync: modelsSync, emit: emit}
-	r.runLogin = r.loginWithSDK
-	return r, nil
+	return &Runtime{paths: paths, catalog: catalog, modelsSync: modelsSync, emit: emit}, nil
 }
 
 // Status reports the navbar button and the address clients should use.

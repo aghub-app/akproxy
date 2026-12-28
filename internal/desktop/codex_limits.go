@@ -9,7 +9,40 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
+
+const codexProviderName = "codex"
+const catalogProviderOpenAI = "openai"
+
+type codexSubscription struct{}
+
+func (codexSubscription) Spec() Spec {
+	return Spec{ID: codexProviderName, Name: "Codex", Aliases: []string{catalogProviderOpenAI},
+		ExcludeTemplates: []string{catalogProviderOpenAI}, CatalogByProvider: map[string]string{codexProviderName: catalogProviderOpenAI}}
+}
+
+func (codexSubscription) BrowserRoutes() []BrowserRoute {
+	return []BrowserRoute{{
+		LoginID: codexProviderName, Provider: codexProviderName, Authenticator: auth.NewCodexAuthenticator(),
+		CallbackPort: 1455, CallbackPath: "/auth/callback",
+	}}
+}
+
+func (codexSubscription) SyncSpec() providerModelSyncSpec {
+	return providerModelSyncSpec{
+		provider:        codexProviderName,
+		catalogProvider: catalogProviderOpenAI,
+		isEligible:      isEligibleSupplementalChatModel,
+		toModelInfo:     supplementalModelMapper(catalogProviderOpenAI, catalogProviderOpenAI, `{"levels":["low","medium","high"]}`),
+	}
+}
+
+func (codexSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
+	return fetchCodexLimits(ctx, accessToken(record.Metadata), metadataString(record.Metadata, "account_id"))
+}
 
 // Codex 登录令牌里的 chatgpt_plan_type：prolite 是 Pro 5x，pro 是 Pro 20x。
 func codexPlanName(planType string) string {

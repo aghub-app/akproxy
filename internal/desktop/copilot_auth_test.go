@@ -240,8 +240,8 @@ func TestCopilotTimeoutDeniedAndExchangeFailureNeverSave(t *testing.T) {
 }
 
 func TestCopilotReauthorizationRejectsDifferentAccountAndUpdatesSameAccount(t *testing.T) {
-	if provider, ok := reauthProvider("copilot"); !ok || provider != "copilot" {
-		t.Fatalf("reauthProvider(copilot) = (%q, %v), want (copilot, true)", provider, ok)
+	if provider, ok := defaultRegistry.providers["copilot"]; !ok || provider.Provider != "copilot" {
+		t.Fatalf("reauthProvider(copilot) = (%v, %v), want (copilot, true)", provider, ok)
 	}
 
 	dir := t.TempDir()

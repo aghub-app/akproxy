@@ -4,53 +4,43 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 )
+
+type openCodeGoSubscription struct{}
+
+const pageOpenCodeGo = "opencode-go"
+
+func (openCodeGoSubscription) Spec() Spec {
+	return Spec{ID: pageOpenCodeGo, Name: "OpenCode Go", Aliases: []string{"opencode"}}
+}
+
+func (openCodeGoSubscription) CatalogID() string { return pageOpenCodeGo }
+
+func (plan openCodeGoSubscription) ValidateKey(ctx context.Context, client *http.Client, apiKey string, catalog CatalogProvider) error {
+	return validateUsageKey(ctx, client, apiKey, catalog.API, plan.Spec().Name, openCodeGoUsageURL, "")
+}
 
 var (
 	openCodeGoUsageURL         = "https://opencode.ai/zen/go/v1/usage"
 	openCodeGoFallbackUsageURL = "https://opencode.ai/inference/go/v1/usage"
 )
 
-func fetchOpenCodeGoLimits(ctx context.Context, apiKey string) (AccountUsage, error) {
+func (openCodeGoSubscription) KeyUsage(ctx context.Context, apiKey string) (AccountUsage, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
 		return AccountUsage{}, fmt.Errorf("缺少可用 API Key")
 	}
 
-	body, statusCode, err := doOpenCodeGoUsageRequest(ctx, openCodeGoUsageURL, apiKey)
+	body, statusCode, err := keyLimits(ctx, openCodeGoUsageURL, apiKey, "")
 	if err != nil && statusCode == http.StatusNotFound && openCodeGoFallbackUsageURL != "" {
-		body, _, err = doOpenCodeGoUsageRequest(ctx, openCodeGoFallbackUsageURL, apiKey)
+		body, _, err = keyLimits(ctx, openCodeGoFallbackUsageURL, apiKey, "")
 	}
 	if err != nil {
 		return AccountUsage{}, err
 	}
 	return parseOpenCodeGoUsage(body)
-}
-
-func doOpenCodeGoUsageRequest(ctx context.Context, endpoint, apiKey string) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, 0, fmt.Errorf("额度暂时读不到")
-	}
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	req.Header.Set("Accept", "application/json")
-	client := &http.Client{Timeout: limitsTimeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, 0, fmt.Errorf("额度暂时读不到")
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("额度暂时读不到")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, fmt.Errorf("额度接口返回 %d", resp.StatusCode)
-	}
-	return body, resp.StatusCode, nil
 }
 
 func parseOpenCodeGoUsage(body []byte) (AccountUsage, error) {
