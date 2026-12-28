@@ -17,7 +17,7 @@ import Ollama from "@lobehub/icons/es/Ollama/components/Mono";
 import HuggingFace from "@lobehub/icons/es/HuggingFace/components/Color";
 import ZenMux from "@lobehub/icons/es/ZenMux/components/Mono";
 import Novita from "@lobehub/icons/es/Novita/components/Color";
-import { CubeIcon } from "@phosphor-icons/react";
+import { Cube } from "kubai-icons-react/duotone";
 import type { FC } from "react";
 
 const brands: Record<string, FC<{ size?: number }>> = {
@@ -33,5 +33,5 @@ const brands: Record<string, FC<{ size?: number }>> = {
 
 export function SourceIcon({ templateId, size = 16 }: { templateId?: string; size?: number }) {
   const Icon = templateId && Object.hasOwn(brands, templateId) ? brands[templateId] : null;
-  return Icon ? <Icon size={size} /> : <CubeIcon size={size} weight="duotone" />;
+  return Icon ? <Icon size={size} /> : <Cube size={size} trigger="none" />;
 }

@@ -1,0 +1,338 @@
+import { RotateCw, Search, Trash } from "kubai-icons-react/duotone";
+import { useQuery } from "@tanstack/react-query";
+import { Clipboard } from "@wailsio/runtime";
+import { useId, useMemo, useState } from "react";
+import { ReadStatus } from "@/components/page";
+import { Button } from "@/components/ui/button";
+import { DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { addSilentToast } from "@/components/ui/toast";
+import { UsageBars, type UsageOptions } from "@/features/accounts";
+import { api, errorText, type AccountUsage } from "@/lib/desktop";
+import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
+import { subscriptions, usesKey, type SubscriptionID } from "@/lib/providers";
+import { usePresentation } from "@/presentation";
+
+const SEARCHABLE_MODEL_THRESHOLD = 6;
+const INITIAL_MODEL_LIMIT = 60;
+const MODEL_LIMIT_STEP = 120;
+
+type ModelRow = {
+  id: string;
+  name?: string;
+  contextLimit?: number;
+  outputLimit?: number;
+  reasoning?: boolean;
+  inputModalities?: string[] | null;
+};
+
+const modalityLabels: Record<string, string> = {
+  image: "视觉",
+  audio: "音频",
+  video: "视频",
+  pdf: "PDF",
+};
+
+const authKindLabels: Record<string, string> = {
+  oauth: "浏览器登录",
+  device: "设备码登录",
+  "api-key": "API Key",
+};
+
+function formatTokenCount(count: number): string {
+  if (count >= 1_000_000) {
+    if (count % 1_048_576 === 0) return `${count / 1_048_576}M`;
+    if (count % 1_000_000 === 0) return `${count / 1_000_000}M`;
+    return `${Number((count / 1_000_000).toFixed(1))}M`;
+  }
+  if (count >= 1_000) {
+    if (count % 1024 === 0) return `${count / 1024}K`;
+    if (count % 1000 === 0) return `${count / 1000}K`;
+    return `${Math.round(count / 1000)}K`;
+  }
+  return String(count);
+}
+
+export function SubscriptionDetails({
+  page,
+  id,
+  fallbackLabel,
+  livestream,
+  usageEnabled,
+  showUsage,
+  usage,
+  usageLoading,
+  usageFailed,
+  usageOptions,
+  needsReauth,
+  loginActive,
+  refreshing,
+  onRefresh,
+  onReauthorize,
+  onDelete,
+}: {
+  page: SubscriptionID;
+  id: string;
+  fallbackLabel: string;
+  livestream: boolean;
+  usageEnabled: boolean;
+  showUsage: boolean;
+  usage?: AccountUsage;
+  usageLoading: boolean;
+  usageFailed: boolean;
+  usageOptions: UsageOptions;
+  needsReauth: boolean;
+  loginActive: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
+  onReauthorize?: () => void;
+  onDelete: () => void;
+}) {
+  const { t, locale } = usePresentation();
+  const [modelQuery, setModelQuery] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_MODEL_LIMIT);
+  const listId = useId();
+  const service = subscriptions.find((item) => item.id === page)!;
+  const Icon = service.icon;
+  const isKeySub = usesKey(page);
+
+  const detail = useQuery({
+    queryKey: ["subscription-account-detail", page, id],
+    queryFn: () => api.subscriptionAccountDetail(page, id),
+    networkMode: "always",
+    gcTime: 0,
+  });
+
+  const models: ModelRow[] = useMemo(
+    () => detail.data?.modelDetails ?? [],
+    [detail.data],
+  );
+  const updated = detail.data?.updatedAt ? Date.parse(detail.data.updatedAt) : Number.NaN;
+  const displayLabel = isKeySub
+    ? maskAccountLabel(sourceKeyLabel(detail.data?.keyMask || fallbackLabel, livestream), livestream)
+    : maskAccountLabel(detail.data?.label || fallbackLabel, livestream);
+  const plan = usage?.plan?.trim() || "";
+  const authKind = detail.data?.authKind ?? (isKeySub ? "api-key" : page === "meta" || page === "copilot" ? "device" : "oauth");
+  const isReauth = needsReauth || detail.data?.needsReauthorization === true;
+
+  const searchable = models.length > SEARCHABLE_MODEL_THRESHOLD;
+  const trimmedQuery = modelQuery.trim().toLowerCase();
+  const filteredModels = useMemo(() => {
+    if (!trimmedQuery) return models;
+    return models.filter((model) =>
+      model.id.toLowerCase().includes(trimmedQuery) ||
+      (model.name?.toLowerCase().includes(trimmedQuery) ?? false),
+    );
+  }, [models, trimmedQuery]);
+  const visibleModels = filteredModels.slice(0, visibleLimit);
+  const remainingCount = filteredModels.length - visibleModels.length;
+
+  function modelMetaParts(model: ModelRow): string[] {
+    const parts: string[] = [];
+    if (model.contextLimit && model.contextLimit > 0) {
+      parts.push(t("{size} 上下文", { size: formatTokenCount(model.contextLimit) }));
+    }
+    if (model.outputLimit && model.outputLimit > 0) {
+      parts.push(t("{size} 输出", { size: formatTokenCount(model.outputLimit) }));
+    }
+    if (model.reasoning) {
+      parts.push(t("推理"));
+    }
+    for (const mod of model.inputModalities ?? []) {
+      const label = modalityLabels[mod.toLowerCase()];
+      if (label && !parts.includes(t(label))) {
+        parts.push(t(label));
+      }
+    }
+    return parts;
+  }
+
+  function copyModelId(modelId: string) {
+    void Clipboard.SetText(modelId).then(
+      () => addSilentToast({ title: t("已复制模型 ID"), type: "success" }),
+      () => addSilentToast({ title: t("复制失败，请重试"), type: "error" }),
+    );
+  }
+
+  return (
+    <div className="body-copy flex min-h-0 flex-1 flex-col gap-8 p-6 sm:flex-row">
+      <aside className="flex min-h-0 shrink-0 flex-col gap-5 sm:w-64">
+        <DialogTitle className="flex items-center gap-2.5">
+          <span className="shrink-0" aria-hidden>
+            <Icon size={24} />
+          </span>
+          <span className={isKeySub ? "min-w-0 font-mono wrap-anywhere" : "min-w-0 wrap-anywhere"}>
+            {displayLabel}
+          </span>
+        </DialogTitle>
+        <ScrollArea className="min-h-0 flex-1" overscrollContain scrollFade>
+          <div className="flex flex-col gap-5 pe-2">
+            <dl className="flex flex-col gap-3.5">
+              <div className="min-w-0">
+                <dt className="caption soft">{t("服务")}</dt>
+                <dd className="mt-0.5">
+                  {service.label}{plan ? ` · ${t(plan)}` : ""}
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="caption soft">{t("接入方式")}</dt>
+                <dd className="mt-0.5">{t(authKindLabels[authKind] ?? authKind)}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="caption soft">{t("状态")}</dt>
+                <dd className={isReauth ? "mt-0.5 text-destructive-foreground" : "mt-0.5"}>
+                  {isReauth ? t("需要重新授权") : t("正常")}
+                </dd>
+              </div>
+              {Number.isFinite(updated) && (
+                <div className="min-w-0">
+                  <dt className="caption soft">{t("最近更新")}</dt>
+                  <dd className="mt-0.5">
+                    <time dateTime={detail.data?.updatedAt}>
+                      {new Intl.DateTimeFormat(locale, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      }).format(updated)}
+                    </time>
+                  </dd>
+                </div>
+              )}
+            </dl>
+            {showUsage && usageEnabled ? (
+              <div className="detail-usage">
+                <UsageBars
+                  failed={usageFailed}
+                  loading={usageLoading}
+                  usage={usage}
+                  options={usageOptions}
+                />
+              </div>
+            ) : null}
+          </div>
+        </ScrollArea>
+        <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
+          {isReauth && onReauthorize ? (
+            <Button size="sm" disabled={loginActive} onClick={onReauthorize}>
+              {t("重新授权")}
+            </Button>
+          ) : (
+            <Button size="sm" variant="outline" loading={refreshing} onClick={onRefresh}>
+              <RotateCw size={14} trigger="auto" />
+              {t("刷新")}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" className="text-destructive-foreground" onClick={onDelete}>
+            <Trash size={14} trigger="auto" />
+            {t("删除")}
+          </Button>
+        </div>
+      </aside>
+
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex shrink-0 flex-wrap items-center gap-3 pe-10">
+          <div className="flex items-baseline gap-2">
+            <h3 className="card-title">{t("模型")}</h3>
+            <span className="caption soft tabular-nums">
+              {trimmedQuery
+                ? t("{matched} / {total}", { matched: filteredModels.length, total: models.length })
+                : models.length === 1 ? t("1 个模型") : t("{count} 个模型", { count: models.length })}
+            </span>
+          </div>
+          {searchable && (
+            <div className="relative ml-auto min-w-0 max-w-64 flex-1">
+              <Search size={15} trigger="none" className="pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                size="sm"
+                autoComplete="off"
+                value={modelQuery}
+                aria-label={t("搜索模型名称或 ID")}
+                placeholder={t("搜索模型名称或 ID")}
+                onChange={(event) => {
+                  setModelQuery(event.target.value);
+                  setVisibleLimit(INITIAL_MODEL_LIMIT);
+                }}
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="mt-4 flex min-h-0 flex-1 flex-col">
+          {detail.isError ? (
+            <ReadStatus retry={() => void detail.refetch()}>{errorText(detail.error, locale)}</ReadStatus>
+          ) : detail.isPending && !detail.data ? (
+            <p className="caption soft py-8 text-center">{t("正在读取模型…")}</p>
+          ) : models.length === 0 ? (
+            <p className="caption soft py-8 text-center">{t("暂无可用模型")}</p>
+          ) : filteredModels.length === 0 ? (
+            <p className="caption soft py-8 text-center">{t("未找到匹配的模型")}</p>
+          ) : (
+            <ScrollArea
+              className="min-h-0 flex-1"
+              overscrollContain
+              scrollFade
+              onScrollCapture={(event) => {
+                if (remainingCount <= 0) return;
+                const target = event.target as HTMLElement | null;
+                if (!target || target.dataset.slot !== "scroll-area-viewport") return;
+                if (target.scrollTop + target.clientHeight >= target.scrollHeight - 120) {
+                  setVisibleLimit((prev) => prev + MODEL_LIMIT_STEP);
+                }
+              }}
+            >
+              <ul
+                id={listId}
+                tabIndex={0}
+                aria-label={t("可用模型")}
+                className="focus-outline grid grid-cols-1 gap-2.5 pe-2 sm:grid-cols-2"
+              >
+                {visibleModels.map((model) => {
+                  const idText = maskAccountLabel(model.id, livestream);
+                  const nameText = model.name ? maskAccountLabel(model.name, livestream) : "";
+                  const meta = modelMetaParts(model);
+                  return (
+                    <li key={model.id} className="min-w-0">
+                      <button
+                        type="button"
+                        data-sound="none"
+                        title={t("点击复制模型 ID")}
+                        className="model-tile focus-outline flex h-full w-full min-w-0 flex-col gap-1 px-3.5 py-3"
+                        onClick={() => copyModelId(model.id)}
+                      >
+                        <span className={nameText ? "field-label wrap-anywhere" : "code-value wrap-anywhere"}>
+                          {nameText || idText}
+                        </span>
+                        {nameText && (
+                          <span className="caption soft font-mono wrap-anywhere">
+                            {idText}
+                          </span>
+                        )}
+                        {meta.length > 0 && (
+                          <span className="caption soft mt-auto pt-1.5 tabular-nums">
+                            {meta.join(" · ")}
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {remainingCount > 0 && (
+                <div className="pt-3 pb-1 text-center">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setVisibleLimit((prev) => prev + MODEL_LIMIT_STEP)}
+                  >
+                    {t("显示更多（剩余 {count} 个）", { count: remainingCount })}
+                  </Button>
+                </div>
+              )}
+            </ScrollArea>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

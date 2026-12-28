@@ -5,9 +5,9 @@ import {
   CircleAlertIcon,
   CircleCheckIcon,
   InfoIcon,
-  LoaderCircleIcon,
   TriangleAlertIcon,
-} from "lucide-react";
+} from "kubai-icons-react/duotone";
+import { LoaderCircleIcon } from "kubai-icons-react/line";
 import type React from "react";
 import { buttonVariants } from "@/components/ui/button";
 import { playUiSound } from "@/lib/ui-sounds";

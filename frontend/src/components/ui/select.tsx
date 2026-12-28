@@ -8,7 +8,7 @@ import {
   ChevronDownIcon,
   ChevronsUpDownIcon,
   ChevronUpIcon,
-} from "lucide-react";
+} from "kubai-icons-react/line";
 import type * as React from "react";
 import { cn } from "@/lib/utils";
 

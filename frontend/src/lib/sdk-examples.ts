@@ -1,9 +1,9 @@
 export const sdkOptions = [
-  { id: "openai-python", label: "OpenAI Python", lang: "python" },
-  { id: "openai-node", label: "OpenAI Node", lang: "typescript" },
+  { id: "openai-python", label: "Python", lang: "python" },
+  { id: "openai-node", label: "Node.js", lang: "typescript" },
   { id: "ai-sdk", label: "AI SDK", lang: "typescript" },
-  { id: "langchain-python", label: "LangChain", lang: "python" },
-  { id: "langchain-js", label: "LangChain.js", lang: "typescript" },
+  { id: "xsai", label: "xsAI", lang: "typescript" },
+  { id: "litellm", label: "LiteLLM", lang: "python" },
 ] as const;
 
 export type SdkId = (typeof sdkOptions)[number]["id"];
@@ -17,9 +17,12 @@ function codeString(value: string): string {
   return `"${escaped}"`;
 }
 
-export function sdkExample(id: SdkId, address: string, key: string): string {
+export function sdkExample(id: SdkId, address: string, key: string, model = "<MODEL_ID>"): string {
   const base = codeString(address.replace(/\/$/, "") + "/v1");
+  const baseWithSlash = codeString(address.replace(/\/$/, "") + "/v1/");
   const secret = codeString(key);
+  const modelValue = codeString(model);
+  const litellmModel = codeString(`openai/${model}`);
   switch (id) {
     case "openai-python":
       return `from openai import OpenAI\n\nclient = OpenAI(\n    api_key=${secret},\n    base_url=${base},\n)`;
@@ -27,9 +30,9 @@ export function sdkExample(id: SdkId, address: string, key: string): string {
       return `import OpenAI from "openai";\n\nconst client = new OpenAI({\n  apiKey: ${secret},\n  baseURL: ${base},\n});`;
     case "ai-sdk":
       return `import { createOpenAI } from "@ai-sdk/openai";\n\nconst openai = createOpenAI({\n  apiKey: ${secret},\n  baseURL: ${base},\n});`;
-    case "langchain-python":
-      return `from langchain_openai import ChatOpenAI\n\nmodel = ChatOpenAI(\n    api_key=${secret},\n    base_url=${base},\n)`;
-    case "langchain-js":
-      return `import { ChatOpenAI } from "@langchain/openai";\n\nconst model = new ChatOpenAI({\n  apiKey: ${secret},\n  configuration: {\n    baseURL: ${base},\n  },\n});`;
+    case "xsai":
+      return `import { chat, generateText } from "xsai";\n\nconst { text } = await generateText(\n  chat({\n    apiKey: ${secret},\n    baseURL: ${baseWithSlash},\n    model: ${modelValue},\n  }),\n  { input: "Hello!" },\n);`;
+    case "litellm":
+      return `from litellm import completion\n\nresponse = completion(\n    model=${litellmModel},\n    api_base=${base},\n    api_key=${secret},\n    messages=[{"role": "user", "content": "Hello!"}],\n)`;
   }
 }

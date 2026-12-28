@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { api, errorText } from "@/lib/desktop";
 import { resolveDark, resolveLocale, setActiveLocale, translate, type Locale } from "@/lib/i18n";
+import { setUiSoundsEnabled } from "@/lib/ui-sounds";
 import { toastManager } from "@/components/ui/toast";
 
 type Presentation = {
@@ -46,6 +47,10 @@ export function PresentationProvider({ children }: { children: ReactNode }) {
       toastManager.add({ title: errorText(error, locale), type: "error" });
     });
   }, [locale, dark]);
+
+  useEffect(() => {
+    setUiSoundsEnabled(prefs.data?.prefs.soundEnabled ?? false);
+  }, [prefs.data?.prefs.soundEnabled]);
 
   useEffect(() => {
     if (prefs.data) {

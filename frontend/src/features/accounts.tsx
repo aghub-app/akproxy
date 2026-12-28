@@ -1,4 +1,4 @@
-import { ArrowsClockwiseIcon, DotsThreeIcon, TrashIcon } from "@phosphor-icons/react";
+import { MoreHorizontal, RotateCw, Trash } from "kubai-icons-react/duotone";
 import { Browser, Clipboard, Events } from "@wailsio/runtime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
@@ -21,7 +21,7 @@ import { addSilentToast, toastManager } from "@/components/ui/toast";
 import { useNavigate } from "react-router";
 import { useDirectory } from "@/app/directory";
 import { ReadStatus } from "@/components/page";
-import { SubscriptionHeader, SubscriptionIndex } from "@/features/subscriptions";
+import { SubscriptionAddPage, SubscriptionHeader } from "@/features/subscriptions";
 import { subscriptions, type KeySubscription, type SubscriptionID } from "@/lib/providers";
 import { windowPace } from "@/features/usage-pace";
 import { api, errorText, type Account, type AccountUsage, type AppPrefs, type UsageWindow } from "@/lib/desktop";
@@ -44,21 +44,18 @@ const windowLabel: Record<UsageWindow["kind"], string> = {
   rolling: "滚动窗口",
 };
 
-const sessionLimitProviders = new Set(["codex", "claude", "xai", "devin", "antigravity", "kimi", "kimi-ai", "kimi.ai", "meta"]);
+export const sessionLimitProviders = new Set(["codex", "claude", "xai", "devin", "antigravity", "kimi", "kimi-ai", "kimi.ai", "meta"]);
 
-const deviceLoginConfig: Record<string, { event: string; title: string }> = {
+export const deviceLoginConfig: Record<string, { event: string; title: string }> = {
   meta: { event: "login:meta-code", title: "授权 Meta 账号" },
   copilot: { event: "login:copilot-code", title: "授权 GitHub Copilot 账号" },
 };
 
-export type UsageOptions = Pick<AppPrefs, "usagePercentMode" | "usageResetMode" | "usageShowExtra" | "usageShowResets" | "usageAlwaysShowPacing">;
+export type UsageOptions = Pick<AppPrefs, "usagePercentMode" | "usageResetMode">;
 
 export const defaultUsageOptions: UsageOptions = {
   usagePercentMode: "left",
   usageResetMode: "countdown",
-  usageShowExtra: true,
-  usageShowResets: true,
-  usageAlwaysShowPacing: false,
 };
 
 function resetLabel(value: string, mode: string, locale: Locale) {
@@ -123,7 +120,7 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
         <p className="text-xs text-muted-foreground">{usage.plan === "免费版" ? t("没有 5 小时和每周额度。") : t("暂无额度窗口")}</p>
       ) : null}
       {(usage.windows ?? []).map((window) => {
-        const pace = windowPace(window, options.usageAlwaysShowPacing, Date.now(), locale);
+        const pace = windowPace(window, false, Date.now(), locale);
         const label = window.kind === "rolling" && window.durationSeconds > 0
           ? window.durationSeconds % 3600 === 0
             ? t("{count} 小时滚动窗口", { count: window.durationSeconds / 3600 })
@@ -138,7 +135,7 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
             <Progress aria-label={t("{label}额度", { label })} value={options.usagePercentMode === "used" ? window.used : 100 - window.used}>
               <ProgressTrack className="relative">
                 <ProgressIndicator className={pace.tone === "danger" ? "bg-destructive" : pace.tone === "warning" ? "bg-warning" : "bg-info"} />
-                {pace.tick != null && (options.usageAlwaysShowPacing || pace.tone !== "normal") ? (
+                {pace.tick != null && pace.tone !== "normal" ? (
                   <span aria-hidden="true" className="absolute inset-y-0 w-0.5 bg-foreground/70" style={{ left: `${options.usagePercentMode === "used" ? pace.tick : 100 - pace.tick}%` }} />
                 ) : null}
               </ProgressTrack>
@@ -150,13 +147,13 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
           </div>
         );
       })}
-      {options.usageShowExtra && usage.extra ? (
+      {usage.extra ? (
         <div className="flex items-center justify-between gap-2 text-sm">
           <span>{usage.extra.kind === "cap" || usage.extra.kind === "disabled" ? t("按量付费") : t("额外额度")}</span>
           <span className="text-right tabular-nums text-muted-foreground">{extraLabel(usage.extra, locale)}</span>
         </div>
       ) : null}
-      {options.usageShowResets && usage.resetCredits != null ? (
+      {usage.resetCredits != null ? (
         <div className="flex items-center justify-between gap-2 text-sm">
           <span>{t("额度重置次数")}</span>
           <span className="tabular-nums text-muted-foreground">{t("{count} 次可用", { count: usage.resetCredits })}</span>
@@ -188,6 +185,19 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
   const [deviceCopied, setDeviceCopied] = useState<boolean | null>(null);
   const deviceLoginRef = useRef(false);
   const deviceLogin = deviceLoginConfig[page];
+  const first = rows?.length === 0;
+  const [firstOpen, setFirstOpen] = useState(false);
+  const closingFirstRef = useRef(false);
+
+  useEffect(() => {
+    if (!first) {
+      closingFirstRef.current = false;
+      setFirstOpen(false);
+      return;
+    }
+    if (closingFirstRef.current) return;
+    setFirstOpen(true);
+  }, [first]);
 
   useEffect(() => () => {
     if (deviceLoginRef.current) void api.cancelLogin();
@@ -240,7 +250,6 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
     onSuccess: (data) => {
       client.setQueryData(["account-usage", page], data);
     },
-    onError: (error) => toastManager.add({ title: errorText(error), type: "error" }),
   });
 
   async function login(id: string, reauthorize = false) {
@@ -281,9 +290,6 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
       ]);
       void client.invalidateQueries({ queryKey: ["account-usage", page] });
     },
-    onError: (error) => {
-      toastManager.add({ title: errorText(error), type: "error" });
-    },
   });
 
   const actions = (
@@ -312,7 +318,7 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
           loading={refresh.isPending}
           onClick={() => refresh.mutate()}
         >
-          <ArrowsClockwiseIcon weight="duotone" />
+          <RotateCw size={15} trigger="auto" />
           {t("刷新额度")}
         </Button>
       ) : null}
@@ -320,13 +326,22 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
   );
 
   const deviceDialog = (
-      <Dialog open={deviceCode !== null} onOpenChange={(open) => {
-        if (!open && deviceCode) {
-          setDeviceCode(null);
-          cancelLogin();
-          if (!rows?.length) void navigate("/subscriptions", { replace: true });
-        }
-      }}>
+      <Dialog
+        open={deviceCode !== null}
+        onOpenChange={(open) => {
+          if (!open && deviceCode) {
+            if (first) closingFirstRef.current = true;
+            setDeviceCode(null);
+            cancelLogin();
+          }
+        }}
+        onOpenChangeComplete={(open) => {
+          if (!open && closingFirstRef.current && first) {
+            closingFirstRef.current = false;
+            void navigate("/subscriptions", { replace: true });
+          }
+        }}
+      >
         <DialogPopup closeProps={{ "aria-label": t("关闭") }}>
           <DialogHeader>
             <DialogTitle>{t(deviceLogin?.title ?? "")}</DialogTitle>
@@ -361,12 +376,22 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
   if (!rows.length) {
     const close = () => {
       if (signingIn) cancelLogin();
-      void navigate("/subscriptions", { replace: true });
+      closingFirstRef.current = true;
+      setFirstOpen(false);
     };
     return (
       <>
-        <SubscriptionIndex />
-        <Dialog open={!deviceCode} onOpenChange={(open) => { if (!open) close(); }}>
+        <SubscriptionAddPage />
+        <Dialog
+          open={firstOpen && !deviceCode}
+          onOpenChange={(open) => { if (!open) close(); }}
+          onOpenChangeComplete={(open) => {
+            if (!open && closingFirstRef.current && !deviceCode) {
+              closingFirstRef.current = false;
+              void navigate("/subscriptions/add", { replace: true });
+            }
+          }}
+        >
           <DialogPopup closeProps={{ "aria-label": t("关闭") }}>
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
@@ -421,14 +446,14 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
                         aria-label={t("更多")}
                         className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
                       >
-                        <DotsThreeIcon weight="bold" />
+                        <MoreHorizontal size={16} trigger="auto" />
                       </MenuTrigger>
                       <MenuPopup align="end">
                         <MenuItem
                           variant="destructive"
                           onClick={() => setPendingDelete(account)}
                         >
-                          <TrashIcon weight="duotone" />
+                          <Trash size={15} trigger="auto" />
                           {t("删除")}
                         </MenuItem>
                       </MenuPopup>
@@ -482,7 +507,7 @@ export const AccountsPanel: FC<{ page: Exclude<SubscriptionID, KeySubscription> 
                 }
               }}
             >
-              <TrashIcon weight="duotone" />
+              <Trash size={15} trigger="auto" />
               {t("删除")}
             </Button>
           </AlertDialogFooter>

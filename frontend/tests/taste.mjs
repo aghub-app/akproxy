@@ -29,7 +29,7 @@ for (const [, name, duration] of html.matchAll(/animation:(enter|back|fade) (\d+
 }
 assert.doesNotMatch(html, /(?:href|src)="https?:/);
 for (const [file, source] of [
-  ["mono", "geist/dist/fonts/geist-mono/GeistMono-Regular.woff2"],
+  ["mono", "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2"],
   ["inter", "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"],
 ]) {
   const bytes = (path) => readFileSync(new URL(path, import.meta.url));

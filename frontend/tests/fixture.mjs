@@ -41,13 +41,24 @@ const status = {running, action: running ? "stop" : "start", address: "http://12
 const prefs = {
   usageEnabled: true, usagePercentMode: "left", usageResetMode: "exact", usageShowExtra: true, usageShowResets: true,
   autoCheck: true, autoUpdate: true, checkIntervalHours: 24, theme: "system", language: "system",
-  livestream: mode === "private", sidebarPins: dense ? ["codex", "src0", "claude", "src2"] : [],
+  livestream: mode === "private", soundEnabled: false, sidebarPins: dense ? ["codex", "src0", "claude", "src2"] : [],
 };
 
 export const Status = async () => status;
 export const Home = async () => ({status, clientKeys, hasCredentials: !empty});
 export const HomeModels = async () => ["demo-chat", "demo-reason"];
 export const SubscriptionAccounts = () => Object.assign(Promise.resolve(groups), {cancel() {}});
+export const SubscriptionAccountDetail = async (page, id) => ({
+  id, page, provider: page === "grok" ? "xai" : page,
+  label: (groups[page]?.find(a => a.id === id)?.label) || "demo…5271",
+  authKind: page === "opencode-go" || page === "commandcode" ? "api-key" : "oauth",
+  needsReauthorization: false,
+  updatedAt: "2026-10-10T08:00:00Z",
+  modelDetails: [
+    { id: "demo-chat", name: "Demo Chat", contextLimit: 1048576, outputLimit: 65536, reasoning: false, inputModalities: ["text", "image"] },
+    { id: "demo-reason", name: "Demo Reason", contextLimit: 200000, outputLimit: 128000, reasoning: true, inputModalities: ["text"] },
+  ],
+});
 export const AccountUsage = async page => (groups[page] || sources.filter(s => s.page === page))
   .map(({id}, i) => ({
     id, plan: i ? "Business Plus" : "Pro", error: "",
@@ -59,7 +70,13 @@ export const APISources = async () => {
   return sources;
 };
 export const APISourceDetail = async id => ({
-  source: sources.find(s => s.id === id), models: ["demo-chat", "demo-reason", "demo-mini"],
+  source: sources.find(s => s.id === id),
+  models: ["demo-chat", "demo-reason", "demo-mini"],
+  modelDetails: [
+    { id: "demo-chat", name: "Demo Chat", contextLimit: 1048576, outputLimit: 65536, reasoning: false, inputModalities: ["text", "image"] },
+    { id: "demo-reason", name: "Demo Reason", contextLimit: 200000, outputLimit: 128000, reasoning: true, inputModalities: ["text"] },
+    { id: "demo-mini" },
+  ],
 });
 export const ProviderTemplates = async () => templates;
 export const UpdatePrefStatus = async () => ({

@@ -1,24 +1,24 @@
 import { DirectoryContext, useDirectory, useDirectoryState } from "./directory";
-import { maskAccountLabel } from "@/lib/livestream";
-import { SourceIcon } from "@/features/source-icon";
-import { CubeIcon, HardDrivesIcon, HouseIcon, PlayIcon, StopIcon, UserCircleIcon, WarningCircleIcon } from "@phosphor-icons/react";
+import { CircleAlert, Cube, Play, Plug, RotateCw, Settings, Stop, UserRound } from "kubai-icons-react/duotone";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FC, type ReactNode, useEffect, useRef } from "react";
-import { Link, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
+import { type FC, type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { Events } from "@wailsio/runtime";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { toastManager } from "@/components/ui/toast";
-import { api, errorText, type Status } from "@/lib/desktop";
-import { cn } from "@/lib/utils";
+import appIcon from "@/assets/images/appicon.png";
+import { api, type Status } from "@/lib/desktop";
+import { fixActionLabel, notifyAppError, runErrorFix } from "@/lib/error-toast";
+import { formatAppError, type ErrorFix } from "@/lib/errors";
 import { pageTransitionKey, shouldStartPageTransition } from "@/lib/view-transition";
-import { controlSuccessToast, serviceBarNotice } from "./service-bar";
 import { usePageViewTransition } from "./view-transition";
 import { usePresentation } from "@/presentation";
 
 let cliInstallToastShown = false;
 
-function SideLink({ to, label, active, warning, children }: {
+const actionLabel = { start: "启动", stop: "停止", restart: "重启" } as const;
+
+function TopNavLink({ to, label, active, warning, children }: {
   to: string; label: string; active: boolean; warning?: boolean; children: ReactNode;
 }) {
   const { t } = usePresentation();
@@ -28,52 +28,61 @@ function SideLink({ to, label, active, warning, children }: {
     <Link to={to} viewTransition={viewTransition} title={label} aria-current={active ? "page" : undefined}
       className="nav-item focus-outline">
       <span aria-hidden className="shrink-0">{children}</span>
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {warning && <WarningCircleIcon size={15} weight="fill" className="text-destructive-foreground" aria-label={t("账号需要重新授权")} />}
+      <span className="whitespace-nowrap">{label}</span>
+      {warning && <CircleAlert size={15} trigger="none" className="text-destructive-foreground" title={t("账号需要重新授权")} />}
     </Link>
   );
 }
 
-function Sidebar() {
-  const { t } = usePresentation();
-  const { services, sources, pins, prefs } = useDirectory();
+function TopNav() {
+  const { t, locale } = usePresentation();
+  const { services } = useDirectory();
   const { pathname } = useLocation();
-  const [params] = useSearchParams();
   const page = pathname.slice(1);
-  const selected = page === "custom" ? params.get("source") : page;
-  const pinned = selected && pins.includes(selected);
-  const currentService = services.some(({ id }) => id === page);
+  const subscriptionWarning = services.some((service) => !!service.summary?.warnings);
+  const navRef = useRef<HTMLElement>(null);
+  const indicatorRef = useRef<HTMLSpanElement>(null);
+  const readyRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    const indicator = indicatorRef.current;
+    if (!nav || !indicator) return;
+
+    const update = (animate: boolean) => {
+      const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!active) {
+        indicator.style.opacity = "0";
+        return;
+      }
+      const left = active.offsetLeft;
+      const right = Math.max(0, nav.clientWidth - (left + active.offsetWidth));
+      indicator.dataset.animate = animate ? "true" : "false";
+      indicator.style.clipPath = `inset(0 ${right}px 0 ${left}px round var(--taste-radius))`;
+      indicator.style.opacity = "1";
+      nav.dataset.indicator = "ready";
+    };
+
+    update(readyRef.current);
+    readyRef.current = true;
+
+    const ro = new ResizeObserver(() => update(false));
+    ro.observe(nav);
+    return () => ro.disconnect();
+  }, [page, locale, subscriptionWarning]);
+
   return (
-    <nav className="flex w-56 shrink-0 flex-col gap-1 border-r p-3">
-      <SideLink to="/" label={t("首页")} active={!page}><HouseIcon size={16} weight="duotone" /></SideLink>
-      <SideLink to="/subscriptions" label={t("订阅")} active={page === "subscriptions" || (currentService && !pinned)}>
-        <UserCircleIcon size={16} weight="duotone" />
-      </SideLink>
-      <SideLink to="/custom" label={t("API 来源")} active={page === "custom" && !pinned}><CubeIcon size={16} weight="duotone" /></SideLink>
-      {pins.length > 0 && <div className="mt-5 flex flex-col gap-1">
-        {pins.map((id) => {
-          const service = services.find((item) => item.id === id);
-          if (service) {
-            const Icon = service.icon;
-            return <SideLink key={id} to={`/${id}`} active={id === selected} label={service.label} warning={!!service.summary?.warnings}>
-              <Icon size={16} />
-            </SideLink>;
-          }
-          const source = sources.data?.custom.find((item) => item.id === id);
-          return <SideLink key={id} to={`/custom?source=${encodeURIComponent(id)}`} active={id === selected}
-            label={source ? maskAccountLabel(source.label, prefs.data?.prefs.livestream ?? true) : t("已固定的 API 来源")}>
-            <SourceIcon templateId={source?.templateId} />
-          </SideLink>;
-        })}
-      </div>}
-      <div className="mt-auto">
-        <SideLink to="/settings" label={t("设置")} active={page === "settings"}><HardDrivesIcon size={16} weight="duotone" /></SideLink>
-      </div>
+    <nav ref={navRef} aria-label={t("主导航")} className="top-nav flex items-center gap-1">
+      <span ref={indicatorRef} aria-hidden className="top-nav-indicator" />
+      <TopNavLink to="/" label={t("接入")} active={!page}><Plug size={17} trigger="auto" /></TopNavLink>
+      <TopNavLink to="/subscriptions" label={t("订阅")} active={page === "subscriptions"} warning={subscriptionWarning}>
+        <UserRound size={17} trigger="auto" />
+      </TopNavLink>
+      <TopNavLink to="/custom" label={t("API 来源")} active={page === "custom"}><Cube size={17} trigger="auto" /></TopNavLink>
+      <TopNavLink to="/settings" label={t("设置")} active={page === "settings"}><Settings size={17} trigger="auto" /></TopNavLink>
     </nav>
   );
 }
-
-const actionLabel = { start: "启动", stop: "停止", restart: "重启" } as const;
 
 export const AppLayout: FC = () => {
   const { t, locale } = usePresentation();
@@ -99,18 +108,9 @@ export const AppLayout: FC = () => {
       if (!status.error) {
         return;
       }
-      toastManager.add({
-        title: errorText(status.error),
-        type: "error",
-        actionProps: {
-          children: t("打开设置"),
-          onClick: () => navigate("/settings?tab=cli", {
-            viewTransition: shouldStartPageTransition(locationRef.current, "/settings?tab=cli"),
-          }),
-        },
-      });
+      notifyAppError(status.error, { client, locale });
     }).catch(() => undefined);
-  }, [navigate, t]);
+  }, [client, locale]);
   const status = useQuery({
     queryKey: ["status"],
     queryFn: api.status,
@@ -130,74 +130,70 @@ export const AppLayout: FC = () => {
       }
       await api.start();
     },
-    onSuccess: async (_data, ran) => {
+    onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ["status"] });
-      const started = controlSuccessToast(ran, locale);
-      if (started) {
-        toastManager.add({ ...started, type: "success" });
-      }
-    },
-    onError: (error) => {
-      toastManager.add({ title: errorText(error), type: "error" });
+      await client.invalidateQueries({ queryKey: ["home"] });
     },
   });
-
-  function requestControl() {
-    control.mutate(status.data?.action ?? "start");
-  }
+  const applyFix = useMutation({
+    mutationFn: (fix: ErrorFix) => runErrorFix(fix, { client, locale }),
+  });
 
   const current = status.data;
-  const action = current?.action ?? "start";
-  const notice = serviceBarNotice(current, locale);
+  const action: Status["action"] = current?.action ?? "start";
+  const formattedError = current && (current.errorDetail || current.error)
+    ? formatAppError(current.errorDetail ?? current.error, locale)
+    : null;
 
   return (
-    <div className="flex h-full flex-col bg-background text-foreground">
-      <header className="shrink-0 border-b">
-        <div className="flex h-12 items-center gap-3 px-4">
-          <div className="field-label min-w-0 flex-1 truncate">akproxy</div>
-          <span
-            className={cn(
-              "size-2 shrink-0 rounded-full",
-              current?.running ? "bg-success" : "bg-muted-foreground/60",
-            )}
-            role="img"
-            aria-label={current?.running ? t("运行中") : t("已停止")}
-            title={current?.running ? t("运行中") : t("已停止")}
-          />
-          <Button
-            variant={action === "stop" ? "destructive" : "default"}
-            loading={control.isPending}
-            onClick={requestControl}
-          >
-            {action === "stop" ? <StopIcon weight="duotone" /> : null}
-            {action === "start" ? <PlayIcon weight="duotone" /> : null}
-            {t(actionLabel[action])}
-          </Button>
-        </div>
-        {notice ? (
-          <p
-            className={cn(
-              "px-4 pb-2 text-xs",
-              current?.error ? "text-destructive-foreground" : "text-warning-foreground",
-            )}
-            role={current?.error ? "alert" : "status"}
-          >
-            {notice}
-          </p>
-        ) : null}
-      </header>
-      <div className="flex min-h-0 flex-1">
-        <DirectoryContext.Provider value={directory}>
-          <Sidebar />
-          <main className="vt-page-content flex min-h-0 min-w-0 flex-1 flex-col">
-            <ScrollArea key={pageTransitionKey(pathname, search)} stretch>
-              <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-6 pb-3">
-                <Outlet />
-              </div>
-            </ScrollArea>
-          </main>
-        </DirectoryContext.Provider>
+    <DirectoryContext.Provider value={directory}>
+      <div className="flex h-full flex-col bg-background text-foreground">
+        <header className="shrink-0 border-b select-none">
+          <div className="grid h-14 grid-cols-[1fr_auto_1fr] items-center gap-3 px-6">
+            <div className="flex min-w-0 items-center gap-2">
+              <img src={appIcon} alt="" aria-hidden draggable={false} className="size-6 shrink-0" />
+              <span className="brand-wordmark min-w-0 truncate">akproxy</span>
+            </div>
+            <TopNav />
+            <div className="flex items-center justify-end">
+              <Button
+                variant={action === "stop" ? "outline" : "default"}
+                size="sm"
+                loading={control.isPending}
+                onClick={() => control.mutate(action)}
+              >
+                {action === "stop" ? <Stop size={14} trigger="auto" /> : null}
+                {action === "start" ? <Play size={14} trigger="auto" /> : null}
+                {action === "restart" ? <RotateCw size={14} trigger="auto" /> : null}
+                {t(actionLabel[action])}
+              </Button>
+            </div>
+          </div>
+          {formattedError ? (
+            <div className="flex items-center justify-center gap-2 px-6 pb-2 text-xs text-destructive-foreground" role="alert">
+              <span>{formattedError.title}</span>
+              {formattedError.fix ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  loading={applyFix.isPending}
+                  onClick={() => applyFix.mutate(formattedError.fix!)}
+                >
+                  {fixActionLabel(formattedError.fix, locale)}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </header>
+        <main className="vt-page-content flex min-h-0 min-w-0 flex-1 flex-col">
+          <ScrollArea key={pageTransitionKey(pathname, search)} stretch>
+            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-6 pb-6">
+              <Outlet />
+            </div>
+          </ScrollArea>
+        </main>
       </div>
-    </div>
+    </DirectoryContext.Provider>
   );
 };

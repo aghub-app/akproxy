@@ -4,18 +4,28 @@ import type {
   ServiceSettings as WireServiceSettings,
 } from "../../bindings/akproxy/internal/desktop/models";
 import type { BuildInfo as WireBuildInfo, UpdatePrefsStatus as WireUpdatePrefsStatus } from "../../bindings/akproxy/models";
-import { currentLocale, localizeErrorMessage, type Locale } from "@/lib/i18n";
+import { currentLocale, type Locale } from "@/lib/i18n";
+import { formatAppError, type AppErrorPayload } from "@/lib/errors";
+
+export type AppError = AppErrorPayload;
 
 export type AppPrefs = WireAppPrefs;
 
 export type UpdatePrefsStatus = WireUpdatePrefsStatus;
 export type BuildInfo = WireBuildInfo;
 
+export type ClientKeyEntry = {
+  key: string;
+  label: string;
+  createdAt: string;
+};
+
 export type ServiceSettings = {
   listenMode: "local" | "all" | "custom";
   customHost: string;
   port: number;
   clientApiKeys: string[];
+  clientKeyEntries: ClientKeyEntry[];
   proxyUrl: string;
   routingStrategy: string;
   debug: boolean;
@@ -73,6 +83,7 @@ export type Status = {
   restartRequired: boolean;
   savedAddress: string;
   error: string;
+  errorDetail?: AppError | null;
   loginActive: boolean;
 };
 
@@ -87,7 +98,7 @@ export function rawErrorText(error: unknown): string {
 }
 
 export function errorText(error: unknown, locale: Locale = currentLocale()): string {
-  return localizeErrorMessage(rawErrorText(error), locale);
+  return formatAppError(error, locale).title;
 }
 
 export const api = {
@@ -105,18 +116,16 @@ export const api = {
   start: () => app.Start(),
   stop: () => app.Stop(),
   restart: () => app.Restart(),
+  switchToAvailablePort: () => app.SwitchToAvailablePort(),
   login: (provider: string) => app.Login(provider),
   reauthorizeAccount: (id: string) => app.ReauthorizeAccount(id),
   cancelLogin: () => app.CancelLogin(),
-  subscriptionAccounts: (signal: AbortSignal) => {
-    const request = app.SubscriptionAccounts();
-    if (signal.aborted) request.cancel();
-    else signal.addEventListener("abort", () => request.cancel(), { once: true });
-    return request.then((groups) => {
-      if (!groups) throw new Error("读取账号失败");
-      return groups;
-    });
+  subscriptionAccounts: async () => {
+    const groups = await app.SubscriptionAccounts();
+    if (!groups) throw new Error("读取账号失败");
+    return groups;
   },
+  subscriptionAccountDetail: (page: string, id: string) => app.SubscriptionAccountDetail(page, id),
   accountUsage: async (page: string) => (await app.AccountUsage(page)) ?? [],
   deleteAccount: (id: string) => app.DeleteAccount(id),
   apiSources: async () => {
@@ -150,11 +159,20 @@ export const api = {
 };
 
 function normalizeService(input: WireServiceSettings): ServiceSettings {
+  const keys = input.clientApiKeys ?? [];
+  const entries = (input.clientKeyEntries && input.clientKeyEntries.length > 0)
+    ? input.clientKeyEntries.map((item) => ({
+        key: item.key ?? "",
+        label: item.label ?? "",
+        createdAt: item.createdAt ?? "",
+      }))
+    : keys.map((key) => ({ key, label: "", createdAt: "" }));
   return {
     ...input,
     listenMode: input.listenMode === "all" || input.listenMode === "custom" ? input.listenMode : "local",
     customHost: input.customHost ?? "",
-    clientApiKeys: input.clientApiKeys ?? [],
+    clientApiKeys: keys,
+    clientKeyEntries: entries,
     proxyUrl: input.proxyUrl ?? "",
     routingStrategy: input.routingStrategy || "round-robin",
   };

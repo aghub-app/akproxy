@@ -24,7 +24,16 @@ const volume: Record<UiSound, number> = {
   "switch-off": 0.4,
 };
 
+let soundsEnabled = false;
+
+export function setUiSoundsEnabled(enabled: boolean) {
+  soundsEnabled = enabled;
+}
+
 export function playUiSound(name: UiSound) {
+  if (!soundsEnabled) {
+    return;
+  }
   const sound = sounds[name];
   void playSound(sound.dataUri, { volume: volume[name] }).catch(() => {
     // Autoplay can reject before the first gesture. The next interaction retries.

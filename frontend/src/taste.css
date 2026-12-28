@@ -2,12 +2,12 @@
 :root {
   --taste-ground: #fff;
   --taste-ink: #262626;
-  --taste-soft: #686868;
-  --taste-panel: #f7f7f7;
-  --taste-selected: #ededed;
-  --taste-edge: rgb(0 0 0 / 12%);
+  --taste-soft: #676767;
+  --taste-panel: #fafafa;
+  --taste-selected: rgb(0 0 0 / 4%);
+  --taste-edge: rgb(0 0 0 / 8%);
   --taste-sans: "Inter Variable", system-ui, sans-serif;
-  --taste-mono: "Geist Mono", monospace;
+  --taste-mono: "JetBrains Mono Variable", monospace;
   --taste-radius: 10px;
   --taste-control: 32px;
   --taste-compact: 28px;
@@ -16,15 +16,15 @@
 .dark {
   --taste-ground: #0f0f0f;
   --taste-ink: #f5f5f5;
-  --taste-soft: #aaa;
-  --taste-panel: #1b1b1b;
-  --taste-selected: #2a2a2a;
-  --taste-edge: rgb(255 255 255 / 16%);
+  --taste-soft: #8c8c8c;
+  --taste-panel: #141414;
+  --taste-selected: rgb(255 255 255 / 6%);
+  --taste-edge: rgb(255 255 255 / 8%);
 }
 
 .page-title, .section-title, .card-title {
   font-family: var(--taste-sans);
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: normal;
 }
 .page-title { font-size: 20px; line-height: 28px; }
@@ -65,8 +65,8 @@
   cursor: pointer;
 }
 .nav-item[aria-current=page] { background: var(--taste-selected); }
-.nav-item:not([aria-current]):hover, .directory-item:hover { background: var(--taste-panel); }
-.nav-item:active, .directory-item:active { background: var(--taste-selected); }
+.nav-item:not([aria-current]):hover, .directory-item:hover { background: var(--taste-selected); }
+.nav-item:active, .directory-item:active { background: color-mix(in srgb, var(--taste-ink) 7%, transparent); }
 .focus-outline:focus-visible, .action:focus-visible, .field-control:focus-visible {
   outline: 2px solid var(--taste-soft);
   outline-offset: 2px;
@@ -96,8 +96,14 @@
 .card-surface {
   min-width: 0;
   border-radius: 16px;
+  border: 1px solid var(--taste-edge);
   color: var(--taste-ink);
+  background: var(--taste-ground);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+}
+.dark .card-surface {
   background: var(--taste-panel);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%);
 }
 .card-head {
   display: grid;
@@ -151,7 +157,7 @@
 .action-quiet { color: var(--taste-soft); background: transparent; }
 .action-outline:hover, .action-quiet:hover { background: var(--taste-selected); color: var(--taste-ink); }
 :is(.action-outline, .action-quiet):is(:active, [data-pressed]) {
-  background: color-mix(in srgb, var(--taste-ink) 14%, var(--taste-ground));
+  background: color-mix(in srgb, var(--taste-ink) 8%, transparent);
   box-shadow: none;
 }
 .action:disabled, .field-control:disabled { opacity: .5; pointer-events: none; }

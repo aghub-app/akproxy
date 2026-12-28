@@ -6,6 +6,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router/dom";
 import { router } from "@/app/router";
+import { AppErrorBoundary } from "@/components/error-boundary";
 import { Providers } from "@/providers";
 import "./index.css";
 
@@ -16,8 +17,10 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <Providers>
-      <RouterProvider router={router} />
-    </Providers>
+    <AppErrorBoundary>
+      <Providers>
+        <RouterProvider router={router} />
+      </Providers>
+    </AppErrorBoundary>
   </StrictMode>,
 );

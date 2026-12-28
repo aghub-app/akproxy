@@ -11,17 +11,17 @@ import OpenCodeMono from "@lobehub/icons/es/OpenCode/components/Mono";
 import type { FC } from "react";
 
 export const subscriptions = [
-  { id: "codex", label: "Codex", icon: CodexColor },
-  { id: "grok", label: "Grok", icon: GrokMono },
-  { id: "claude", label: "Claude", icon: ClaudeColor },
-  { id: "gemini", label: "Gemini", icon: GeminiColor },
-  { id: "kimi", label: "Kimi", icon: KimiMono },
-  { id: "devin", label: "Devin", icon: DevinColor },
-  { id: "meta", label: "Meta", icon: MetaAIColor },
-  { id: "copilot", label: "GitHub Copilot", icon: GithubCopilotMono },
-  { id: "opencode-go", label: "OpenCode Go", icon: OpenCodeMono },
-  { id: "commandcode", label: "Command Code Goat", icon: CommandCodeColor },
-] as const satisfies readonly { id: string; label: string; icon: FC<{ size?: number }> }[];
+  { id: "codex", label: "Codex", hint: "ChatGPT Plus · Pro · Business", icon: CodexColor },
+  { id: "grok", label: "Grok", hint: "SuperGrok · X Premium+", icon: GrokMono },
+  { id: "claude", label: "Claude", hint: "Pro · Max · Team", icon: ClaudeColor },
+  { id: "gemini", label: "Gemini", hint: "Antigravity · AI Pro · Ultra", icon: GeminiColor },
+  { id: "kimi", label: "Kimi", hint: "Coding Plan · 中文 / 国际站", icon: KimiMono },
+  { id: "devin", label: "Devin", hint: "Core · Team · Enterprise", icon: DevinColor },
+  { id: "meta", label: "Meta", hint: "Muse 订阅 · 设备码登录", icon: MetaAIColor },
+  { id: "copilot", label: "GitHub Copilot", hint: "Pro · Pro+ · 设备码登录", icon: GithubCopilotMono },
+  { id: "opencode-go", label: "OpenCode Go", hint: "Go 订阅 · API Key 绑定", icon: OpenCodeMono },
+  { id: "commandcode", label: "Command Code Goat", hint: "GOAT 套餐 · API Key 绑定", icon: CommandCodeColor },
+] as const satisfies readonly { id: string; label: string; hint: string; icon: FC<{ size?: number }> }[];
 
 export type Subscription = typeof subscriptions[number];
 export type SubscriptionID = Subscription["id"];

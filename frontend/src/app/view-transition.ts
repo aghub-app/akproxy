@@ -3,15 +3,16 @@ import { useLocation, useViewTransitionState } from "react-router";
 import { subscriptions, type SubscriptionID } from "@/lib/providers";
 import { classifyPageTransition, type PageTransitionKind } from "@/lib/view-transition";
 
-const subscriptionIds: ReadonlySet<string> = new Set(subscriptions.map(({ id }) => id));
+const subscriptionIds: ReadonlySet<string> = new Set([...subscriptions.map(({ id }) => id), "subscriptions/add"]);
 
 export function usePageViewTransition(): void {
   const { pathname } = useLocation();
   const isTransitioning = useViewTransitionState("/*");
   const involvesOverview = useViewTransitionState("/subscriptions");
+  const involvesAdd = useViewTransitionState("/subscriptions/add");
   // Static 10-item tuple keeps hook call count and order constant across renders.
   const subscriptionMatches = subscriptions.map(({ id }) => useViewTransitionState(`/${id}`));
-  const involvesSubscription = subscriptionMatches.some(Boolean);
+  const involvesSubscription = involvesAdd || subscriptionMatches.some(Boolean);
 
   const startPathnameRef = useRef<string | null>(null);
   const kindRef = useRef<PageTransitionKind | null>(null);

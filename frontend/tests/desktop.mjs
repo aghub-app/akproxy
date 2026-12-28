@@ -210,11 +210,11 @@ async function check(browser, locale, colorScheme) {
       assert.equal(await find(".directory-item").count(), 10);
       assert.ok(await viewport.evaluate(el => el.scrollHeight <= el.clientHeight + 1));
       const starts = await find(".subscription-section").evaluateAll(groups => groups.map(group =>
-        [group.querySelector("h2"), ...Array.from(group.querySelectorAll("a > span:first-child")).slice(0,2)]
+        [group.querySelector("h2"), group.querySelector(".inset-group, .add-sub-grid")]
           .map(el => el.getBoundingClientRect().x)));
       for (const row of starts) {
-        assert.equal(row[0],row[1]);
-        assert.deepEqual(row,starts[0]);
+        assert.equal(row[0], row[1]);
+        assert.deepEqual(row, starts[0]);
       }
     });
   }
@@ -243,8 +243,8 @@ async function check(browser, locale, colorScheme) {
     const nextRow = find(".source-open").nth(2);
     const header = await find("main .page-header").boundingBox();
     assert.equal(await first.evaluate(el => parseFloat(getComputedStyle(el.closest("li")).scrollMarginTop)), header.height);
-    assert.equal((await first.boundingBox()).y, 113);
-    assert.ok(Math.abs((await nextRow.boundingBox()).y - 183) < 0.5);
+    assert.equal((await first.boundingBox()).y, 120);
+    assert.ok(Math.abs((await nextRow.boundingBox()).y - 232) < 1);
     await find("input[type=search]").click();
     await key("Tab");
     await checkSourceFocus(page, first);
@@ -257,14 +257,14 @@ async function check(browser, locale, colorScheme) {
     assert.ok(await previousMenu.evaluate(el => el === document.activeElement));
     for (const direction of ["Tab", "Shift+Tab"]) {
       if (direction === "Shift+Tab") await key("Tab");
-      await viewport.evaluate(el => el.scrollTop = 108);
+      await viewport.evaluate(el => el.scrollTop = 145);
       assert.ok((await nextRow.boundingBox()).y < header.y + header.height);
       await key(direction);
       await checkSourceFocus(page, nextRow);
     }
     const scroll = await viewport.evaluate(el => el.scrollTop);
     await key("Enter");
-    await find("[role=dialog] [aria-expanded]").waitFor();
+    await find("[role=dialog] ul li").first().waitFor();
     await key("Escape");
     await find("[role=dialog]").waitFor({state: "hidden"});
     await checkSourceFocus(page, nextRow);
@@ -272,7 +272,7 @@ async function check(browser, locale, colorScheme) {
   });
   await scene("dense", "dense", "custom", ".source-open", async () => {
     assert.equal(await find(".source-open").count(),30);
-    assert.equal((await find(".source-list .card-title > svg").nth(2).boundingBox()).width,20);
+    assert.equal((await find(".source-list .source-row-content svg").nth(0).boundingBox()).width,22);
     const search = find("input[type=search]");
     await viewport.evaluate(el => el.scrollTop = el.scrollHeight);
     assert.equal((await search.boundingBox()).y,64);
@@ -285,7 +285,7 @@ async function check(browser, locale, colorScheme) {
     await key("Enter");
     const dialog = find("[role=dialog]");
     await dialog.waitFor();
-    await dialog.locator("[aria-expanded=false]").click();
+    await dialog.locator("ul li").first().waitFor();
     assert.equal(await dialog.locator("li").count(),3);
     await key("Escape");
     await dialog.waitFor({state:"hidden"});

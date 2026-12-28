@@ -17,8 +17,8 @@
 桌面页面切换采用浏览器原生 Same-Document View Transitions（`document.startViewTransition`），通过 React Router 8 内置 `<Link viewTransition>`、`navigate(..., { viewTransition: true })`、`useViewTransitionState` 与 `react-router/dom` 的 `RouterProvider` 配合纯 CSS `::view-transition-*` 规则实现，不引入额外依赖：
 
 - **仅主内容区参与转场**：仅在转场活跃期间通过 `:root[data-view-transition]` 将 `:root` 设为 `view-transition-name: none`，并将 `<main>` 设为 `view-transition-name: page-content`（配合 `::view-transition-group(page-content) { overflow: clip; }` 防止 10px 水平位移越过侧栏边界），顶栏与侧栏完全不进入快照，静止且不闪烁；所有 `::view-transition-*` 伪元素设 `pointer-events: none` 不阻断交互。
-- **分级时长与缓动**：统一沿用 `cubic-bezier(0.23, 1, 0.32, 1)`。顶层同级切换（`fade`）使用 140ms 纯透明度淡入淡出，无位移；订阅总览与已绑定订阅详情进出（`enter` / `back`）使用 140ms 退场 / 170ms 进场与 10px 水平轻移（进入左移、返回右移），并以 `useViewTransitionState("/subscriptions") && useViewTransitionState("/<id>")` 仅在本次进出的目标订阅品牌图标上激活 `view-transition-name: subscription-icon`，确保任意时刻至多一个图标声明该名称，既无命名冲突，也不会在两个固定订阅互切时错误变形。
-- **无感降级与减少动态效果**：不支持 `document.startViewTransition` 时 React Router 自动即时提交路由更新；`@media (prefers-reduced-motion: reduce)` 以纯 CSS 即时响应系统偏好变化（含运行中切换），将 `.vt-subscription-icon` 置为 `view-transition-name: none`，取消组几何动画，并将所有页面切换统一为 80ms 纯淡入淡出。
+- **分级时长与缓动**：统一沿用 `cubic-bezier(0.23, 1, 0.32, 1)`。顶层同级切换（`fade`）使用 140ms 纯透明度淡入淡出，无位移；订阅总览与已绑定订阅详情进出（`enter` / `back`）使用 140ms 退场 / 170ms 进场与 10px 水平轻移（进入左移、返回右移），并以 `useViewTransitionState("/subscriptions") && useViewTransitionState("/<id>")` 仅在本次进出的目标订阅品牌图标上激活 `view-transition-name: subscription-icon`，未固定到侧栏（两端显示同一服务名）时同步在紧凑贴合文字宽度的名称节点上激活 `view-transition-name: subscription-title`，确保任意时刻至多一个图标与名称声明对应名称，既无命名冲突，也不会在固定订阅互切或标题文本不同时错误变形。
+- **无感降级与减少动态效果**：不支持 `document.startViewTransition` 时 React Router 自动即时提交路由更新；`@media (prefers-reduced-motion: reduce)` 以纯 CSS 即时响应系统偏好变化（含运行中切换），将 `.vt-subscription-icon` 与 `.vt-subscription-title` 置为 `view-transition-name: none`，取消组几何动画，并将所有页面切换统一为 80ms 纯淡入淡出。
 
 ## 备选与取舍
 

@@ -1,4 +1,4 @@
-import { EyeIcon, EyeSlashIcon } from "@phosphor-icons/react";
+import { Eye, EyeOff } from "kubai-icons-react/duotone";
 import { Button } from "@/components/ui/button";
 import { usePresentation } from "@/presentation";
 
@@ -24,7 +24,7 @@ export function ClientKeyDisplay({ value, visible, onToggle }: {
       disabled={!value}
       onClick={onToggle}
     >
-      {visible ? <EyeIcon /> : <EyeSlashIcon />}
+      {visible ? <Eye size={16} trigger="auto" /> : <EyeOff size={16} trigger="auto" />}
     </Button>
   </div>;
 }
