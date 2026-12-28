@@ -2,7 +2,7 @@
 [build]
   base = "landing"
   command = "pnpm run build"
-  publish = "landing/dist"
+  publish = "dist"
 
 [build.environment]
   NODE_VERSION = "24"

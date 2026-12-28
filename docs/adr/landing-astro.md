@@ -26,7 +26,7 @@
 
 ### 部署
 
-官网部署在 Netlify 的 `akproxy` 站点，仓库根目录的 `netlify.toml` 指定在 `landing/` 里执行 `pnpm run build`，发布 `landing/dist`（Netlify 按仓库根目录解析 `publish`）。`landing/package.json` 用 `packageManager` 固定 pnpm 版本。`akproxy.akr.moe` 在 Cloudflare 上是指向 `akproxy.netlify.app` 的 CNAME，不开代理，证书由 Netlify 签发；它优先于 `*.akr.moe` 通配记录。站点关闭了 Netlify 的 “built with” 徽标。
+官网部署在 Netlify 的 `akproxy` 站点，仓库根目录的 `netlify.toml` 指定在 `landing/` 里执行 `pnpm run build`，将 `publish` 设为相对站点基目录的 `dist`，实际发布仓库中的 `landing/dist`。`landing/package.json` 用 `packageManager` 固定 pnpm 版本。`akproxy.akr.moe` 在 Cloudflare 上是指向 `akproxy.netlify.app` 的 CNAME，不开代理，证书由 Netlify 签发；它优先于 `*.akr.moe` 通配记录。站点关闭了 Netlify 的 “built with” 徽标。
 
 分享卡片 `static/public/og-zh.jpg`、`og-en.jpg`（1200×630）由 `landing/og/og.html` 渲染截图得到，改动标题或配图时一起重新生成。
 
