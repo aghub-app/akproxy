@@ -3,6 +3,7 @@ package desktop
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -11,17 +12,20 @@ func TestDetectAgentsInDirs(t *testing.T) {
 	binA := t.TempDir()
 	binB := t.TempDir()
 
-	// Executable binaries
+	// Windows recognizes command extensions instead of Unix execute bits.
+	claude, pi, nonCommand := "claude", "pi", "codex"
+	if runtime.GOOS == "windows" {
+		claude, pi, nonCommand = "claude.exe", "pi.cmd", "codex.txt"
+	}
 	for _, path := range []string{
-		filepath.Join(binA, "claude"),
-		filepath.Join(binB, "pi"),
+		filepath.Join(binA, claude),
+		filepath.Join(binB, pi),
 	} {
 		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// Non-executable file should be ignored on Unix
-	if err := os.WriteFile(filepath.Join(binA, "codex"), []byte("not executable"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(binA, nonCommand), []byte("not executable"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Directory with matching name should be ignored

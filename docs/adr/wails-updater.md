@@ -12,7 +12,7 @@ Wails v3 迁移已独立提交，见 `wails-v3.md`。现有 CI 仅将 DMG 上传
 - 使用官方 `app.Updater`、GitHub provider、默认窗口及 helper 替换/重启机制，不自行实现下载器或二进制替换。
 - GitHub Release 是更新来源；客户端不携带 GitHub 凭据。版本在构建时由 tag 注入。
 - 更新资产按平台/架构精确匹配。要求 SHA256SUMS 中有匹配项，不接受缺失校验元数据的资产。SHA-256 证明下载完整性，信任边界仍是 HTTPS 和仓库发布权限；它不等同于独立发布签名。
-- macOS 更新 ZIP 包含 arm64/amd64 通用的完整签名、公证并 stapled 的 `.app`；DMG 用于首次安装。Windows ZIP、Linux tar.gz 包含 amd64 可执行文件。
+- macOS 更新 ZIP 包含 arm64/amd64 通用的完整签名、公证并 stapled 的 `.app`；DMG 用于首次安装。Windows ZIP、Linux tar.gz 更新包只含一个 amd64 桌面可执行文件，满足 Wails 单个顶层条目的限制。另发文件名带 `-full` 的完整安装包，将同版本 CLI 与桌面程序放在一起。旧版更新器仍按原文件名取包，应用内升级只更新桌面程序。
 - akproxy 使用新建的专用 Developer ID Application 证书、私钥和导出密码，以及仓库独立的公证凭据和 Secrets。不同应用不复用这些材料；Developer ID 本身仍为 Apple 团队级身份，并非单一 App 的权限边界。
 - 采用官方更新器的自动下载和用户点击重启。不使用它默认一检查就打开的窗口。应用自己的弹窗只在发现新版本、下载或校验失败、以及可以重启时出现。后台定时检查与手动检查共用更新器，避免并发检查破坏已下载状态。
 - 开发构建不自动更新自身。生产构建才启用启动及每日检查。
