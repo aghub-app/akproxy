@@ -58,16 +58,7 @@ func (r *Runtime) accountsForPage(page string) ([]*coreauth.Auth, error) {
 	return out, nil
 }
 
-// Accounts lists browser logins for one subscription.
-func (r *Runtime) Accounts(page string) ([]Account, error) {
-	if _, ok := accountProviders[page]; !ok {
-		return []Account{}, nil
-	}
-	groups, err := r.SubscriptionAccounts()
-	return groups[page], err
-}
-
-// SubscriptionAccounts reads the login directory once for the sidebar, overview and details.
+// SubscriptionAccounts reads the login directory once for the subscription list and details.
 func (r *Runtime) SubscriptionAccounts() (map[string][]Account, error) {
 	records, err := r.accountRecords()
 	if err != nil {

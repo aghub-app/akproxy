@@ -215,36 +215,6 @@ func (s *updateScheduler) Status() UpdatePrefsStatus {
 	}
 }
 
-// SetCLIEnabled saves the command-line switch and installs or removes it.
-func (s *updateScheduler) SetCLIEnabled(enabled bool) (desktop.CLIStatus, error) {
-	s.mu.Lock()
-	prefs := s.prefs
-	prefs.CLIEnabled = enabled
-	if err := desktop.WriteAppPrefs(prefsRoot(), prefs); err != nil {
-		s.mu.Unlock()
-		return desktop.CLIStatus{}, err
-	}
-	s.prefs = desktop.NormalizeAppPrefs(prefs)
-	s.mu.Unlock()
-	err := desktop.ApplyCLIInstall(enabled, version)
-	desktop.RememberCLIError(err)
-	status := desktop.CurrentCLIStatus(enabled)
-	return status, err
-}
-
-// SaveSidebarPins only changes navigation. It must not rearm update checks.
-func (s *updateScheduler) SaveSidebarPins(ids []string) (UpdatePrefsStatus, error) {
-	s.mu.Lock()
-	prefs := s.prefs
-	prefs.SidebarPins = desktop.SidebarPins(ids)
-	err := desktop.WriteAppPrefs(prefsRoot(), prefs)
-	if err == nil {
-		s.prefs = prefs
-	}
-	s.mu.Unlock()
-	return s.Status(), err
-}
-
 // Save applies the 关于 page's prefs. Turning auto-check on fires a check
 // immediately; other changes rearm the timer from now.
 func (s *updateScheduler) Save(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
@@ -252,7 +222,9 @@ func (s *updateScheduler) Save(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 		return s.Status(), fmt.Errorf("间隔要填 1 到 %d 之间的小时数", desktop.MaxCheckIntervalHours)
 	}
 	s.mu.Lock()
+	// These legacy fields no longer have controls in the renderer.
 	in.SidebarPins = s.prefs.SidebarPins
+	in.CLIEnabled = s.prefs.CLIEnabled
 	turnedOn := in.AutoCheck && !s.prefs.AutoCheck
 	if err := desktop.WriteAppPrefs(prefsRoot(), in); err != nil {
 		s.mu.Unlock()

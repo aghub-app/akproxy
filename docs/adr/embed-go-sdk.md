@@ -12,7 +12,7 @@
 
 升级到 v8.1.31（此前在 v8.0.20 接入 xAI OAuth 请求的 Grok CLI 版本更新）。旧版 SDK 固定发送 `0.2.120`，已被上游以 HTTP 426 拒绝；更新本机 Grok CLI 不会改变内嵌 SDK 的请求头。嵌入服务负责后台获取当前版本，并在获取失败时使用 SDK 的回退版本，不在桌面应用里复制版本更新逻辑。v8.1.31 要求 Go 1.26.10+ 工具链，并新增了 Copilot 与 Google Ultra 认证器；当前产品已接入 Copilot（设备码适配见 `copilot-device-oauth.md`），暂不接入 Google Ultra。
 
-登录注册这份产品要用的认证器：Codex、xAI（Grok）、Claude、Antigravity（Gemini 页）、Kimi 的 kimi.com 与 kimi.ai、Devin。Meta 与 GitHub Copilot 的设备码需要展示在桌面弹窗，分别按 `meta-device-oauth.md` 和 `copilot-device-oauth.md` 在应用内适配，仍由 SDK 管理账号与代理。
+登录注册这份产品要用的认证器：Codex、xAI（Grok）、Claude、Antigravity（Gemini 订阅）、Kimi 的 kimi.com 与 kimi.ai、Devin。Meta 与 GitHub Copilot 的设备码需要展示在桌面弹窗，分别按 `meta-device-oauth.md` 和 `copilot-device-oauth.md` 在应用内适配，仍由 SDK 管理账号与代理。
 
 ## 备选
 

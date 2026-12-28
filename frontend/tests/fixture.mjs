@@ -89,7 +89,6 @@ export const ServiceSettings = async () => ({
   listenMode: "local", port: 8317, customHost: "", clientApiKeys: clientKeys,
   proxyUrl: "", routingStrategy: "round-robin", debug: false,
 });
-export const SaveSidebarPins = async sidebarPins => ({...await UpdatePrefStatus(), prefs: {...prefs, sidebarPins}});
 export const Events = {On(name, fn) {
   const cb = e => fn({data: e.detail});
   addEventListener(name, cb);
@@ -104,6 +103,6 @@ export {
   blocked as ApplyUpdate, blocked as CancelLogin, blocked as CheckUpdates,
   blocked as DeleteAPISource, blocked as DeleteAccount, blocked as DownloadPendingUpdate,
   blocked as Login, blocked as ReauthorizeAccount, blocked as RefreshAPISource,
-  blocked as Restart, blocked as SaveService, blocked as SaveUpdatePrefs, blocked as SetCLIEnabled,
+  blocked as Restart, blocked as SaveService, blocked as SaveUpdatePrefs,
   blocked as Start, blocked as Stop,
 };

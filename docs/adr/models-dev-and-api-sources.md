@@ -17,8 +17,8 @@ akproxy 新增 OpenCode Go、Command Code Goat 与自定义（OpenAI / Anthropic
 2. **受管 API Key 源索引与 `config.yaml` 同步（`internal/desktop/api_sources.go`）**
    - 在应用数据目录维护 `sources.json`（`0600`），记录每个受管卡片的 `ID`、`Page`、可选 `TemplateID`（模板来源非空，手工自定义为空，完全向后兼容既有数据）、`Label`、`APIKey`、`BaseURL`、`Protocol`、`Models`、`UpdatedAt` 以及其在 `config.yaml` 中对应的受管条目标识。
    - 模板添加（`AddTemplateSource(templateID, apiKey)`）与模板卡片刷新采用**优先探测 + 目录兜底**：先按模板 `BaseURL` 并发探测 `/v1/models`（Anthropic 模板带 `HintAnthropic`）；若返回 `401`/`403` 或所有探测均无法连通主机（无 HTTP 响应），直接报错拒绝；若探测返回非空模型列表，按探测结果注册并用 `models.dev` 同名模型的显示名、上下文长度与输入模态补全元数据；若服务器有 HTTP 响应但不支持 `/models`（如 404/405/501 或非标准列表），则回退复用 `partitionCatalogModels` + `applyCatalogSourceToConfig` 按 `models.dev` 目录（含单模型多协议端点）写入 `config.yaml` 并触发热重载。
-   - 侧栏、订阅总览、订阅详情与 API 来源列表共享一次受管来源读取，避免同一文件出错时多次提示。分类沿用原 Page 值。opencode-go 和 commandcode 归入订阅，`custom` 在界面中称为「API 来源」。固定来源使用记录 ID，同模板过滤使用 TemplateID，手动网关按记录 ID 区分。无需迁移来源或重写代理配置。
-   - 列表沿用 `APISource` 摘要。打开只读弹窗时按记录 ID 从 `sources.json` 读取一条 `custom` 记录，返回同一快照的摘要与模型 ID，并在 `ModelDetails` 中按该记录已同步的精确模型 ID 从本地 `models-dev-cache.json` 补齐显示名、上下文长度、最大输出、推理标志与输入模态（仅查本地缓存、不联网，不泄露未同步的目录条目）。模型数和清单来自该条记录，不能从模板目录或运行中代理的模型合集推断。按需读取多一次本地文件，避免每次侧栏轮询传递所有模型。来源消失或读取失败时不切换到同模板的另一把 Key。
+   - 订阅与 API 来源列表共用 `APISources("all")` 的查询结果，避免同一文件出错时多次提示。分类沿用原 Page 值。opencode-go 和 commandcode 归入订阅，`custom` 在界面中称为「API 来源」。每把 Key 按记录 ID 单独管理。无需迁移来源或重写代理配置。
+   - 列表沿用 `APISource` 摘要。打开只读弹窗时按记录 ID 从 `sources.json` 读取一条 `custom` 记录，返回同一快照的摘要与模型 ID，并在 `ModelDetails` 中按该记录已同步的精确模型 ID 从本地 `models-dev-cache.json` 补齐显示名、上下文长度、最大输出、推理标志与输入模态（仅查本地缓存、不联网，不泄露未同步的目录条目）。模型数和清单来自该条记录，不能从模板目录或运行中代理的模型合集推断。按需读取多一次本地文件，避免每次列表轮询传递所有模型。来源消失或读取失败时不切换到同模板的另一把 Key。
    - Go 在构造展示数据时脱敏 Key，过滤含凭据的字段，上游只展示 HTTP(S) 主机、端口和可识别的 API 路径。原始凭据与配置绑定不出后端。文档只取匹配模板的本地缓存，要求 HTTPS、无凭据或参数、与记录的上游属于同一可注册域名。跨域托管的文档可能被省略。无缓存时不联网补取，不影响查看模型。无需迁移或写入配置。
    - 每次新增、刷新模型或删除时，先在 `r.edit(...)` 锁内精确替换该 `ID` 名下的 `config.yaml` 条目并保存触发 `CLIProxyAPI` 热重载，再原子更新 `sources.json`。用户手工写入 `config.yaml` 的其他 `openai-compatibility` / `claude-api-key` / `gemini-api-key` 条目完全保留，不被误删。
    - 遵循 `CLIProxyAPI/v8` 执行器路径约定：
@@ -34,7 +34,7 @@ akproxy 新增 OpenCode Go、Command Code Goat 与自定义（OpenAI / Anthropic
    - `Runtime.AccountUsage(page)` 扩展支持 `opencode-go` 与 `commandcode`，按 `sources.json` 中该页的每个卡片并发拉取各自额度，单卡失败仅写入该卡 `Error` 字段，不失败整页。
    - OpenCode Go 请求 `GET https://opencode.ai/zen/go/v1/usage`（404 时回退 `https://opencode.ai/inference/go/v1/usage`），解析 `rolling`（5h）、`weekly`、`monthly` 窗口百分比与 `resetsAt`。
    - Command Code Goat 携带 `Authorization: Bearer <key>` 与 `User-Agent: cli`（避免 Cloudflare 拦截默认客户端 UA），并发请求 `GET https://api.commandcode.ai/alpha/billing/credits`（解析 `windowLimits.fiveHour`、`windowLimits.weekly` 与明确返回的额外积分余额）及 `GET https://api.commandcode.ai/alpha/billing/subscriptions`（尽力读取套餐名，失败仅省略套餐名）。
-   - 渲染层在 `AppLayout` 后台轮询与 `APISourcesPanel` 中复用同一套 `usageEnabled` 开关、`UsageOptions` 偏好与 `UsageBars` 组件。
+   - `AppLayout` 按订阅轮询额度。订阅卡片与详情共用 `UsageBars` 和用量偏好，`APISourcesPanel` 只展示 `custom` 来源，不查询额度。
 
 ## 备选与后果
 
@@ -44,5 +44,5 @@ akproxy 新增 OpenCode Go、Command Code Goat 与自定义（OpenAI / Anthropic
 
 ## 验证
 
-- 单元测试覆盖：`models.dev` 拉取/落盘/刷新/失败回退缓存、Base URL 极致防呆解析、OpenAI/Anthropic 并发探测（含纯 OpenAI、纯 Anthropic、双协议、空模型拒绝、鉴权失败）、OpenCode Go 与 Command Code Goat 额度解析（含缺失字段不产生假零与单卡失败隔离），以及增删改与 `SaveService`/`SaveKimi` 互不覆盖。
+- 单元测试覆盖：`models.dev` 拉取/落盘/刷新/失败回退缓存、Base URL 极致防呆解析、OpenAI/Anthropic 并发探测（含纯 OpenAI、纯 Anthropic、双协议、空模型拒绝、鉴权失败）、OpenCode Go 与 Command Code Goat 额度解析（含缺失字段不产生假零与单卡失败隔离），以及来源增删改与 `SaveService` 互不覆盖、手写上游得以保留。
 - 运行 `go build ./...`、`go vet ./...`、`go test -count=1 ./...` 与 `pnpm --dir frontend run build` 全量验证。

@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { addSilentToast } from "@/components/ui/toast";
-import { UsageBars, type UsageOptions } from "@/features/accounts";
+import { UsageBars, type UsageOptions } from "@/features/usage";
 import { api, errorText, type AccountUsage } from "@/lib/desktop";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
 import { subscriptions, usesKey, type SubscriptionID } from "@/lib/providers";

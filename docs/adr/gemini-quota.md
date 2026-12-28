@@ -4,7 +4,7 @@
 
 ## 背景
 
-Gemini 页保存的是 Antigravity 登录。OpenUsage 用同一类令牌读取 Google Cloud Code 的配额：Gemini 共享池和非 Gemini 共享池各自的 5 小时与每周窗口。本地语言服务、对话库和估算花费不属于「当前可用额度」。
+Gemini 订阅使用 Antigravity 登录。OpenUsage 用同一类令牌读取 Google Cloud Code 的配额：Gemini 共享池和非 Gemini 共享池各自的 5 小时与每周窗口。本地语言服务、对话库和估算花费不属于「当前可用额度」。
 
 ## 决定
 

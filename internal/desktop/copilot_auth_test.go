@@ -114,10 +114,11 @@ func TestCopilotDeviceLoginEmitsCodeAndPersistsAccount(t *testing.T) {
 	}
 
 	runtime := &Runtime{paths: Paths{Auth: dir}, emit: func(string, any) {}}
-	accounts, err := runtime.Accounts("copilot")
+	groups, err := runtime.SubscriptionAccounts()
 	if err != nil {
 		t.Fatal(err)
 	}
+	accounts := groups["copilot"]
 	if len(accounts) != 1 || accounts[0].ID != "copilot-1001.json" || accounts[0].Label != "octocat" || accounts[0].Provider != "copilot" {
 		t.Fatalf("unexpected accounts list: %+v", accounts)
 	}

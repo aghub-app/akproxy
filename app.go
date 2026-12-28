@@ -56,11 +56,19 @@ func (a *App) ServiceShutdown() error {
 	return nil
 }
 
-func (a *App) ready() error {
+func withRuntime[T any](a *App, fn func(*desktop.Runtime) (T, error)) (T, error) {
+	if a.desktop == nil {
+		var zero T
+		return zero, errNotReady
+	}
+	return fn(a.desktop)
+}
+
+func runWithRuntime(a *App, fn func(*desktop.Runtime) error) error {
 	if a.desktop == nil {
 		return errNotReady
 	}
-	return nil
+	return fn(a.desktop)
 }
 
 // presentMainWindow brings the window forward after a browser login has been saved.
@@ -119,114 +127,60 @@ func (a *App) ResizeTrayWindow(height int) {
 
 // AllSubscriptionUsage queries live session-limit windows across all saved subscription accounts.
 func (a *App) AllSubscriptionUsage() ([]desktop.SubscriptionUsageEntry, error) {
-	if err := a.ready(); err != nil {
-		return nil, err
-	}
-	return a.desktop.AllSubscriptionUsage(a.ctx)
+	return withRuntime(a, func(r *desktop.Runtime) ([]desktop.SubscriptionUsageEntry, error) {
+		return r.AllSubscriptionUsage(a.ctx)
+	})
 }
 
 // Status returns the navbar button and listen address.
 func (a *App) Status() (desktop.Status, error) {
-	if err := a.ready(); err != nil {
-		return desktop.Status{}, err
-	}
-	return a.desktop.Status()
+	return withRuntime(a, (*desktop.Runtime).Status)
 }
 
 // ServiceSettings returns the 服务 page.
 func (a *App) ServiceSettings() (desktop.ServiceSettings, error) {
-	if err := a.ready(); err != nil {
-		return desktop.ServiceSettings{}, err
-	}
-	return a.desktop.ServiceSettings()
+	return withRuntime(a, (*desktop.Runtime).ServiceSettings)
 }
 
 // SaveService writes the 服务 page.
 func (a *App) SaveService(in desktop.ServiceSettings) error {
-	if err := a.ready(); err != nil {
-		return err
-	}
-	return a.desktop.SaveService(in)
-}
-
-// ProviderKeys returns API keys for codex, grok, claude, or gemini.
-func (a *App) ProviderKeys(provider string) ([]desktop.KeyDraft, error) {
-	if err := a.ready(); err != nil {
-		return nil, err
-	}
-	return a.desktop.ProviderKeys(provider)
-}
-
-// SaveProviderKeys writes one native provider's API keys.
-func (a *App) SaveProviderKeys(provider string, drafts []desktop.KeyDraft) error {
-	if err := a.ready(); err != nil {
-		return err
-	}
-	return a.desktop.SaveProviderKeys(provider, drafts)
-}
-
-// KimiProviders returns the Kimi page.
-func (a *App) KimiProviders() ([]desktop.OpenAIDraft, error) {
-	if err := a.ready(); err != nil {
-		return nil, err
-	}
-	return a.desktop.KimiProviders()
-}
-
-// SaveKimi writes the Kimi page.
-func (a *App) SaveKimi(drafts []desktop.OpenAIDraft) error {
-	if err := a.ready(); err != nil {
-		return err
-	}
-	return a.desktop.SaveKimi(drafts)
+	return runWithRuntime(a, func(r *desktop.Runtime) error {
+		return r.SaveService(in)
+	})
 }
 
 // Start binds the saved config.
 func (a *App) Start() error {
-	if err := a.ready(); err != nil {
-		return err
-	}
-	return a.desktop.Start()
+	return runWithRuntime(a, (*desktop.Runtime).Start)
 }
 
 // Stop cancels the embedded service.
 func (a *App) Stop() error {
-	if err := a.ready(); err != nil {
-		return err
-	}
-	return a.desktop.Stop()
+	return runWithRuntime(a, (*desktop.Runtime).Stop)
 }
 
 // Restart stops the service and starts the saved config.
 func (a *App) Restart() error {
-	if err := a.ready(); err != nil {
-		return err
-	}
-	return a.desktop.Restart()
+	return runWithRuntime(a, (*desktop.Runtime).Restart)
 }
 
 // SwitchToAvailablePort picks a free port, persists it, and starts the proxy.
 func (a *App) SwitchToAvailablePort() (int, error) {
-	if err := a.ready(); err != nil {
-		return 0, err
-	}
-	return a.desktop.SwitchToAvailablePort()
+	return withRuntime(a, (*desktop.Runtime).SwitchToAvailablePort)
 }
 
 // Login opens the system browser for one upstream.
 func (a *App) Login(provider string) error {
-	if err := a.ready(); err != nil {
-		return err
-	}
-	return a.desktop.Login(provider)
+	return runWithRuntime(a, func(r *desktop.Runtime) error {
+		return r.Login(provider)
+	})
 }
 
 // ReauthorizeAccount renews the selected saved browser login.
 func (a *App) ReauthorizeAccount(id string) error {
-	if err := a.ready(); err != nil {
-		return err
-	}
-	return a.desktop.ReauthorizeAccount(id)
+	return runWithRuntime(a, func(r *desktop.Runtime) error {
+		return r.ReauthorizeAccount(id)
+	})
 }
 
 // CancelLogin stops the login that is waiting.
@@ -238,139 +192,99 @@ func (a *App) CancelLogin() {
 
 // SubscriptionAccounts returns the browser logins grouped by subscription.
 func (a *App) SubscriptionAccounts() (map[string][]desktop.Account, error) {
-	if err := a.ready(); err != nil {
-		return nil, err
-	}
-	return a.desktop.SubscriptionAccounts()
+	return withRuntime(a, (*desktop.Runtime).SubscriptionAccounts)
 }
 
 // SubscriptionAccountDetail returns local metadata and available models for one subscription account.
 func (a *App) SubscriptionAccountDetail(page, id string) (desktop.SubscriptionAccountDetail, error) {
-	if err := a.ready(); err != nil {
-		return desktop.SubscriptionAccountDetail{}, err
-	}
-	return a.desktop.SubscriptionAccountDetail(page, id)
-}
-
-// Accounts lists browser logins for one subscription.
-func (a *App) Accounts(page string) ([]desktop.Account, error) {
-	if err := a.ready(); err != nil {
-		return nil, err
-	}
-	return a.desktop.Accounts(page)
+	return withRuntime(a, func(r *desktop.Runtime) (desktop.SubscriptionAccountDetail, error) {
+		return r.SubscriptionAccountDetail(page, id)
+	})
 }
 
 // AccountUsage reads session-limit windows for one subscription.
 func (a *App) AccountUsage(page string) ([]desktop.AccountUsage, error) {
-	if err := a.ready(); err != nil {
-		return nil, err
-	}
-	return a.desktop.AccountUsage(page)
+	return withRuntime(a, func(r *desktop.Runtime) ([]desktop.AccountUsage, error) {
+		return r.AccountUsage(page)
+	})
 }
 
 // DeleteAccount removes one browser-login file.
 func (a *App) DeleteAccount(id string) error {
-	if err := a.ready(); err != nil {
-		return err
-	}
-	return a.desktop.DeleteAccount(id)
+	return runWithRuntime(a, func(r *desktop.Runtime) error {
+		return r.DeleteAccount(id)
+	})
 }
 
 // APISources lists masked upstream records for one page or "all".
 func (a *App) APISources(page string) ([]desktop.APISource, error) {
-	if err := a.ready(); err != nil {
-		return nil, err
-	}
-	return a.desktop.APISources(page)
+	return withRuntime(a, func(r *desktop.Runtime) ([]desktop.APISource, error) {
+		return r.APISources(page)
+	})
 }
 
 // APISourceDetail reads the selected API source without contacting its upstream.
 func (a *App) APISourceDetail(id string) (desktop.APISourceDetail, error) {
-	if err := a.ready(); err != nil {
-		return desktop.APISourceDetail{}, err
-	}
-	return a.desktop.APISourceDetail(id)
+	return withRuntime(a, func(r *desktop.Runtime) (desktop.APISourceDetail, error) {
+		return r.APISourceDetail(id)
+	})
 }
 
 // ProviderTemplates returns filtered proxyable models.dev templates for the Custom page.
 func (a *App) ProviderTemplates(forceRefresh bool) ([]desktop.ProviderTemplate, error) {
-	if err := a.ready(); err != nil {
-		return nil, err
-	}
-	return a.desktop.ProviderTemplates(forceRefresh)
+	return withRuntime(a, func(r *desktop.Runtime) ([]desktop.ProviderTemplate, error) {
+		return r.ProviderTemplates(forceRefresh)
+	})
 }
 
 // AddTemplateSource adds a custom-page provider from a models.dev template.
 func (a *App) AddTemplateSource(templateID, apiKey string) (desktop.APISource, error) {
-	if err := a.ready(); err != nil {
-		return desktop.APISource{}, err
-	}
-	return a.desktop.AddTemplateSource(templateID, apiKey)
+	return withRuntime(a, func(r *desktop.Runtime) (desktop.APISource, error) {
+		return r.AddTemplateSource(templateID, apiKey)
+	})
 }
 
 // AddCustomSource probes and registers a custom OpenAI/Anthropic-compatible upstream.
 func (a *App) AddCustomSource(apiKey, baseURL string) (desktop.APISource, error) {
-	if err := a.ready(); err != nil {
-		return desktop.APISource{}, err
-	}
-	return a.desktop.AddCustomSource(apiKey, baseURL)
+	return withRuntime(a, func(r *desktop.Runtime) (desktop.APISource, error) {
+		return r.AddCustomSource(apiKey, baseURL)
+	})
 }
 
 // AddCatalogSource validates an API key and registers a models.dev catalog upstream.
 func (a *App) AddCatalogSource(page, apiKey string) (desktop.APISource, error) {
-	if err := a.ready(); err != nil {
-		return desktop.APISource{}, err
-	}
-	return a.desktop.AddCatalogSource(page, apiKey)
+	return withRuntime(a, func(r *desktop.Runtime) (desktop.APISource, error) {
+		return r.AddCatalogSource(page, apiKey)
+	})
 }
 
 // RefreshAPISource re-syncs models from models.dev or re-probes a custom upstream.
 func (a *App) RefreshAPISource(id string) (desktop.APISource, error) {
-	if err := a.ready(); err != nil {
-		return desktop.APISource{}, err
-	}
-	return a.desktop.RefreshAPISource(id)
+	return withRuntime(a, func(r *desktop.Runtime) (desktop.APISource, error) {
+		return r.RefreshAPISource(id)
+	})
 }
 
 // DeleteAPISource deletes a managed API-key upstream and removes its config entries.
 func (a *App) DeleteAPISource(id string) error {
-	if err := a.ready(); err != nil {
-		return err
-	}
-	return a.desktop.DeleteAPISource(id)
+	return runWithRuntime(a, func(r *desktop.Runtime) error {
+		return r.DeleteAPISource(id)
+	})
 }
 
 // Home returns the setup state and client-facing connection details.
 func (a *App) Home() (desktop.HomeSnapshot, error) {
-	if err := a.ready(); err != nil {
-		return desktop.HomeSnapshot{}, err
-	}
-	return a.desktop.Home()
+	return withRuntime(a, (*desktop.Runtime).Home)
 }
 
 // CLIStatus reports whether the terminal command is enabled and the latest install error.
 func (a *App) CLIStatus() (desktop.CLIStatus, error) {
-	if err := a.ready(); err != nil {
-		return desktop.CLIStatus{}, err
-	}
-	return desktop.CurrentCLIStatus(true), nil
-}
-
-// SetCLIEnabled installs or removes the terminal command and saves the preference.
-func (a *App) SetCLIEnabled(enabled bool) (desktop.CLIStatus, error) {
-	if err := a.ready(); err != nil {
-		return desktop.CLIStatus{}, err
-	}
-	if scheduler == nil {
-		return desktop.CLIStatus{}, errNotReady
-	}
-	return scheduler.SetCLIEnabled(enabled)
+	return withRuntime(a, func(*desktop.Runtime) (desktop.CLIStatus, error) {
+		return desktop.CurrentCLIStatus(true), nil
+	})
 }
 
 // HomeModels reads models from the running local proxy.
 func (a *App) HomeModels() ([]string, error) {
-	if err := a.ready(); err != nil {
-		return nil, err
-	}
-	return a.desktop.HomeModels()
+	return withRuntime(a, (*desktop.Runtime).HomeModels)
 }

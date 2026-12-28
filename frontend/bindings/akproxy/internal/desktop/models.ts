@@ -95,7 +95,7 @@ export interface AppPrefs {
 }
 
 /**
- * CLIStatus is the command-line switch and the latest install failure.
+ * CLIStatus reports whether the CLI is enabled and the latest install failure.
  */
 export interface CLIStatus {
     "enabled": boolean;
@@ -153,33 +153,6 @@ export interface HomeSnapshot {
     "clientKeyEntries": ClientKeyEntry[] | null;
     "installedAgents": string[] | null;
     "status": Status;
-}
-
-/**
- * KeyDraft is one upstream API key edited on a provider page.
- */
-export interface KeyDraft {
-    "apiKey": string;
-    "baseUrl": string;
-    "prefix": string;
-}
-
-/**
- * ModelDraft is one client-visible model on an OpenAI-compatible provider.
- */
-export interface ModelDraft {
-    "name": string;
-    "alias": string;
-}
-
-/**
- * OpenAIDraft is one OpenAI-compatible upstream.
- */
-export interface OpenAIDraft {
-    "name": string;
-    "baseUrl": string;
-    "apiKeys": string[] | null;
-    "models": ModelDraft[] | null;
 }
 
 /**

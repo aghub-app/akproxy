@@ -8,10 +8,6 @@ export const sdkOptions = [
 
 export type SdkId = (typeof sdkOptions)[number]["id"];
 
-export function isSdkId(value: unknown): value is SdkId {
-  return sdkOptions.some((item) => item.id === value);
-}
-
 function codeString(value: string): string {
   const escaped = value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");
   return `"${escaped}"`;

@@ -15,7 +15,7 @@ const subscriptionIds = new Set([
   "commandcode",
 ]);
 
-test("page transition key isolates pinned API sources and ignores settings tabs", () => {
+test("page transition key preserves legacy API source queries and ignores settings tabs", () => {
   assert.equal(pageTransitionKey("/custom", ""), "/custom");
   assert.equal(pageTransitionKey("/custom", "?source=src_1"), "/custom?source=src_1");
   assert.equal(pageTransitionKey("/settings", "?tab=usage"), "/settings");
@@ -35,7 +35,7 @@ test("same-page clicks skip view transitions while distinct views opt in", () =>
   assert.equal(shouldStartPageTransition({ pathname: "/codex", search: "" }, "/subscriptions"), true);
 });
 
-test("subscription overview and detail classify as enter/back, all sibling switches classify as fade", () => {
+test("subscription overview and legacy brand routes classify as enter/back, all sibling switches classify as fade", () => {
   assert.equal(classifyPageTransition("/subscriptions", true, true, subscriptionIds), "enter");
   assert.equal(classifyPageTransition("/codex", true, true, subscriptionIds), "back");
   assert.equal(classifyPageTransition("/opencode-go", true, true, subscriptionIds), "back");
@@ -47,7 +47,7 @@ test("subscription overview and detail classify as enter/back, all sibling switc
   assert.equal(classifyPageTransition("/custom", false, false, subscriptionIds), "fade");
   assert.equal(classifyPageTransition("/settings", false, false, subscriptionIds), "fade");
 
-  // Pinned subscription switches outside overview stay sibling fade (never cross-morph).
+  // Legacy brand routes outside the overview use the sibling fade.
   assert.equal(classifyPageTransition("/", false, true, subscriptionIds), "fade");
   assert.equal(classifyPageTransition("/codex", false, true, subscriptionIds), "fade");
   assert.equal(classifyPageTransition("/codex", false, false, subscriptionIds), "fade");

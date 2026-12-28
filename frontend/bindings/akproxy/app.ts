@@ -40,13 +40,6 @@ export function AccountUsage(page: string): $CancellablePromise<desktop$0.Accoun
 }
 
 /**
- * Accounts lists browser logins for one subscription.
- */
-export function Accounts(page: string): $CancellablePromise<desktop$0.Account[] | null> {
-    return $Call.ByID(686820165, page);
-}
-
-/**
  * AddCatalogSource validates an API key and registers a models.dev catalog upstream.
  */
 export function AddCatalogSource(page: string, apiKey: string): $CancellablePromise<desktop$0.APISource> {
@@ -140,24 +133,10 @@ export function HomeModels(): $CancellablePromise<string[] | null> {
 }
 
 /**
- * KimiProviders returns the Kimi page.
- */
-export function KimiProviders(): $CancellablePromise<desktop$0.OpenAIDraft[] | null> {
-    return $Call.ByID(94605551);
-}
-
-/**
  * Login opens the system browser for one upstream.
  */
 export function Login(provider: string): $CancellablePromise<void> {
     return $Call.ByID(1387155178, provider);
-}
-
-/**
- * ProviderKeys returns API keys for codex, grok, claude, or gemini.
- */
-export function ProviderKeys(provider: string): $CancellablePromise<desktop$0.KeyDraft[] | null> {
-    return $Call.ByID(1234357744, provider);
 }
 
 /**
@@ -203,31 +182,10 @@ export function Restart(): $CancellablePromise<void> {
 }
 
 /**
- * SaveKimi writes the Kimi page.
- */
-export function SaveKimi(drafts: desktop$0.OpenAIDraft[] | null): $CancellablePromise<void> {
-    return $Call.ByID(1631049426, drafts);
-}
-
-/**
- * SaveProviderKeys writes one native provider's API keys.
- */
-export function SaveProviderKeys(provider: string, drafts: desktop$0.KeyDraft[] | null): $CancellablePromise<void> {
-    return $Call.ByID(1120453941, provider, drafts);
-}
-
-/**
  * SaveService writes the 服务 page.
  */
 export function SaveService($in: desktop$0.ServiceSettings): $CancellablePromise<void> {
     return $Call.ByID(1089803907, $in);
-}
-
-/**
- * SaveSidebarPins stores an ordered selection of subscriptions and API sources.
- */
-export function SaveSidebarPins(ids: string[] | null): $CancellablePromise<$models.UpdatePrefsStatus> {
-    return $Call.ByID(4086167760, ids);
 }
 
 /**
@@ -242,13 +200,6 @@ export function SaveUpdatePrefs($in: desktop$0.AppPrefs): $CancellablePromise<$m
  */
 export function ServiceSettings(): $CancellablePromise<desktop$0.ServiceSettings> {
     return $Call.ByID(640618321);
-}
-
-/**
- * SetCLIEnabled installs or removes the terminal command and saves the preference.
- */
-export function SetCLIEnabled(enabled: boolean): $CancellablePromise<desktop$0.CLIStatus> {
-    return $Call.ByID(2622304804, enabled);
 }
 
 /**

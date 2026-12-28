@@ -162,10 +162,8 @@ export const api = {
   checkUpdates: () => app.CheckUpdates(),
   applyUpdate: () => app.ApplyUpdate(),
   updatePrefStatus: () => app.UpdatePrefStatus(),
-  saveSidebarPins: (ids: string[]) => app.SaveSidebarPins(ids),
   saveUpdatePrefs: (input: AppPrefs) => app.SaveUpdatePrefs(input),
   cliStatus: () => app.CLIStatus(),
-  setCLIEnabled: (enabled: boolean) => app.SetCLIEnabled(enabled),
   setPresentation: (language: "zh-CN" | "en", dark: boolean) => app.SetPresentation(language, dark),
   downloadPendingUpdate: () => app.DownloadPendingUpdate(),
 };

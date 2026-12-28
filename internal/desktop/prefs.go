@@ -1,13 +1,10 @@
 package desktop
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 )
 
 // AppPrefs is the application-owned preference set. It lives in app.json and
@@ -40,36 +37,9 @@ func DefaultAppPrefs() AppPrefs {
 	return AppPrefs{AutoUpdate: true, AutoCheck: true, CheckIntervalHours: DefaultCheckIntervalHours, UsageEnabled: true, UsagePercentMode: "left", UsageResetMode: "countdown", UsageShowExtra: true, UsageShowResets: true, Language: "system", Theme: "system", CLIEnabled: true}
 }
 
-// SidebarPins keeps the user's order, without storing account names or keys.
-func SidebarPins(ids []string) [4]string {
-	var pins [4]string
-	n := 0
-	for _, id := range ids {
-		if n == len(pins) {
-			break
-		}
-		if slices.Contains(pins[:n], id) {
-			continue
-		}
-		if _, ok := accountProviders[id]; !ok && id != pageOpenCodeGo && id != pageCommandCode {
-			suffix, found := strings.CutPrefix(id, "src_")
-			if !found || len(suffix) != 16 {
-				continue
-			}
-			if _, err := hex.DecodeString(suffix); err != nil {
-				continue
-			}
-		}
-		pins[n] = id
-		n++
-	}
-	return pins
-}
-
 // Normalize clamps a parsed prefs value into the accepted range.
 func NormalizeAppPrefs(in AppPrefs) AppPrefs {
 	out := in
-	out.SidebarPins = SidebarPins(in.SidebarPins[:])
 	if out.CheckIntervalHours < 1 || out.CheckIntervalHours > MaxCheckIntervalHours {
 		out.CheckIntervalHours = DefaultCheckIntervalHours
 	}

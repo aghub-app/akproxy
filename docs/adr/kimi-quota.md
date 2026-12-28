@@ -4,7 +4,7 @@
 
 ## 背景
 
-Kimi 页保存的是 kimi.com 和 kimi.ai 的 Coding 登录。CodexBar 用同一类访问令牌读取 Coding Plan 的 5 小时、每周和每月用量。开放平台余额是另一套 API key，不是这些登录。
+Kimi 订阅使用 kimi.com 和 kimi.ai 的 Coding 登录。CodexBar 用同一类访问令牌读取 Coding Plan 的 5 小时、每周和每月用量。开放平台余额是另一套 API key，不是这些登录。
 
 ## 决定
 
