@@ -17,17 +17,23 @@ func TestAPISourceDetailUsesOnlySelectedLocalSnapshot(t *testing.T) {
 	defer srv.Close()
 	rt := newTestRuntimeWithCatalog(t, srv)
 	rt.httpClient = srv.Client()
+	endpoints := func(name string, ids ...string) []Endpoint {
+		catalog := CatalogProvider{API: srv.URL}
+		for _, id := range ids {
+			catalog.Models = append(catalog.Models, CatalogModel{ID: id})
+		}
+		return planEndpoints(name, catalog)
+	}
 	first := apiSourceRecord{
 		ID: "one", Page: pageCustom, TemplateID: "deepseek", Label: "DeepSeek",
 		APIKey: "sk-first-private-0001", BaseURL: "https://user:password@api.deepseek.com/v1?key=hidden#secret",
-		UpdatedAt: "2026-12-25T08:15:00Z", Models: []string{"chat", "reasoner"},
-		Bindings: managedConfigBinding{ClaudeURLs: []string{"binding-private"}},
+		UpdatedAt: "2026-12-25T08:15:00Z", Endpoints: endpoints("one", "chat", "reasoner"),
 	}
 	second := first
-	second.ID, second.APIKey, second.Models = "two", "sk-second-private-0002", []string{"pro"}
-	manual := apiSourceRecord{ID: "manual", Page: pageCustom, BaseURL: srv.URL, Models: []string{"local"}}
-	subscription := apiSourceRecord{ID: "other", Page: pageCommandCode}
-	if err := rt.saveSourcesLocked([]apiSourceRecord{first, second, manual, subscription}); err != nil {
+	second.ID, second.APIKey, second.Endpoints = "two", "sk-second-private-0002", endpoints("two", "pro")
+	manual := apiSourceRecord{ID: "manual", Page: pageCustom, BaseURL: srv.URL, APIKey: "test-local", Endpoints: endpoints("manual", "local")}
+	subscription := apiSourceRecord{ID: "other", Page: pageCommandCode, APIKey: "test-sub", Endpoints: []Endpoint{}}
+	if err := rt.saveSourcesLocked(apiSourcesFile{Version: 2, Sources: []apiSourceRecord{first, second, manual, subscription}}); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(rt.sourcesPath())
@@ -36,7 +42,7 @@ func TestAPISourceDetailUsesOnlySelectedLocalSnapshot(t *testing.T) {
 	}
 	// Missing and expired catalogs must both work offline. The catalog's model list is unrelated.
 	detail, err := rt.APISourceDetail(first.ID)
-	if err != nil || detail.Doc != "" || !slices.Equal(detail.Models, first.Models) {
+	if err != nil || detail.Doc != "" || !slices.Equal(detail.Models, first.modelIDs()) {
 		t.Fatalf("uncached source: %+v, %v", detail, err)
 	}
 	const doc = "https://platform.deepseek.com/api-docs"
@@ -52,11 +58,11 @@ func TestAPISourceDetailUsesOnlySelectedLocalSnapshot(t *testing.T) {
 	for _, record := range []apiSourceRecord{second, manual, first} {
 		got, err := rt.APISourceDetail(record.ID)
 		if err != nil || got.Source.ID != record.ID || got.Source.KeyMask != MaskAPIKey(record.APIKey) ||
-			got.Source.UpdatedAt != record.UpdatedAt || got.Source.ModelCount != len(record.Models) || !slices.Equal(got.Models, record.Models) {
+			got.Source.UpdatedAt != record.UpdatedAt || got.Source.ModelCount != len(record.modelIDs()) || !slices.Equal(got.Models, record.modelIDs()) {
 			t.Fatalf("wrong snapshot for %s: %+v, %v", record.ID, got, err)
 		}
-		if len(got.ModelDetails) != len(record.Models) {
-			t.Fatalf("expected %d modelDetails for %s, got %+v", len(record.Models), record.ID, got.ModelDetails)
+		if len(got.ModelDetails) != len(record.modelIDs()) {
+			t.Fatalf("expected %d modelDetails for %s, got %+v", len(record.modelIDs()), record.ID, got.ModelDetails)
 		}
 		if record.ID == first.ID {
 			chatMeta := got.ModelDetails[0]

@@ -21,8 +21,27 @@ type HomeSnapshot struct {
 	Status           Status           `json:"status"`
 }
 
-func (r *Runtime) Home() (HomeSnapshot, error) {
+// Avoid rendering the entire model catalog on every Home poll. Only a
+// migrated installation needs to discount shadowed YAML credentials.
+func (r *Runtime) homeConfig() (*config.Config, bool, error) {
+	r.editMu.Lock()
+	defer r.editMu.Unlock()
+	file, err := r.loadSourcesLocked()
+	if err != nil {
+		return nil, false, err
+	}
+
+	managed := slices.ContainsFunc(file.Sources, func(rec apiSourceRecord) bool { return len(rec.Endpoints) > 0 })
+	if !managed && len(file.Legacy) > 0 {
+		_, cfg, err := r.project(file)
+		return cfg, false, err
+	}
 	cfg, err := loadConfig(r.paths.Config)
+	return cfg, managed, err
+}
+
+func (r *Runtime) Home() (HomeSnapshot, error) {
+	cfg, managed, err := r.homeConfig()
 	if err != nil {
 		return HomeSnapshot{}, err
 	}
@@ -36,7 +55,7 @@ func (r *Runtime) Home() (HomeSnapshot, error) {
 	}
 	out := HomeSnapshot{
 		Status:           status,
-		HasCredentials:   hasUpstreamKey(cfg),
+		HasCredentials:   managed || hasUpstreamKey(cfg),
 		ClientKeys:       append([]string{}, cfg.APIKeys...),
 		ClientKeyEntries: buildClientKeyEntries(r.paths.Root, cfg.APIKeys),
 		InstalledAgents:  detectAgents(),

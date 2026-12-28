@@ -41,12 +41,13 @@ func (r *Runtime) APISourceDetail(id string) (APISourceDetail, error) {
 	}
 
 	rec := records[i]
+	ids := rec.modelIDs()
 	detail := APISourceDetail{
 		Source:       rec.toDTO(),
-		Models:       make([]string, 0, len(rec.Models)),
-		ModelDetails: make([]APISourceModel, 0, len(rec.Models)),
+		Models:       make([]string, 0, len(ids)),
+		ModelDetails: make([]APISourceModel, 0, len(ids)),
 	}
-	for _, model := range rec.Models {
+	for _, model := range ids {
 		if name := rec.displayText(model); name != "" {
 			detail.Models = append(detail.Models, name)
 			item := APISourceModel{ID: name}

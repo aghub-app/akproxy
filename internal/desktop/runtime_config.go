@@ -51,24 +51,31 @@ func (r *Runtime) SaveService(in ServiceSettings) error {
 
 func (r *Runtime) edit(apply func(*config.Config) error) error {
 	r.editMu.Lock()
+	err := r.editLocked(apply)
+	r.editMu.Unlock()
+	if err == nil {
+		r.emit("server:status", mustStatus(r))
+	}
+	return err
+}
+
+func (r *Runtime) editLocked(apply func(*config.Config) error) error {
 	cfg, err := loadConfig(r.paths.Config)
 	if err != nil {
-		r.editMu.Unlock()
 		return err
 	}
 	if err := apply(cfg); err != nil {
-		r.editMu.Unlock()
 		return err
 	}
 	if err := atLeastOneClientKey(cfg.APIKeys); err != nil {
-		r.editMu.Unlock()
 		return err
 	}
 	if err := saveConfig(r.paths.Config, cfg); err != nil {
-		r.editMu.Unlock()
 		return err
 	}
-	r.editMu.Unlock()
-	r.emit("server:status", mustStatus(r))
+	if r.effectivePath != "" {
+		_, err = r.reloadLocked()
+		return err
+	}
 	return nil
 }

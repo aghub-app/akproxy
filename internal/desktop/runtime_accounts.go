@@ -6,24 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
-
-func (r *Runtime) reloadCoreAuth() {
-	r.mu.Lock()
-	manager := r.coreAuth
-	running := r.running
-	r.mu.Unlock()
-	if !running || manager == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = manager.Load(ctx)
-}
 
 func (r *Runtime) accountStore() *auth.FileTokenStore {
 	store := auth.NewFileTokenStore()
@@ -108,7 +94,6 @@ func (r *Runtime) DeleteAccount(id string) error {
 	if err := os.Remove(filepath.Join(r.paths.Auth, id)); err != nil {
 		return fmt.Errorf("删除账号失败: %w", err)
 	}
-	r.reloadCoreAuth()
 	return nil
 }
 

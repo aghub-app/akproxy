@@ -75,7 +75,7 @@ To send a request yourself, open Test and copy a curl command.
 - **Listen address or port**: restart the service to apply a change
 - **Quit the app**: the service stops with it. Nothing stays in the menu bar
 
-Data lives in `akproxy/` under the OS user config directory. On macOS that is `~/Library/Application Support/akproxy`: `config.yaml` for settings, `auths/` for signed-in accounts.
+Data lives in `akproxy/` under the OS user config directory. On macOS that is `~/Library/Application Support/akproxy`: `config.yaml` for service settings and hand-written upstreams, `sources.json` for key subscriptions and API sources, and `auths/` for signed-in accounts.
 
 ## Development
 

@@ -95,7 +95,6 @@ func (r *Runtime) login(route loginRoute, target *reauthTarget) error {
 	if result.record == nil {
 		return fmt.Errorf("登录失败: 上游没有返回账号")
 	}
-	r.reloadCoreAuth()
 	label := accountLabel(result.record)
 	r.emit("login:done", Account{ID: result.record.ID, Provider: result.record.Provider, Label: label})
 	return nil

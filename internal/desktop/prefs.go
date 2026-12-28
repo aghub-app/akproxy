@@ -80,7 +80,7 @@ func WriteAppPrefs(root string, in AppPrefs) error {
 		return fmt.Errorf("偏好无法编码: %w", err)
 	}
 	path := filepath.Join(root, "app.json")
-	if err := os.WriteFile(path, append(body, '\n'), 0o600); err != nil {
+	if err := writeAtomic(path, append(body, '\n')); err != nil {
 		return fmt.Errorf("偏好无法保存: %w", err)
 	}
 	return nil

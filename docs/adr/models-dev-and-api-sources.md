@@ -14,13 +14,14 @@ akproxy 新增 OpenCode Go、Command Code Goat 与自定义（OpenAI / Anthropic
    - `Runtime` 启动时加载本地缓存；若缓存缺失、缺少受管目录/模板集合或超过 12 小时，在后台异步拉取更新，并每 12 小时定期同步；`Shutdown()` 时取消后台同步循环。网络异常时静默保留现有缓存，永不阻断启动与代理服务。
    - 渲染层通过 `ProviderTemplates()` 获取过滤并按热门优先、其余字母序排列的模板摘要列表（`ID`、`Name`、`BaseURL`、`Doc`、`KeyPlaceholder`、`ModelCount`），打开弹窗即可基于本地缓存秒开搜索。
 
-2. **受管 API Key 源索引与 `config.yaml` 同步（`internal/desktop/api_sources.go`）**
-   - 在应用数据目录维护 `sources.json`（`0600`），记录每个受管卡片的 `ID`、`Page`、可选 `TemplateID`（模板来源非空，手工自定义为空，完全向后兼容既有数据）、`Label`、`APIKey`、`BaseURL`、`Protocol`、`Models`、`UpdatedAt` 以及其在 `config.yaml` 中对应的受管条目标识。
-   - 模板添加（`AddTemplateSource(templateID, apiKey)`）与模板卡片刷新采用**优先探测 + 目录兜底**：先按模板 `BaseURL` 并发探测 `/v1/models`（Anthropic 模板带 `HintAnthropic`）；若返回 `401`/`403` 或所有探测均无法连通主机（无 HTTP 响应），直接报错拒绝；若探测返回非空模型列表，按探测结果注册并用 `models.dev` 同名模型的显示名、上下文长度与输入模态补全元数据；若服务器有 HTTP 响应但不支持 `/models`（如 404/405/501 或非标准列表），则回退复用 `partitionCatalogModels` + `applyCatalogSourceToConfig` 按 `models.dev` 目录（含单模型多协议端点）写入 `config.yaml` 并触发热重载。
-   - 订阅与 API 来源列表共用 `APISources("all")` 的查询结果，避免同一文件出错时多次提示。分类沿用原 Page 值。opencode-go 和 commandcode 归入订阅，`custom` 在界面中称为「API 来源」。每把 Key 按记录 ID 单独管理。无需迁移来源或重写代理配置。
+2. **受管来源与端点规划（`internal/desktop/api_sources.go`）**
+   - `sources.json`（0600，`version: 2`）按卡片保存 ID、分类、模板、显示信息、密钥、刷新时间与 `endpoints`。两种 Key 订阅、模板和手动来源统一按协议族（openai、claude、gemini）和规范化地址分组，端点记录名称、地址与模型的 name、alias、displayName、maxContextLength、inputModalities、isCompat。展示清单从该记录的端点派生。
+   - 模板添加（`AddTemplateSource(templateID, apiKey)`）与模板卡片刷新采用**优先探测 + 目录兜底**：先按模板 `BaseURL` 并发探测 `/v1/models`（Anthropic 模板带 `HintAnthropic`）；若返回 `401`/`403` 或所有探测均无法连通主机（无 HTTP 响应），直接报错拒绝；若探测返回非空模型列表，按探测结果注册并用 `models.dev` 同名模型的显示名、上下文长度与输入模态补全元数据；若服务器有 HTTP 响应但不支持 `/models`（如 404/405/501 或非标准列表），则按 `models.dev` 目录（含单模型协议与地址覆盖）规划端点。
+   - 订阅与 API 来源列表共用 `APISources("all")` 的查询结果，避免同一文件出错时多次提示。分类沿用原 Page 值。opencode-go 和 commandcode 归入订阅，`custom` 在界面中称为「API 来源」。每把 Key 按记录 ID 单独管理。
    - 列表沿用 `APISource` 摘要。打开只读弹窗时按记录 ID 从 `sources.json` 读取一条 `custom` 记录，返回同一快照的摘要与模型 ID，并在 `ModelDetails` 中按该记录已同步的精确模型 ID 从本地 `models-dev-cache.json` 补齐显示名、上下文长度、最大输出、推理标志与输入模态（仅查本地缓存、不联网，不泄露未同步的目录条目）。模型数和清单来自该条记录，不能从模板目录或运行中代理的模型合集推断。按需读取多一次本地文件，避免每次列表轮询传递所有模型。来源消失或读取失败时不切换到同模板的另一把 Key。
-   - Go 在构造展示数据时脱敏 Key，过滤含凭据的字段，上游只展示 HTTP(S) 主机、端口和可识别的 API 路径。原始凭据与配置绑定不出后端。文档只取匹配模板的本地缓存，要求 HTTPS、无凭据或参数、与记录的上游属于同一可注册域名。跨域托管的文档可能被省略。无缓存时不联网补取，不影响查看模型。无需迁移或写入配置。
-   - 每次新增、刷新模型或删除时，先在 `r.edit(...)` 锁内精确替换该 `ID` 名下的 `config.yaml` 条目并保存触发 `CLIProxyAPI` 热重载，再原子更新 `sources.json`。用户手工写入 `config.yaml` 的其他 `openai-compatibility` / `claude-api-key` / `gemini-api-key` 条目完全保留，不被误删。
+   - Go 在构造展示数据时脱敏 Key，过滤含凭据的字段，上游只展示 HTTP(S) 主机、端口和可识别的 API 路径。原始凭据与配置绑定不出后端。文档只取匹配模板的本地缓存，要求 HTTPS、无凭据或参数、与记录的上游属于同一可注册域名。跨域托管的文档可能被省略。无缓存时不联网补取，不影响查看模型。读取详情不改写用户 YAML。
+   - 新增、刷新和删除只原子提交 `sources.json`。网络探测在锁外，提交前重新读取并按 ID 检查目标，避免并发刷新复活已删除的来源。运行时投影见 `config-file-source-of-truth.md`。
+   - 首次读取旧版（含无版本号）时，按原绑定和密钥唯一匹配 OpenAI 名称或 Claude、Gemini 地址。仅接管可完整还原的节点。缺失或有歧义的项留在原处，不猜测端点，卡片可重新刷新。v2 只为已确认的旧节点保存内容指纹，投影时排除完全相同的旧副本。指纹独立于卡片保留，避免刷新或删除后旧模型重新生效。用户改过内容的节点视为手写。损坏或未知版本文件报错且不覆盖。不提供反向导出。
    - 遵循 `CLIProxyAPI/v8` 执行器路径约定：
      - `OpenAICompatibility.BaseURL` 保留 `/v1`（执行器直接拼接 `/chat/completions`）。
      - `ClaudeKey.BaseURL` 剥离末尾 `/v1`（`ClaudeExecutor` 固定拼接 `/v1/messages?beta=true`），模型标记 `is-compat: true`。
@@ -38,7 +39,7 @@ akproxy 新增 OpenCode Go、Command Code Goat 与自定义（OpenAI / Anthropic
 
 ## 备选与后果
 
-- **把卡片元数据塞进 `config.yaml` 注释或非标准字段**：`CLIProxyAPI` 的 YAML 解析器会忽略或丢弃未知字段，无法可靠保存 `Page`、`ID` 与 `UpdatedAt`；使用独立 `sources.json` 同时以 `config.yaml` 作为代理运行时事实来源更清晰稳健。
+- **把卡片元数据塞进 `config.yaml` 注释或非标准字段**：`CLIProxyAPI` 的 YAML 解析器会忽略或丢弃未知字段，无法可靠保存 `Page`、`ID` 与 `UpdatedAt`；卡片与端点共同落盘可避免双写只成功一半。
 - **串行探测 OpenAI 与 Anthropic**：当上游只支持 Anthropic 或超时较慢时会成倍增加等待时间；并发探测将等待时间压缩到单次 RTT。
 - **不缓存 `models.dev` 而每次在线拉取**：离线或 `models.dev` 抖动时会导致无法查看或添加目录上游；本地缓存加后台定期更新兼顾实时性与离线韧性。
 
