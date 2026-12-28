@@ -238,6 +238,16 @@ export interface SubscriptionAccountDetail {
     "modelDetails"?: APISourceModel[] | null;
 }
 
+/**
+ * SubscriptionUsageEntry pairs one saved subscription account with its live usage reading.
+ */
+export interface SubscriptionUsageEntry {
+    "service": string;
+    "name": string;
+    "label": string;
+    "usage": AccountUsage;
+}
+
 export interface UsageExtra {
     "amount": number;
     "currency": string;

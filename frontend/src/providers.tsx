@@ -2,7 +2,6 @@ import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@ta
 import { type ReactNode, useEffect, useState } from "react";
 import { ToastProvider } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { UpdateDialog } from "@/features/update-dialog";
 import { api, type Status, type UpdatePrefsStatus } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
 import { playInteractionSound } from "@/lib/ui-sounds";
@@ -70,9 +69,13 @@ export function Providers({ children }: { children: ReactNode }) {
           void client.invalidateQueries({ queryKey: ["home"] });
           void client.invalidateQueries({ queryKey: ["home", "models"] });
           void client.invalidateQueries({ queryKey: ["account-usage"] });
+          void client.invalidateQueries({ queryKey: ["tray-usage"] });
         });
     });
     const offUpdateChecked = Events.On("updates:checked", (event) => {
+      client.setQueryData<UpdatePrefsStatus>(["update-prefs"], event.data as UpdatePrefsStatus);
+    });
+    const offUpdatePrefs = Events.On("updates:prefs", (event) => {
       client.setQueryData<UpdatePrefsStatus>(["update-prefs"], event.data as UpdatePrefsStatus);
     });
     const offUpdateError = Events.On("updates:check-error", (event) => {
@@ -82,6 +85,7 @@ export function Providers({ children }: { children: ReactNode }) {
       offStatus();
       offLogin();
       offUpdateChecked();
+      offUpdatePrefs();
       offUpdateError();
     };
   }, [client]);
@@ -92,7 +96,6 @@ export function Providers({ children }: { children: ReactNode }) {
         <TooltipProvider delay={450} closeDelay={0} timeout={400}>
           <ToastProvider position="bottom-center">
             {children}
-            <UpdateDialog />
           </ToastProvider>
         </TooltipProvider>
       </PresentationProvider>

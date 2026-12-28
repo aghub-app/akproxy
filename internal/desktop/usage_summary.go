@@ -80,12 +80,20 @@ func ResolveSubscriptionFilter(raw string) (string, string, bool) {
 // FetchAllSubscriptionUsage queries live session-limit usage across all saved
 // subscription accounts (or one service when filter is non-empty) concurrently.
 func FetchAllSubscriptionUsage(ctx context.Context, paths Paths, filter string) ([]SubscriptionUsageEntry, error) {
+	return fetchAllSubscriptionUsage(ctx, &Runtime{paths: paths}, filter)
+}
+
+// AllSubscriptionUsage queries live session-limit usage across all saved
+// subscription accounts managed by this desktop runtime.
+func (r *Runtime) AllSubscriptionUsage(ctx context.Context) ([]SubscriptionUsageEntry, error) {
+	return fetchAllSubscriptionUsage(ctx, r, "")
+}
+
+func fetchAllSubscriptionUsage(ctx context.Context, rt *Runtime, filter string) ([]SubscriptionUsageEntry, error) {
 	targetID, _, ok := ResolveSubscriptionFilter(filter)
 	if !ok {
 		return nil, fmt.Errorf("不支持的订阅服务: %s", strings.TrimSpace(filter))
 	}
-
-	rt := &Runtime{paths: paths}
 
 	type usageJob struct {
 		service string

@@ -6,6 +6,7 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { Events } from "@wailsio/runtime";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { UpdateDialog } from "@/features/update-dialog";
 import appIcon from "@/assets/images/appicon.png";
 import { api, type Status } from "@/lib/desktop";
 import { fixActionLabel, notifyAppError, runErrorFix } from "@/lib/error-toast";
@@ -232,6 +233,7 @@ export const AppLayout: FC = () => {
             </div>
           </ScrollArea>
         </main>
+        <UpdateDialog />
       </div>
     </DirectoryContext.Provider>
   );

@@ -29,12 +29,13 @@ func main() {
 		Services:     []application.Service{application.NewService(service)},
 		Assets:       application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		MarshalError: desktop.MarshalAppError,
-		Mac:          application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		Mac:          application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
 	})
 	if err := configureUpdates(app); err != nil {
 		log.Fatal(err)
 	}
 	prefs := scheduler.Status().Prefs
+	dark := darkForTheme(prefs.Theme, app.Env.IsDarkMode())
 	menu, about := aboutToSettingsMenu(app, prefs.Language == "en")
 	service.aboutMenu = about
 	app.Menu.Set(menu)
@@ -50,12 +51,25 @@ func main() {
 			TitleBar:           application.MacTitleBar{HideTitle: true},
 			CollectionBehavior: application.MacWindowCollectionBehaviorFullScreenNone,
 		},
-		BackgroundColour: windowBackground(darkForTheme(prefs.Theme, app.Env.IsDarkMode())),
+		BackgroundColour: windowBackground(dark),
 		URL:              "/",
 	})
-	window.OnWindowEvent(events.Common.WindowClosing, func(_ *application.WindowEvent) { app.Quit() })
+	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		if !appQuitting.Load() {
+			window.Hide()
+			e.Cancel()
+		}
+	})
+	tray := setupSystemTray(app, dark)
+	service.tray = tray
+	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
+		tray.Hide()
+		presentMainWindow()
+	})
 	app.Event.OnApplicationEvent(events.Common.ThemeChanged, func(_ *application.ApplicationEvent) {
-		window.SetBackgroundColour(windowBackground(darkForTheme(scheduler.Status().Prefs.Theme, app.Env.IsDarkMode())))
+		nextDark := darkForTheme(scheduler.Status().Prefs.Theme, app.Env.IsDarkMode())
+		window.SetBackgroundColour(windowBackground(nextDark))
+		tray.SetDark(nextDark)
 	})
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
 		// The Dock caches bundle icons aggressively; set the icon at runtime so a
@@ -65,6 +79,9 @@ func main() {
 			icon = dockIcon(appIcon)
 		}
 		app.SetIcon(icon)
+		if status, err := service.Status(); err == nil {
+			tray.SetRunning(status.Running)
+		}
 		if version != "dev" {
 			go func() {
 				// The scheduler no-ops this when auto-check is off.

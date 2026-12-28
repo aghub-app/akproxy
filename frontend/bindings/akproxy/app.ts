@@ -68,6 +68,13 @@ export function AddTemplateSource(templateID: string, apiKey: string): $Cancella
 }
 
 /**
+ * AllSubscriptionUsage queries live session-limit windows across all saved subscription accounts.
+ */
+export function AllSubscriptionUsage(): $CancellablePromise<desktop$0.SubscriptionUsageEntry[] | null> {
+    return $Call.ByID(1236806440);
+}
+
+/**
  * ApplyUpdate restarts into a downloaded release. It does not restart the proxy.
  */
 export function ApplyUpdate(): $CancellablePromise<void> {
@@ -161,6 +168,13 @@ export function ProviderTemplates(forceRefresh: boolean): $CancellablePromise<de
 }
 
 /**
+ * QuitApp stops the proxy and terminates the application.
+ */
+export function QuitApp(): $CancellablePromise<void> {
+    return $Call.ByID(3730234565);
+}
+
+/**
  * ReauthorizeAccount renews the selected saved browser login.
  */
 export function ReauthorizeAccount(id: string): $CancellablePromise<void> {
@@ -172,6 +186,13 @@ export function ReauthorizeAccount(id: string): $CancellablePromise<void> {
  */
 export function RefreshAPISource(id: string): $CancellablePromise<desktop$0.APISource> {
     return $Call.ByID(1165812689, id);
+}
+
+/**
+ * ResizeTrayWindow adjusts the tray popover height to match its content.
+ */
+export function ResizeTrayWindow(height: number): $CancellablePromise<void> {
+    return $Call.ByID(1988567161, height);
 }
 
 /**
@@ -235,6 +256,13 @@ export function SetCLIEnabled(enabled: boolean): $CancellablePromise<desktop$0.C
  */
 export function SetPresentation(language: string, dark: boolean): $CancellablePromise<void> {
     return $Call.ByID(1410094571, language, dark);
+}
+
+/**
+ * ShowMainWindow hides the tray popover and brings the main window forward.
+ */
+export function ShowMainWindow(): $CancellablePromise<void> {
+    return $Call.ByID(3189675457);
 }
 
 /**

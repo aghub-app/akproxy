@@ -511,6 +511,11 @@ const english: Record<string, string> = {
   "列出全部可用模型": "List all available models",
   "请求示例": "Request examples",
   "OpenAI SDK 使用 {baseUrl}，Anthropic SDK 使用 {address}（不带 /v1）。": "Use {baseUrl} for OpenAI SDKs and {address} (without /v1) for Anthropic SDKs.",
+  "订阅用量": "Subscription usage",
+  "已在设置中关闭额度显示": "Quota display is turned off in Settings",
+  "尚未接入订阅": "No subscriptions connected yet",
+  "打开主窗口": "Open akproxy",
+  "退出": "Quit",
 };
 
 export function translate(source: string, locale: Locale, values?: Record<string, string | number>): string {

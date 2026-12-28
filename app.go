@@ -14,6 +14,7 @@ type App struct {
 	ctx       context.Context
 	desktop   *desktop.Runtime
 	aboutMenu *application.MenuItem
+	tray      *trayController
 }
 
 // NewApp creates the application before the window starts.
@@ -26,6 +27,11 @@ func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) 
 	service, err := desktop.NewRuntime(func(event string, data any) {
 		if event == "login:done" {
 			presentMainWindow()
+		}
+		if event == "server:status" {
+			if status, ok := data.(desktop.Status); ok {
+				a.tray.SetRunning(status.Running)
+			}
 		}
 		application.Get().Event.Emit(event, data)
 	})
@@ -88,7 +94,35 @@ func (a *App) SetPresentation(language string, dark bool) error {
 	if window, ok := application.Get().Window.GetByName("main"); ok {
 		window.SetBackgroundColour(windowBackground(dark))
 	}
+	a.tray.SetDark(dark)
 	return nil
+}
+
+// ShowMainWindow hides the tray popover and brings the main window forward.
+func (a *App) ShowMainWindow() {
+	a.tray.Hide()
+	presentMainWindow()
+}
+
+// QuitApp stops the proxy and terminates the application.
+func (a *App) QuitApp() {
+	appQuitting.Store(true)
+	if app := application.Get(); app != nil {
+		app.Quit()
+	}
+}
+
+// ResizeTrayWindow adjusts the tray popover height to match its content.
+func (a *App) ResizeTrayWindow(height int) {
+	a.tray.Resize(height)
+}
+
+// AllSubscriptionUsage queries live session-limit windows across all saved subscription accounts.
+func (a *App) AllSubscriptionUsage() ([]desktop.SubscriptionUsageEntry, error) {
+	if err := a.ready(); err != nil {
+		return nil, err
+	}
+	return a.desktop.AllSubscriptionUsage(a.ctx)
 }
 
 // Status returns the navbar button and listen address.

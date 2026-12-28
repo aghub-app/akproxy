@@ -23,6 +23,7 @@ export type {
     ServiceSettings,
     Status,
     SubscriptionAccountDetail,
+    SubscriptionUsageEntry,
     UsageExtra,
     UsageWindow
 } from "./models.js";

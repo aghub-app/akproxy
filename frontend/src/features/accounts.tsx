@@ -32,7 +32,7 @@ import { cn } from "@/lib/utils";
 import { usePresentation } from "@/presentation";
 import { playUiSound } from "@/lib/ui-sounds";
 
-const windowLabel: Record<UsageWindow["kind"], string> = {
+export const windowLabel: Record<UsageWindow["kind"], string> = {
   "5h": "5 小时",
   daily: "每日",
   weekly: "每周",
@@ -63,7 +63,7 @@ export const defaultUsageOptions: UsageOptions = {
   usageResetMode: "countdown",
 };
 
-function resetLabel(value: string, mode: string, locale: Locale) {
+export function resetLabel(value: string, mode: string, locale: Locale) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     return "";
@@ -90,7 +90,7 @@ function resetLabel(value: string, mode: string, locale: Locale) {
   return translate("{day} {time} 重置", locale, { day, time });
 }
 
-function extraLabel(extra: NonNullable<AccountUsage["extra"]>, locale: Locale) {
+export function extraLabel(extra: NonNullable<AccountUsage["extra"]>, locale: Locale) {
   if (extra.kind === "disabled") return translate("未启用", locale);
   const amount = extra.currency === "credits"
     ? translate("{amount} 积分", locale, { amount: extra.amount.toLocaleString(locale, { maximumFractionDigits: 1 }) })

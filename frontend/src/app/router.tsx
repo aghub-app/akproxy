@@ -3,11 +3,17 @@ import { RouteErrorFallback } from "@/components/error-boundary";
 import { APISourcesPanel } from "@/features/api-sources";
 import { ServicePage } from "@/features/pages";
 import { SubscriptionIndex } from "@/features/subscriptions";
+import { TrayPopover } from "@/features/tray";
 import { HomePage } from "@/features/home";
 import { subscriptions } from "@/lib/providers";
 import { AppLayout } from "@/app/shell";
 
 export const router = createHashRouter([
+  {
+    path: "/tray",
+    element: <TrayPopover />,
+    errorElement: <RouteErrorFallback />,
+  },
   {
     path: "/",
     element: <AppLayout />,

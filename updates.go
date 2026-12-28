@@ -97,7 +97,13 @@ func (a *App) SaveSidebarPins(ids []string) (UpdatePrefsStatus, error) {
 
 // SaveUpdatePrefs applies the 关于 tab's update preferences immediately.
 func (a *App) SaveUpdatePrefs(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
-	return scheduler.Save(in)
+	saved, err := scheduler.Save(in)
+	if err == nil {
+		if app := application.Get(); app != nil {
+			app.Event.Emit("updates:prefs", saved)
+		}
+	}
+	return saved, err
 }
 
 // DownloadPendingUpdate downloads the release found by a find-only automatic

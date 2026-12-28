@@ -75,6 +75,13 @@ export type AccountUsage = {
   error: string;
 };
 
+export type SubscriptionUsageEntry = {
+  service: string;
+  name: string;
+  label: string;
+  usage: AccountUsage;
+};
+
 export type Status = {
   running: boolean;
   action: "start" | "stop" | "restart";
@@ -127,6 +134,11 @@ export const api = {
   },
   subscriptionAccountDetail: (page: string, id: string) => app.SubscriptionAccountDetail(page, id),
   accountUsage: async (page: string) => (await app.AccountUsage(page)) ?? [],
+  allSubscriptionUsage: async (): Promise<SubscriptionUsageEntry[]> =>
+    (await app.AllSubscriptionUsage()) ?? [],
+  showMainWindow: () => app.ShowMainWindow(),
+  quitApp: () => app.QuitApp(),
+  resizeTrayWindow: (height: number) => app.ResizeTrayWindow(height),
   deleteAccount: (id: string) => app.DeleteAccount(id),
   apiSources: async () => {
     const rows = await app.APISources("all");
