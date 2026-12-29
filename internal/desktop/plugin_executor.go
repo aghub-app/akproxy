@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 
 	"akproxy/internal/plugins"
 	auth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -39,17 +41,30 @@ func (e *pluginExecutor) HttpRequest(context.Context, *auth.Auth, *http.Request)
 
 func (e *pluginExecutor) send(ctx context.Context, req executor.Request, opts executor.Options, stream bool) ([]byte, io.ReadCloser, error) {
 	snap := e.backend.Snapshot()
+	var info plugins.RequestInfo
 	if p := pluginContext(ctx); p != nil {
 		snap = p.snap
+		info = p.info
 	}
 	p, ok := snap.Provider(e.provider)
-	if !ok || !p.SignedIn {
+	// CPA can still be reconciling an older route when login publishes.
+	// Do not send the old model using credentials from the new snapshot.
+	if !ok || !p.SignedIn || !providerModel(p.Models, req.Model) {
 		return nil, nil, plugins.Unavailable
 	}
 	b := tr.TranslateRequest(opts.SourceFormat, tr.FormatOpenAI, req.Model, req.Payload, stream)
-	body, err := p.Execute(ctx, b)
+	body, err := p.ExecuteWithInfo(ctx, b, info)
 	return b, body, err
 }
+func providerModel(models []string, model string) bool {
+	if slices.Contains(models, model) {
+		return true
+	}
+	// CPA preserves a requested reasoning suffix on the routed model.
+	i := strings.LastIndexByte(model, '(')
+	return i > 0 && strings.HasSuffix(model, ")") && slices.Contains(models, model[:i])
+}
+
 func (e *pluginExecutor) Execute(ctx context.Context, _ *auth.Auth, req executor.Request, opts executor.Options) (executor.Response, error) {
 	b, body, err := e.send(ctx, req, opts, false)
 	if err != nil {

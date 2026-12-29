@@ -30,6 +30,7 @@ type Provider struct {
 	credential json.RawMessage
 	renewal    *renewal
 	due        int64
+	login      uint64
 }
 
 func (p Provider) open(ctx context.Context) (*session, error) {
@@ -43,13 +44,32 @@ func (p Provider) open(ctx context.Context) (*session, error) {
 	}
 	return s, nil
 }
+func (e *entry) invalidateLogin(id string) {
+	e.logins = maps.Clone(e.logins)
+	if e.logins == nil {
+		e.logins = make(map[string]uint64)
+	}
+	e.logins[id]++
+	e.Models = maps.Clone(e.Models)
+	delete(e.Models, id)
+}
+
 func (p Provider) save(ctx context.Context, r *session, models []string) error {
+	return p.commit(ctx, r, models, false)
+}
+func (p Provider) commit(ctx context.Context, r *session, models []string, newLogin bool) error {
+	if newLogin && r.changed == nil {
+		return Invalid
+	}
 	if r.changed == nil && models == nil {
 		return nil
 	}
 	return p.s.change(ctx, p.Package, "credentials", func(_ *state, e *entry) error {
-		if p.s.loaded[p.Package] != p.v || !bytes.Equal(p.credential, e.Credentials[p.ID]) {
+		if p.s.loaded[p.Package] != p.v || e.logins[p.ID] != p.login || !bytes.Equal(p.credential, e.Credentials[p.ID]) {
 			return Conflict
+		}
+		if newLogin {
+			e.invalidateLogin(p.ID)
 		}
 		if r.changed != nil {
 			if len(r.changed) > 1<<20 {
@@ -75,8 +95,7 @@ func (s *Service) Forget(ctx context.Context, name, id string) error {
 	return s.change(ctx, name, "forget", func(_ *state, e *entry) error {
 		e.Credentials = maps.Clone(e.Credentials)
 		delete(e.Credentials, id)
-		e.Models = maps.Clone(e.Models)
-		delete(e.Models, id)
+		e.invalidateLogin(id)
 		return nil
 	})
 }
@@ -98,7 +117,7 @@ func (p Provider) Login(parent context.Context, method int, key string, inputs m
 	err = r.call(ctx, object{"op": "login", "method": method, "key": key, "inputs": inputs}, &a)
 	if err != nil || r.changed != nil {
 		if err == nil {
-			err = p.save(ctx, r, nil)
+			err = p.commit(ctx, r, nil, true)
 		}
 		release()
 		return a, nil, err
@@ -111,7 +130,7 @@ func (p Provider) Login(parent context.Context, method int, key string, inputs m
 			defer release()
 			err = r.call(ctx, object{"op": "callback", "code": code}, nil)
 			if err == nil {
-				err = p.save(ctx, r, nil)
+				err = p.commit(ctx, r, nil, true)
 			}
 		})
 		return Authorization{}, err
@@ -131,7 +150,10 @@ func (p Provider) Discover(ctx context.Context) ([]string, error) {
 	if err = r.call(ctx, object{"op": "models"}, &models); err != nil {
 		return nil, err
 	}
-	return models, p.save(ctx, r, models)
+	if err = p.save(ctx, r, models); err != nil {
+		return nil, err
+	}
+	return models, nil
 }
 
 // A renewal belongs to an immutable credential, so only requests for that
@@ -241,7 +263,23 @@ type HTTPError int
 
 func (e HTTPError) Error() string   { return "plugin upstream request failed" }
 func (e HTTPError) StatusCode() int { return int(e) }
+
+// RequestInfo contains the only inbound client context visible to a provider.
+// No request headers or CPA authentication state cross the boundary.
+type RequestInfo struct {
+	Caller    *Caller `json:"caller,omitempty"`
+	SessionID string  `json:"sessionID,omitempty"`
+}
+type Caller struct {
+	Agent string   `json:"agent"`
+	Name  string   `json:"name"`
+	Via   []string `json:"via"`
+}
+
 func (p Provider) Execute(ctx context.Context, body []byte) (io.ReadCloser, error) {
+	return p.ExecuteWithInfo(ctx, body, RequestInfo{})
+}
+func (p Provider) ExecuteWithInfo(ctx context.Context, body []byte, info RequestInfo) (io.ReadCloser, error) {
 	if err := p.renew(ctx, false); err != nil {
 		return nil, err
 	}
@@ -250,7 +288,7 @@ func (p Provider) Execute(ctx context.Context, body []byte) (io.ReadCloser, erro
 		return nil, err
 	}
 	var response struct{ Status int }
-	err = r.call(ctx, object{"op": "execute", "data": json.RawMessage(body)}, &response)
+	err = r.call(ctx, object{"op": "execute", "data": json.RawMessage(body), "info": info}, &response)
 	if err == nil {
 		err = p.save(ctx, r, nil)
 	}

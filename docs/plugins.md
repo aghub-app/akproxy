@@ -94,3 +94,10 @@ docker build --target plugins -t akproxy-local:plugins .
 ```
 
 引擎目前是可选组件。手动分发需配套交付，桌面常规更新不会单独安装或升级它。通用 macOS 包应对两个目标分别编译，再用 lipo 合并两个 dylib，放入 Frameworks 后逐层签名、公证。CI 原生矩阵验证编译与加载，不代签名。
+
+## 登录与请求上下文
+
+- 每次成功 Login（含完成回调）后重新取快照，调用 Discover 取得该登录的动态模型。更换代码、配置或授权主机后同样需要重新发现。期间仅有静态模型可用。RefreshAuth 不清除动态模型。
+- 无 authorize 时仅保存已声明的 API 问题答案，忽略与主密钥相同的值。需要另外输入 Cookie 的插件会在私有登录文件中保留该值。有 authorize 时仅自动保留 select 回答，插件返回的 metadata 优先。不要把登录输入当作公开选项。
+- 对已认证的请求按已知客户端产品名设置 ctx.agent 与 ctx.caller。未知客户端不传 caller，不按请求路径猜测 Codex。仅识别本地客户端类型，不信任转发链或自报来源。调用方标识可伪造，不能作为权限依据。
+- 每次执行只调用当前提供商的 chat.headers，给出 model、provider.info、provider.options、message、agent 和可得的 caller 与 sessionID。仅提取明确会话标识，最长 128 字符。未提供时用空串。不向插件复制入站头或代理密钥。普通与自定义 fetch 均在加载器之后应用该钩子的输出，宿主出站限制仍生效。和 Magpie 的全局钩子不同，其他包不能观察本次调用。

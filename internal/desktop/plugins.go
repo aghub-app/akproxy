@@ -127,6 +127,7 @@ func (r *pluginRoutes) sync() {
 }
 
 type pluginRequest struct {
+	info plugins.RequestInfo
 	snap *plugins.Snapshot
 	run  *plugins.Run
 }
