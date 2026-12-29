@@ -29,6 +29,7 @@ for (const [, name, duration] of html.matchAll(/animation:(enter|back|fade) (\d+
 }
 assert.doesNotMatch(html, /(?:href|src)="https?:/);
 for (const [file, source] of [
+  ["brand", "@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2"],
   ["mono", "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2"],
   ["inter", "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"],
 ]) {
