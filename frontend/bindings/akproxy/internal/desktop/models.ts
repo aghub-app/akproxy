@@ -208,6 +208,7 @@ export enum ErrorCode {
  */
 export interface HomeSnapshot {
     "publicUrl"?: string;
+    "cliCommand": string;
     "hasCredentials": boolean;
     "clientKeys": string[] | null;
     "clientKeyEntries": ClientKeyEntry[] | null;

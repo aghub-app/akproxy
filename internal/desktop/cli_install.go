@@ -15,7 +15,6 @@ import (
 const (
 	cliPathBegin = "# akproxy cli"
 	cliPathEnd   = "# end akproxy cli"
-	cliMarker    = ".akproxy-cli"
 )
 
 var cliInstall struct {
@@ -91,7 +90,7 @@ func BundledCLI() (string, error) {
 }
 
 func cliCommandPath(home string) string {
-	name := "akproxy"
+	name := appDirName
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
@@ -99,7 +98,7 @@ func cliCommandPath(home string) string {
 }
 
 func cliMarkerPath(home string) string {
-	return filepath.Join(home, ".local", "bin", cliMarker)
+	return filepath.Join(home, ".local", "bin", "."+appDirName+"-cli")
 }
 
 func installedCLIVersion(path string) string {

@@ -64,10 +64,10 @@ function resolveConnectTab(raw: string | null, fallback: ConnectTab = "cli"): Co
 }
 
 const cliTools = [
-  { id: "claude", label: "Claude Code", command: "akproxy claude", icon: ClaudeColor },
-  { id: "codex", label: "Codex", command: "akproxy codex", icon: CodexColor },
-  { id: "opencode", label: "OpenCode", command: "akproxy opencode", icon: OpenCodeMono },
-  { id: "pi", label: "Pi", command: "akproxy pi", icon: PiMono },
+  { id: "claude", label: "Claude Code", icon: ClaudeColor },
+  { id: "codex", label: "Codex", icon: CodexColor },
+  { id: "opencode", label: "OpenCode", icon: OpenCodeMono },
+  { id: "pi", label: "Pi", icon: PiMono },
 ] as const;
 
 const apiExampleTabs = [
@@ -294,6 +294,7 @@ export const HomePage: FC = () => {
   const realKey = clientKey || "<API_KEY>";
 
   const model = available[0] ?? "<MODEL_ID>";
+  const cliCommand = data.cliCommand || "akproxy";
   const installedAgentSet = !isServer && data.installedAgents ? new Set(data.installedAgents) : null;
   const installedCliTools = installedAgentSet
     ? cliTools.filter((item) => installedAgentSet.has(item.id))
@@ -411,6 +412,7 @@ export const HomePage: FC = () => {
                     aria-label={t("启动命令")}
                   >
                     {displayedCliTools.map((item) => {
+                      const command = `${cliCommand} ${item.id}`;
                       const Icon = item.icon;
                       const copied = copiedToolId === item.id;
                       return (
@@ -422,7 +424,7 @@ export const HomePage: FC = () => {
                           data-copied={copied || undefined}
                           className="cli-cmd-cell focus-outline"
                           onClick={() => {
-                            void copyWithFeedback(item.command, t("已复制命令")).then((ok) => {
+                            void copyWithFeedback(command, t("已复制命令")).then((ok) => {
                               if (!ok) return;
                               setCopiedToolId(item.id);
                               if (toolCopyTimer.current !== null) window.clearTimeout(toolCopyTimer.current);
@@ -443,7 +445,7 @@ export const HomePage: FC = () => {
                             </span>
                             <span className="cli-cmd-line">
                               <span aria-hidden className="cli-prompt">$</span>
-                              <code className="sh-code code-value truncate" dangerouslySetInnerHTML={{ __html: highlightCommand(item.command) }} />
+                              <code className="sh-code code-value truncate" dangerouslySetInnerHTML={{ __html: highlightCommand(command) }} />
                             </span>
                           </span>
                         </button>
@@ -491,7 +493,7 @@ export const HomePage: FC = () => {
                   data-copied={copiedToolId === "model" || undefined}
                   className="cli-cmd-cell focus-outline"
                   onClick={() => {
-                    void copyWithFeedback("akproxy model", t("已复制命令")).then((ok) => {
+                    void copyWithFeedback(`${cliCommand} model`, t("已复制命令")).then((ok) => {
                       if (!ok) return;
                       setCopiedToolId("model");
                       if (toolCopyTimer.current !== null) window.clearTimeout(toolCopyTimer.current);
@@ -512,7 +514,7 @@ export const HomePage: FC = () => {
                     </span>
                     <span className="cli-cmd-line">
                       <span aria-hidden className="cli-prompt">$</span>
-                      <code className="sh-code code-value truncate" dangerouslySetInnerHTML={{ __html: highlightCommand("akproxy model") }} />
+                      <code className="sh-code code-value truncate" dangerouslySetInnerHTML={{ __html: highlightCommand(`${cliCommand} model`) }} />
                     </span>
                   </span>
                 </button>
@@ -523,7 +525,7 @@ export const HomePage: FC = () => {
                   data-copied={copiedToolId === "usage" || undefined}
                   className="cli-cmd-cell focus-outline"
                   onClick={() => {
-                    void copyWithFeedback("akproxy usage", t("已复制命令")).then((ok) => {
+                    void copyWithFeedback(`${cliCommand} usage`, t("已复制命令")).then((ok) => {
                       if (!ok) return;
                       setCopiedToolId("usage");
                       if (toolCopyTimer.current !== null) window.clearTimeout(toolCopyTimer.current);
@@ -544,7 +546,7 @@ export const HomePage: FC = () => {
                     </span>
                     <span className="cli-cmd-line">
                       <span aria-hidden className="cli-prompt">$</span>
-                      <code className="sh-code code-value truncate" dangerouslySetInnerHTML={{ __html: highlightCommand("akproxy usage") }} />
+                      <code className="sh-code code-value truncate" dangerouslySetInnerHTML={{ __html: highlightCommand(`${cliCommand} usage`) }} />
                     </span>
                   </span>
                 </button>

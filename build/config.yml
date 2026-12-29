@@ -10,9 +10,9 @@ dev_mode:
     watched_extension: ['*.go']
     git_ignore: true
   executes:
-    - cmd: wails3 task build DEV=true
+    - cmd: wails3 task build DEV=true VERSION=dev
       type: blocking
     - cmd: pnpm --dir frontend run dev
       type: background
-    - cmd: wails3 task run
+    - cmd: wails3 task run VERSION=dev
       type: primary

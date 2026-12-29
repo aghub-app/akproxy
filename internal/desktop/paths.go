@@ -9,7 +9,18 @@ import (
 	"time"
 )
 
-const appDirName = "akproxy"
+// The macOS build task sets this once at link time for the desktop and
+// its companion CLI. Release builds and the server keep their existing name.
+var appDirName = "akproxy"
+
+func AppName() string { return appDirName }
+
+func initialPort() int {
+	if appDirName == "akproxy-dev" {
+		return 18317
+	}
+	return defaultPort
+}
 
 // Paths are the app-owned config and account locations.
 type Paths struct {
@@ -71,7 +82,7 @@ func defaultConfig(authDir, clientKey string) string {
 func initialConfig(authDir, clientKey, host string) string {
 	return fmt.Sprintf(`# akproxy 自己的配置。账号目录由应用固定，不要改到别处。
 host: %q
-port: 8317
+port: %d
 auth-dir: %q
 api-keys:
   - %q
@@ -85,5 +96,5 @@ remote-management:
   secret-key: ""
   disable-control-panel: true
 ws-auth: true
-`, host, authDir, clientKey)
+`, host, initialPort(), authDir, clientKey)
 }

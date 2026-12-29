@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"akproxy/internal/desktop"
 )
 
-var errNoModel = errors.New("还没有选择模型，请先运行 akproxy model")
+var errNoModel = errors.New("还没有选择模型，请先运行 " + desktop.AppName() + " model")
 
 func requireApp(configPath string) error {
 	if _, err := os.Stat(configPath); err != nil {
