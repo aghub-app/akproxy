@@ -54,4 +54,5 @@ test("model detection and API source parsing errors are localized", () => {
   assert.equal(localizeErrorMessage("models.dev 地址无效: parse error", "en"), "Invalid models.dev address: parse error");
   assert.equal(localizeErrorMessage("models.dev 响应过大", "en"), "models.dev response is too large");
   assert.equal(localizeErrorMessage("models.dev 响应中缺少可用目录数据", "en"), "models.dev response is missing usable catalog data");
+  assert.equal(localizeErrorMessage("响应过大", "en"), "Response is too large");
 });

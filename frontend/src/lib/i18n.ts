@@ -601,6 +601,7 @@ const english: Record<string, string> = {
   "models.dev 地址无效": "Invalid models.dev address",
   "models.dev 响应过大": "models.dev response is too large",
   "models.dev 响应中缺少可用目录数据": "models.dev response is missing usable catalog data",
+  "响应过大": "Response is too large",
 };
 
 export function translate(source: string, locale: Locale, values?: Record<string, string | number>): string {
