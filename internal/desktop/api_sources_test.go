@@ -22,7 +22,7 @@ func newTestRuntimeWithCatalog(t *testing.T, catalogSrv *httptest.Server) *Runti
 	if err := Ensure(paths); err != nil {
 		t.Fatalf("Ensure failed: %v", err)
 	}
-	cat := NewModelsCatalog(filepath.Join(root, modelsCatalogCacheFilename))
+	cat := paths.newModelsCatalog(filepath.Join(root, modelsCatalogCacheFilename))
 	if catalogSrv != nil {
 		cat.sourceURL = catalogSrv.URL
 		cat.client = catalogSrv.Client()

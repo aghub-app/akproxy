@@ -17,7 +17,6 @@ import {
 import { windowPace } from "@/features/usage-pace";
 import { api, type Status, type SubscriptionUsageEntry } from "@/lib/desktop";
 import { formatAppError } from "@/lib/errors";
-import { localizeErrorMessage } from "@/lib/i18n";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
 import { subscriptions, usesKey } from "@/lib/providers";
 import { playUiSound } from "@/lib/ui-sounds";
@@ -253,12 +252,12 @@ export const TrayPopover: FC = () => {
                     </div>
 
                     <div className="tray-windows">
-                      {entry.usage.error ? (
+                      {entry.usage.errorDetail || entry.usage.error ? (
                         <p className="caption soft">
-                          {localizeErrorMessage(entry.usage.error, locale)}
+                          {formatAppError(entry.usage.errorDetail ?? entry.usage.error, locale).title}
                         </p>
                       ) : null}
-                      {!entry.usage.error && windows.length === 0 ? (
+                      {!entry.usage.errorDetail && !entry.usage.error && windows.length === 0 ? (
                         <p className="caption soft">
                           {entry.usage.plan === "免费版"
                             ? t("没有 5 小时和每周额度。")

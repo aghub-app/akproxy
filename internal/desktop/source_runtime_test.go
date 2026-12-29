@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -187,7 +188,8 @@ func TestSourceRuntime(t *testing.T) {
 	done := r.done
 	effective := r.effectivePath
 	for path, mode := range map[string]os.FileMode{effective: 0600, filepath.Dir(effective): 0700} {
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != mode {
+		info, err := os.Stat(path)
+		if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != mode) {
 			t.Fatalf("private mode %o: %v", mode, err)
 		}
 	}

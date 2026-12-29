@@ -1,32 +1,29 @@
+//go:build !server
+
 package main
 
 import (
-	"bytes"
-	"image/png"
+	"math"
 	"testing"
 )
 
 func TestTrayIconWithAlpha(t *testing.T) {
-	orig, err := png.Decode(bytes.NewReader(trayIcon))
-	if err != nil {
-		t.Fatalf("decode embedded trayicon.png: %v", err)
-	}
-	dimmedBytes := trayIconWithAlpha(trayIcon, trayStoppedAlpha)
-	dimmed, err := png.Decode(bytes.NewReader(dimmedBytes))
-	if err != nil {
-		t.Fatalf("decode dimmed tray icon: %v", err)
-	}
-	if orig.Bounds() != dimmed.Bounds() {
-		t.Fatalf("bounds changed: got %v want %v", dimmed.Bounds(), orig.Bounds())
+	origImg := decodePNG(t, trayIcon)
+	dimmedImg := decodePNG(t, trayIconWithAlpha(trayIcon, trayStoppedAlpha))
+	if origImg.Bounds() != dimmedImg.Bounds() {
+		t.Fatalf("bounds changed: got %v want %v", dimmedImg.Bounds(), origImg.Bounds())
 	}
 
-	origImg := toNRGBA(orig)
-	dimmedImg := toNRGBA(dimmed)
 	sawOpaque := false
 	sawTransparent := false
 	for y := origImg.Bounds().Min.Y; y < origImg.Bounds().Max.Y; y++ {
 		for x := origImg.Bounds().Min.X; x < origImg.Bounds().Max.X; x++ {
-			a := origImg.NRGBAAt(x, y).A
+			want := origImg.NRGBAAt(x, y)
+			a := want.A
+			want.A = uint8(math.Round(float64(a) * trayStoppedAlpha))
+			if got := dimmedImg.NRGBAAt(x, y); got != want {
+				t.Fatalf("dimmed pixel (%d,%d) = %v, want %v", x, y, got, want)
+			}
 			da := dimmedImg.NRGBAAt(x, y).A
 			if a == 0 {
 				sawTransparent = true
@@ -73,6 +70,23 @@ func TestClampTrayHeight(t *testing.T) {
 	for _, tc := range cases {
 		if got := clampTrayHeight(tc.in); got != tc.want {
 			t.Errorf("clampTrayHeight(%d) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestDarkForTheme(t *testing.T) {
+	for _, test := range []struct {
+		theme      string
+		systemDark bool
+		want       bool
+	}{
+		{"system", true, true},
+		{"system", false, false},
+		{"light", true, false},
+		{"dark", false, true},
+	} {
+		if got := darkForTheme(test.theme, test.systemDark); got != test.want {
+			t.Errorf("darkForTheme(%q, %t) = %t, want %t", test.theme, test.systemDark, got, test.want)
 		}
 	}
 }

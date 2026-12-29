@@ -5,7 +5,7 @@ import PiMono from "@lobehub/icons/es/Pi/components/Mono";
 import { Code, Copy, Cpu, Eye, EyeOff, Gauge, Plug, Terminal } from "kubai-icons-react/duotone";
 import { ArrowUpRight, Check } from "kubai-icons-react/line";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Browser, Clipboard } from "@wailsio/runtime";
+import { copyText, openExternalURL, isServer } from "@/lib/runtime";
 import { motion } from "motion/react";
 import { type FC, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -84,9 +84,9 @@ function isApiExampleTabId(value: unknown): value is ApiExampleTabId {
   return apiExampleTabs.some((item) => item.id === value);
 }
 
-async function copyText(value: string, title: string): Promise<boolean> {
+async function copyWithFeedback(value: string, title: string): Promise<boolean> {
   try {
-    await Clipboard.SetText(value);
+    await copyText(value);
     playUiSound("copy");
     addSilentToast({ title, type: "success" });
     return true;
@@ -109,7 +109,7 @@ const CopyButton: FC<{
     if (timer.current !== null) window.clearTimeout(timer.current);
   }, []);
   const handleCopy = async () => {
-    const ok = await copyText(value, toastTitle);
+    const ok = await copyWithFeedback(value, toastTitle);
     if (!ok) return;
     setCopied(true);
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -137,7 +137,7 @@ export const HomePage: FC = () => {
   const client = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [savedTab, setSavedTab] = useState<ConnectTab>(() =>
-    readStored(storageKeys.connectTab, isConnectTab, "cli"),
+    readStored(storageKeys.connectTab, isConnectTab, isServer ? "api" : "cli"),
   );
   const urlTab = searchParams.get("tab");
   const connectTab = resolveConnectTab(urlTab, savedTab);
@@ -255,7 +255,12 @@ export const HomePage: FC = () => {
     );
   }
 
-  const address = data.status.address.replace(/\/$/, "");
+  let address = data.status.address.replace(/\/$/, "");
+  if (isServer && address && data.status.allInterfaces) {
+    const proxy = new URL(address);
+    proxy.hostname = window.location.hostname;
+    address = proxy.origin;
+  }
   const baseUrl = address ? `${address}/v1` : "";
   const docsUrl = address ? `${address}/docs` : "";
   const clientKeyEntries = (data.clientKeyEntries && data.clientKeyEntries.length > 0)
@@ -269,7 +274,7 @@ export const HomePage: FC = () => {
   const realKey = clientKey || "<API_KEY>";
 
   const model = available[0] ?? "<MODEL_ID>";
-  const installedAgentSet = data.installedAgents ? new Set(data.installedAgents) : null;
+  const installedAgentSet = !isServer && data.installedAgents ? new Set(data.installedAgents) : null;
   const installedCliTools = installedAgentSet
     ? cliTools.filter((item) => installedAgentSet.has(item.id))
     : [...cliTools];
@@ -361,7 +366,7 @@ export const HomePage: FC = () => {
             <div className="doc-section-intro">
               <h2 id="doc-cli-title" className="card-title">{t("用 Coding Agent 启动")}</h2>
               <p className="caption soft">
-                {t("仅对当次启动生效，不改动原有配置，并自动载入全部可用模型。")}
+                {t(isServer ? "仅供命令参考。请在客户端安装并配置 akproxy CLI。" : "仅对当次启动生效，不改动原有配置，并自动载入全部可用模型。")}
               </p>
             </div>
 
@@ -397,7 +402,7 @@ export const HomePage: FC = () => {
                           data-copied={copied || undefined}
                           className="cli-cmd-cell focus-outline"
                           onClick={() => {
-                            void copyText(item.command, t("已复制命令")).then((ok) => {
+                            void copyWithFeedback(item.command, t("已复制命令")).then((ok) => {
                               if (!ok) return;
                               setCopiedToolId(item.id);
                               if (toolCopyTimer.current !== null) window.clearTimeout(toolCopyTimer.current);
@@ -466,7 +471,7 @@ export const HomePage: FC = () => {
                   data-copied={copiedToolId === "model" || undefined}
                   className="cli-cmd-cell focus-outline"
                   onClick={() => {
-                    void copyText("akproxy model", t("已复制命令")).then((ok) => {
+                    void copyWithFeedback("akproxy model", t("已复制命令")).then((ok) => {
                       if (!ok) return;
                       setCopiedToolId("model");
                       if (toolCopyTimer.current !== null) window.clearTimeout(toolCopyTimer.current);
@@ -498,7 +503,7 @@ export const HomePage: FC = () => {
                   data-copied={copiedToolId === "usage" || undefined}
                   className="cli-cmd-cell focus-outline"
                   onClick={() => {
-                    void copyText("akproxy usage", t("已复制命令")).then((ok) => {
+                    void copyWithFeedback("akproxy usage", t("已复制命令")).then((ok) => {
                       if (!ok) return;
                       setCopiedToolId("usage");
                       if (toolCopyTimer.current !== null) window.clearTimeout(toolCopyTimer.current);
@@ -582,7 +587,7 @@ export const HomePage: FC = () => {
                 disabled={!docsUrl}
                 onClick={() => {
                   if (!docsUrl) return;
-                  void Browser.OpenURL(docsUrl).catch((error: unknown) =>
+                  void openExternalURL(docsUrl).catch((error: unknown) =>
                     notifyAppError(error, { client, locale }),
                   );
                 }}

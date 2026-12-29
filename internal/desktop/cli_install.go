@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,21 +18,23 @@ const (
 )
 
 var cliInstall struct {
-	mu    sync.Mutex
-	error string
+	mu     sync.Mutex
+	error  string
+	detail *AppError
 }
 
 // CLIStatus reports whether the CLI is enabled and the latest install failure.
 type CLIStatus struct {
-	Enabled bool   `json:"enabled"`
-	Error   string `json:"error"`
+	Enabled     bool      `json:"enabled"`
+	Error       string    `json:"error"`
+	ErrorDetail *AppError `json:"errorDetail,omitempty"`
 }
 
 // CurrentCLIStatus returns the last install or removal error for this process.
 func CurrentCLIStatus(enabled bool) CLIStatus {
 	cliInstall.mu.Lock()
 	defer cliInstall.mu.Unlock()
-	return CLIStatus{Enabled: enabled, Error: cliInstall.error}
+	return CLIStatus{Enabled: enabled, Error: cliInstall.error, ErrorDetail: cliInstall.detail}
 }
 
 // RememberCLIError records the startup installation result for the renderer.
@@ -42,9 +43,11 @@ func RememberCLIError(err error) {
 	defer cliInstall.mu.Unlock()
 	if err == nil {
 		cliInstall.error = ""
+		cliInstall.detail = nil
 		return
 	}
 	cliInstall.error = err.Error()
+	cliInstall.detail = ClassifyError(err)
 }
 
 // ApplyCLIInstall puts the bundled CLI on the user PATH, or removes it.
@@ -53,7 +56,7 @@ func RememberCLIError(err error) {
 func ApplyCLIInstall(enabled bool, version string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("找不到用户目录: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "找不到用户目录", "", map[string]string{"reason": "home"}, err)
 	}
 	bundled := ""
 	if enabled {
@@ -69,7 +72,7 @@ func ApplyCLIInstall(enabled bool, version string) error {
 func BundledCLI() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("找不到随附的命令行程序: %w", err)
+		return "", WrapAppError(ErrCodeCLIInstallFailed, "找不到随附的命令行程序", "", map[string]string{"reason": "missing_cli"}, err)
 	}
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
@@ -81,7 +84,7 @@ func BundledCLI() (string, error) {
 	candidate := filepath.Join(filepath.Dir(exe), name)
 	info, err := os.Stat(candidate)
 	if err != nil || info.IsDir() {
-		return "", fmt.Errorf("找不到随附的命令行程序")
+		return "", NewAppError(ErrCodeCLIInstallFailed, "找不到随附的命令行程序", "", map[string]string{"reason": "missing_cli"})
 	}
 	return candidate, nil
 }
@@ -118,7 +121,7 @@ func syncCLIInstall(home, bundled string, enabled bool, version string) error {
 			return err
 		}
 		if err := os.WriteFile(cliMarkerPath(home), []byte(dest+"\n"), 0o644); err != nil {
-			return fmt.Errorf("无法安装 akproxy 命令: %w", err)
+			return WrapAppError(ErrCodeCLIInstallFailed, "无法安装 akproxy 命令", "", map[string]string{"reason": "install"}, err)
 		}
 		if err := ensureUserPath(home); err != nil {
 			return err
@@ -138,17 +141,17 @@ func removeInstalledCLI(home string) error {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		return fmt.Errorf("无法移除 akproxy 命令: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"}, err)
 	}
 	dest := strings.TrimSpace(string(body))
 	if dest != cliCommandPath(home) {
-		return fmt.Errorf("无法移除 akproxy 命令")
+		return NewAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"})
 	}
 	if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("无法移除 akproxy 命令: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"}, err)
 	}
 	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("无法移除 akproxy 命令: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"}, err)
 	}
 	return nil
 }
@@ -191,7 +194,7 @@ func ensureShellPath(home string) error {
 	for _, path := range shellStartupFiles(home) {
 		body, err := os.ReadFile(path)
 		if err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("无法写入终端 PATH: %w", err)
+			return WrapAppError(ErrCodeCLIInstallFailed, "无法写入终端 PATH", "", map[string]string{"reason": "path"}, err)
 		}
 		text := string(body)
 		if strings.Contains(text, cliPathBegin) {
@@ -202,7 +205,7 @@ func ensureShellPath(home string) error {
 			next += "\n"
 		}
 		if err := os.WriteFile(path, []byte(next+block), 0o644); err != nil {
-			return fmt.Errorf("无法写入终端 PATH: %w", err)
+			return WrapAppError(ErrCodeCLIInstallFailed, "无法写入终端 PATH", "", map[string]string{"reason": "path"}, err)
 		}
 	}
 	return nil
@@ -215,7 +218,7 @@ func removeShellPath(home string) error {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return fmt.Errorf("无法写入终端 PATH: %w", err)
+			return WrapAppError(ErrCodeCLIInstallFailed, "无法写入终端 PATH", "", map[string]string{"reason": "path"}, err)
 		}
 		next := stripCLIBlock(string(body))
 		if next == string(body) {
@@ -223,12 +226,12 @@ func removeShellPath(home string) error {
 		}
 		if strings.TrimSpace(next) == "" {
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("无法写入终端 PATH: %w", err)
+				return WrapAppError(ErrCodeCLIInstallFailed, "无法写入终端 PATH", "", map[string]string{"reason": "path"}, err)
 			}
 			continue
 		}
 		if err := os.WriteFile(path, []byte(next), 0o644); err != nil {
-			return fmt.Errorf("无法写入终端 PATH: %w", err)
+			return WrapAppError(ErrCodeCLIInstallFailed, "无法写入终端 PATH", "", map[string]string{"reason": "path"}, err)
 		}
 	}
 	return nil

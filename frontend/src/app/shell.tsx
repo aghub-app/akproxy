@@ -1,3 +1,4 @@
+import { isServer } from "@/lib/runtime";
 import { DirectoryContext, useDirectory, useDirectoryState } from "./directory";
 import { Cube, Play, Plug, RotateCw, Settings, Stop, UserRound } from "kubai-icons-react/duotone";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -6,7 +7,7 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { Events } from "@wailsio/runtime";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { UpdateDialog } from "@/features/update-dialog";
+import { UpdateCenter } from "@/features/updates";
 import appIcon from "@/assets/images/appicon.png";
 import { api, type Status } from "@/lib/desktop";
 import { fixActionLabel, notifyAppError, runErrorFix } from "@/lib/error-toast";
@@ -93,7 +94,11 @@ function TopNav() {
   );
 }
 
-export const AppLayout: FC = () => {
+export const AppLayout: FC = () => (
+  <UpdateCenter><MainWindow /></UpdateCenter>
+);
+
+function MainWindow() {
   const { t, locale } = usePresentation();
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -109,15 +114,15 @@ export const AppLayout: FC = () => {
     [navigate],
   );
   useEffect(() => {
-    if (cliInstallToastShown) {
+    if (isServer || cliInstallToastShown) {
       return;
     }
     cliInstallToastShown = true;
     void api.cliStatus().then((status) => {
-      if (!status.error) {
+      if (!status.errorDetail && !status.error) {
         return;
       }
-      notifyAppError(status.error, { client, locale });
+      notifyAppError(status.errorDetail ?? status.error, { client, locale });
     }).catch(() => undefined);
   }, [client, locale]);
   const status = useQuery({
@@ -233,8 +238,7 @@ export const AppLayout: FC = () => {
             </div>
           </ScrollArea>
         </main>
-        <UpdateDialog />
       </div>
     </DirectoryContext.Provider>
   );
-};
+}

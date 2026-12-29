@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
+
+	"akproxy/internal/desktop"
 )
 
 var start = startProcess
@@ -51,32 +51,8 @@ func mergeEnv(base []string, launch Launch) []string {
 }
 
 func findBinary(name string) (string, error) {
-	file := name
-	if runtime.GOOS == "windows" {
-		file += ".exe"
-	}
-	if path, err := exec.LookPath(file); err == nil {
+	if path, ok := desktop.FindBinary(name); ok {
 		return path, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("找不到 %s", name)
-	}
-	var candidates []string
-	switch name {
-	case "claude":
-		candidates = []string{
-			filepath.Join(home, ".local", "bin", file),
-			filepath.Join(home, ".claude", "local", file),
-		}
-	case "opencode":
-		candidates = []string{filepath.Join(home, ".opencode", "bin", file)}
-	}
-	for _, candidate := range candidates {
-		info, err := os.Stat(candidate)
-		if err == nil && !info.IsDir() {
-			return candidate, nil
-		}
 	}
 	return "", fmt.Errorf("找不到 %s", name)
 }

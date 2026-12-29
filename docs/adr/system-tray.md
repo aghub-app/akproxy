@@ -8,11 +8,12 @@
 
 1. **采用 Wails v3 `SystemTray` + 附着无边框 WebView 窗口（`AttachWindow`）**：
    - 在 `main.go` 创建第二个隐藏的无边框、不可缩放窗口（`name: "tray"`，`URL: "/#/tray"`，`Width: 328`，`HideOnFocusLost: true`，`HideOnEscape: true`，`BackgroundTypeTransparent` + `MacBackdropTransparent` 透明底窗配 macOS `16pt` 圆角与 `CanJoinAllSpaces | FullScreenAuxiliary`），前端 `/#/tray` 根元素透明、由 `.tray-shell` 的 `16px` 圆角面板完整定义轮廓与阴影，避免不透明直角底窗露边。通过 `systray.AttachWindow(trayWindow)` 挂载到系统状态栏。
-   - 面板与主窗口共用同一套前端构建与 coss UI 样式、品牌图标、国际化、直播打码及 `RefreshButton` 组件；`UpdateDialog` 移入主窗口布局 `AppLayout`，避免在 328px 托盘窗口中弹出更新对话框。
+   - 面板与主窗口共用同一套前端构建与 coss UI 样式、品牌图标、国际化、直播打码及 `RefreshButton` 组件；更新浮窗仅挂载在主窗口布局 `AppLayout`，不在 328px 托盘窗口显示。
    - 面板内容变化时通过 `ResizeTrayWindow(height)` 按实际内容高度在 `[160, 520]` 范围内动态贴合并重新贴齐状态栏下方，避免空洞留白。
 2. **原生单色模板图标与运行态区分**：
    - 基于仓库矢量图标 [akproxy.icon](file:///Users/akrc/Developer/akproxy/build/akproxy.icon/Assets/generated_01a0ca0d-1774-75ee-b4cf-be3628266335.svg.svg) 生成 `44×44`（`@2x`，留出光学边距匹配 22pt 菜单栏高度）的单色模板 PNG，使用 `SetTemplateIcon` 自动适配浅色与深色菜单栏。
    - 运行时以不透明黑色像素渲染（由 macOS 模板着色），停止时以约 42% alpha 模板图标呈现轻微降淡态；监听代理运行态变化自动切换图标。
+   - macOS Dock 使用独立的彩色图标。`dock_icon.go` 用 `golang.org/x/image/draw` 的 `BiLinear.Scale` 将原图缩放到 1024×1024 透明画布内，四边各留 100 像素，处理失败时沿用原图。缩小时采用库的采样权重，边距和画布尺寸保持不变，图案内部像素与旧插值器有差异。
 3. **关闭主窗口隐藏到状态栏**：
    - `MacOptions.ApplicationShouldTerminateAfterLastWindowClosed` 改为 `false`。
    - 通过 `mainWindow.RegisterHook(events.Common.WindowClosing, ...)` 在非主动退出时隐藏主窗口并取消关闭；主动退出（托盘「退出」或 `⌘Q`）跳过拦截直接退出并触发 `ServiceShutdown` 停止代理。

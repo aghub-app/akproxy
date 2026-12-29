@@ -17,6 +17,7 @@ export type {
     ClientKeyEntry,
     HomeSnapshot,
     ProviderTemplate,
+    RemoteLoginStatus,
     ServiceSettings,
     Status,
     SubscriptionAccountDetail,

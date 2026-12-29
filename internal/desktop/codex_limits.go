@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -26,7 +25,7 @@ func (codexSubscription) Spec() Spec {
 
 func (codexSubscription) BrowserRoutes() []BrowserRoute {
 	return []BrowserRoute{{
-		LoginID: codexProviderName, Provider: codexProviderName, Authenticator: auth.NewCodexAuthenticator(),
+		LoginID: codexProviderName, Provider: codexProviderName, TokenHost: "auth.openai.com", Authenticator: auth.NewCodexAuthenticator(),
 		CallbackPort: 1455, CallbackPath: "/auth/callback",
 	}}
 }
@@ -69,7 +68,7 @@ func codexPlanName(planType string) string {
 
 func fetchCodexLimits(ctx context.Context, token, accountID string) (AccountUsage, error) {
 	if token == "" {
-		return AccountUsage{}, fmt.Errorf("这个账号没有可用的登录令牌")
+		return AccountUsage{}, NewAppError(ErrCodeQuotaNoToken, "这个账号没有可用的登录令牌", "", nil)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://chatgpt.com/backend-api/wham/usage", nil)
 	if err != nil {
@@ -88,7 +87,7 @@ func fetchCodexLimits(ctx context.Context, token, accountID string) (AccountUsag
 		return AccountUsage{}, err
 	}
 	if len(windows) == 0 {
-		return AccountUsage{}, fmt.Errorf("额度响应里没有可用的窗口")
+		return AccountUsage{}, NewAppError(ErrCodeQuotaNoWindows, "额度响应里没有可用的窗口", "", nil)
 	}
 	var payload struct {
 		PlanType string `json:"plan_type"`
@@ -130,7 +129,7 @@ func parseCodexExtras(body []byte) (*UsageExtra, *int) {
 func parseCodexLimits(body []byte) ([]UsageWindow, error) {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("额度响应无法解析")
+		return nil, NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 	}
 	root := payload
 	if nested, ok := objectField(payload, "rate_limit"); ok {

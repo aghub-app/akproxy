@@ -1,9 +1,9 @@
-import type { FC, ReactNode } from "react";
+import type { FC } from "react";
 import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { windowPace } from "@/features/usage-pace";
-import type { AccountUsage, AppPrefs, UsageWindow } from "@/lib/desktop";
-import { localizeErrorMessage, translate, type Locale } from "@/lib/i18n";
+import { errorText, type AccountUsage, type AppPrefs, type UsageWindow } from "@/lib/desktop";
+import { translate, type Locale } from "@/lib/i18n";
 import { usePresentation } from "@/presentation";
 
 export const windowLabel: Record<UsageWindow["kind"], string> = {
@@ -102,13 +102,14 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
     }
     return null;
   }
-  if (usage.error && !(usage.windows && usage.windows.length > 0) && !usage.extra && usage.resetCredits == null) {
-    return <p className="card-body text-muted-foreground text-xs">{localizeErrorMessage(usage.error, locale)}</p>;
+  const usageError = usage.errorDetail ?? (usage.error || null);
+  if (usageError && !(usage.windows && usage.windows.length > 0) && !usage.extra && usage.resetCredits == null) {
+    return <p className="card-body text-muted-foreground text-xs">{errorText(usageError, locale)}</p>;
   }
   return (
     <div className="flex flex-1 flex-col gap-4 card-body">
-      {usage.error ? <p className="text-xs text-muted-foreground">{localizeErrorMessage(usage.error, locale)}</p> : null}
-      {!usage.error && !usage.windows?.length ? (
+      {usageError ? <p className="text-xs text-muted-foreground">{errorText(usageError, locale)}</p> : null}
+      {!usageError && !usage.windows?.length ? (
         <p className="text-xs text-muted-foreground">{usage.plan === "免费版" ? t("没有 5 小时和每周额度。") : t("暂无额度窗口")}</p>
       ) : null}
       {(usage.windows ?? []).map((window) => {
@@ -158,9 +159,3 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
     </div>
   );
 };
-
-export const Badge: FC<{ children: ReactNode }> = ({ children }) => (
-  <span className="caption soft ms-auto max-w-1/2 shrink-0 wrap-anywhere">
-    {children}
-  </span>
-);

@@ -21,14 +21,14 @@ func (devinSubscription) Spec() Spec {
 }
 
 func (devinSubscription) BrowserRoutes() []BrowserRoute {
-	return []BrowserRoute{{LoginID: "devin", Provider: "devin", Authenticator: auth.NewDevinAuthenticator()}}
+	return []BrowserRoute{{LoginID: "devin", Provider: "devin", TokenHost: "api.devin.ai", Authenticator: auth.NewDevinAuthenticator()}}
 }
 
 // Devin 的额度来自 GetUserStatus（Connect-RPC，JSON 编码）。会话令牌长期有效，无需刷新。
 func (devinSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
 	sessionToken := metadataString(record.Metadata, "session_token")
 	if sessionToken == "" {
-		return AccountUsage{}, fmt.Errorf("这个账号没有可用的登录令牌")
+		return AccountUsage{}, NewAppError(ErrCodeQuotaNoToken, "这个账号没有可用的登录令牌", "", nil)
 	}
 	requestBody := map[string]any{
 		"metadata": map[string]any{
@@ -97,7 +97,7 @@ func parseDevinLimits(body []byte) ([]UsageWindow, string, error) {
 		} `json:"userStatus"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, "", fmt.Errorf("额度响应无法解析")
+		return nil, "", NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 	}
 	planStatus := payload.UserStatus.PlanStatus
 	windows := make([]UsageWindow, 0, 2)
@@ -126,7 +126,7 @@ func parseDevinLimits(body []byte) ([]UsageWindow, string, error) {
 	}
 	plan := strings.TrimSpace(planStatus.PlanInfo.PlanName)
 	if len(windows) == 0 {
-		return nil, plan, fmt.Errorf("额度响应里没有可用的窗口")
+		return nil, plan, NewAppError(ErrCodeQuotaNoWindows, "额度响应里没有可用的窗口", "", nil)
 	}
 	return windows, plan, nil
 }

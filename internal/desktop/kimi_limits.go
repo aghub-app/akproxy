@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -22,8 +21,8 @@ func (kimiSubscription) Spec() Spec {
 }
 
 func (kimiSubscription) BrowserRoutes() []BrowserRoute {
-	return []BrowserRoute{{LoginID: "kimi", Provider: "kimi", Authenticator: auth.NewKimiAuthenticator()},
-		{LoginID: "kimi-ai", Provider: "kimi-ai", LegacyProviders: []string{"kimi.ai"}, Authenticator: auth.NewKimiAIAuthenticator()}}
+	return []BrowserRoute{{LoginID: "kimi", Provider: "kimi", TokenHost: "auth.kimi.com", Authenticator: auth.NewKimiAuthenticator()},
+		{LoginID: "kimi-ai", Provider: "kimi-ai", LegacyProviders: []string{"kimi.ai"}, TokenHost: "auth.kimi.ai", Authenticator: auth.NewKimiAIAuthenticator()}}
 }
 
 func (kimiSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
@@ -47,7 +46,7 @@ var kimiUsageHosts = map[string]string{
 func fetchKimiLimits(ctx context.Context, provider string, metadata map[string]any) (AccountUsage, error) {
 	token := accessToken(metadata)
 	if token == "" {
-		return AccountUsage{}, fmt.Errorf("这个账号没有可用的登录令牌")
+		return AccountUsage{}, NewAppError(ErrCodeQuotaNoToken, "这个账号没有可用的登录令牌", "", nil)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, kimiUsagesURL(provider, metadata), nil)
 	if err != nil {
@@ -91,7 +90,7 @@ func kimiUsagesURL(provider string, metadata map[string]any) string {
 func parseKimiLimits(body []byte) ([]UsageWindow, string, error) {
 	var root map[string]json.RawMessage
 	if json.Unmarshal(body, &root) != nil {
-		return nil, "", fmt.Errorf("额度响应无法解析")
+		return nil, "", NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 	}
 	pools := kimiRatioPools(root["usages"])
 	weeklyDetail := kimiDetail(root["usage"])

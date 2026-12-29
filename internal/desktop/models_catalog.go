@@ -10,9 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -105,20 +108,27 @@ type ModelsCatalog struct {
 	cache     ModelsCatalogCache
 	loaded    bool
 	onRefresh []func(ModelsCatalogCache)
-	stopCh    chan struct{}
-	stopOne   sync.Once
+	refresh   singleflight.Group
+	lifetime  context.Context
+	stop      context.CancelFunc
 }
 
 // NewModelsCatalog initializes a catalog manager backed by cachePath.
 func NewModelsCatalog(cachePath string) *ModelsCatalog {
+	return Paths{}.newModelsCatalog(cachePath)
+}
+
+func (p Paths) newModelsCatalog(cachePath string) *ModelsCatalog {
+	lifetime, stop := context.WithCancel(context.Background())
 	return &ModelsCatalog{
 		subscriptions: defaultRegistry,
 		cachePath:     cachePath,
 		sourceURL:     modelsDevDefaultURL,
-		client:        &http.Client{Timeout: modelsCatalogFetchTimeout},
+		client:        p.OutboundClient(modelsCatalogFetchTimeout),
 		ttl:           modelsCatalogRefreshInterval,
 		now:           time.Now,
-		stopCh:        make(chan struct{}),
+		lifetime:      lifetime,
+		stop:          stop,
 	}
 }
 
@@ -217,9 +227,7 @@ func (c *ModelsCatalog) Start() {
 	c.loadFromDisk()
 	go func() {
 		if c.isStale() || c.missingTrackedProviders() {
-			ctx, cancel := context.WithTimeout(context.Background(), modelsCatalogFetchTimeout)
-			_, _ = c.Refresh(ctx)
-			cancel()
+			_, _ = c.Refresh(c.lifetime)
 		}
 		interval := c.ttl
 		if interval <= 0 {
@@ -229,24 +237,18 @@ func (c *ModelsCatalog) Start() {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-c.stopCh:
+			case <-c.lifetime.Done():
 				return
 			case <-ticker.C:
-				ctx, cancel := context.WithTimeout(context.Background(), modelsCatalogFetchTimeout)
-				_, _ = c.Refresh(ctx)
-				cancel()
+				_, _ = c.Refresh(c.lifetime)
 			}
 		}
 	}()
 }
 
-// Stop halts the background sync loop.
+// Stop halts periodic syncing and cancels any shared download.
 func (c *ModelsCatalog) Stop() {
-	c.stopOne.Do(func() {
-		if c.stopCh != nil {
-			close(c.stopCh)
-		}
-	})
+	c.stop()
 }
 
 func (c *ModelsCatalog) isStale() bool {
@@ -307,17 +309,17 @@ func (c *ModelsCatalog) Templates(ctx context.Context, forceRefresh bool) ([]Pro
 func (c *ModelsCatalog) TemplateProvider(ctx context.Context, templateID string, forceRefresh bool) (CatalogProvider, error) {
 	templateID = strings.TrimSpace(templateID)
 	if templateID == "" {
-		return CatalogProvider{}, fmt.Errorf("未选择提供商模板")
+		return CatalogProvider{}, NewAppError(ErrCodeTemplateNotSelected, "未选择提供商模板", "", nil)
 	}
 	if c.subscriptions.excluded[templateID] {
-		return CatalogProvider{}, fmt.Errorf("不支持的提供商模板")
+		return CatalogProvider{}, NewAppError(ErrCodeUnsupportedProvider, "不支持的提供商模板", "", map[string]string{"provider": templateID})
 	}
 	provider, err := c.Provider(ctx, templateID, forceRefresh)
 	if err != nil {
 		return CatalogProvider{}, err
 	}
 	if !c.subscriptions.isProxyableCatalogProvider(provider) {
-		return CatalogProvider{}, fmt.Errorf("该提供商模板不支持反代")
+		return CatalogProvider{}, NewAppError(ErrCodeTemplateNotProxy, "该提供商模板不支持反代", "", map[string]string{"provider": templateID})
 	}
 	return provider, nil
 }
@@ -410,7 +412,7 @@ func (c *ModelsCatalog) Provider(ctx context.Context, providerID string, forceRe
 	if cached, ok := c.cachedProvider(providerID); ok {
 		return cached, nil
 	}
-	return CatalogProvider{}, fmt.Errorf("models.dev 中未找到 %s 目录", providerID)
+	return CatalogProvider{}, NewAppError(ErrCodeCatalogUnavailable, fmt.Sprintf("models.dev 中未找到 %s 目录", providerID), "", map[string]string{"provider": providerID})
 }
 
 func (c *ModelsCatalog) cachedProvider(providerID string) (CatalogProvider, bool) {
@@ -425,29 +427,50 @@ func (c *ModelsCatalog) cachedProvider(providerID string) (CatalogProvider, bool
 
 // Refresh downloads models.dev/api.json, extracts tracked providers, and atomically persists the cache.
 func (c *ModelsCatalog) Refresh(ctx context.Context) (ModelsCatalogCache, error) {
+	if err := ctx.Err(); err != nil {
+		return ModelsCatalogCache{}, err
+	}
+	// The catalog owns the shared download. A caller may stop waiting independently.
+	result := c.refresh.DoChan("models.dev", func() (any, error) {
+		fetchCtx, cancel := context.WithTimeout(c.lifetime, modelsCatalogFetchTimeout)
+		defer cancel()
+		return c.download(fetchCtx)
+	})
+	select {
+	case <-ctx.Done():
+		return ModelsCatalogCache{}, ctx.Err()
+	case r := <-result:
+		if err := ctx.Err(); err != nil {
+			return ModelsCatalogCache{}, err
+		}
+		return r.Val.(ModelsCatalogCache), r.Err
+	}
+}
+
+func (c *ModelsCatalog) download(ctx context.Context) (ModelsCatalogCache, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.sourceURL, nil)
 	if err != nil {
-		return ModelsCatalogCache{}, fmt.Errorf("models.dev 地址无效: %w", err)
+		return ModelsCatalogCache{}, WrapAppError(ErrCodeCatalogUnavailable, "models.dev 地址无效", "", nil, err)
 	}
 	req.Header.Set("Accept", "application/json")
 	client := c.client
 	if client == nil {
-		client = &http.Client{Timeout: modelsCatalogFetchTimeout}
+		client = Paths{}.OutboundClient(modelsCatalogFetchTimeout)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return ModelsCatalogCache{}, fmt.Errorf("拉取 models.dev 失败: %w", err)
+		return ModelsCatalogCache{}, WrapAppError(ErrCodeCatalogUnavailable, "拉取 models.dev 失败", "", nil, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return ModelsCatalogCache{}, fmt.Errorf("models.dev 返回 HTTP %d", resp.StatusCode)
+		return ModelsCatalogCache{}, NewAppError(ErrCodeCatalogUnavailable, fmt.Sprintf("models.dev 返回 HTTP %d", resp.StatusCode), "", map[string]string{"status": strconv.Itoa(resp.StatusCode)})
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, modelsCatalogMaxBodyBytes+1))
 	if err != nil {
-		return ModelsCatalogCache{}, fmt.Errorf("读取 models.dev 响应失败: %w", err)
+		return ModelsCatalogCache{}, WrapAppError(ErrCodeCatalogUnavailable, "读取 models.dev 响应失败", "", nil, err)
 	}
 	if len(body) > modelsCatalogMaxBodyBytes {
-		return ModelsCatalogCache{}, fmt.Errorf("models.dev 响应过大")
+		return ModelsCatalogCache{}, NewAppError(ErrCodeCatalogUnavailable, "models.dev 响应过大", "", nil)
 	}
 
 	providers, err := c.subscriptions.parseModelsDevCatalog(body)
@@ -501,14 +524,14 @@ func (c *ModelsCatalog) saveToDisk(cache ModelsCatalogCache) error {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(c.cachePath), 0o700); err != nil {
-		return fmt.Errorf("创建模型缓存目录失败: %w", err)
+		return WrapAppError(ErrCodeConfigWrite, "创建模型缓存目录失败", "", nil, err)
 	}
 	data, err := json.MarshalIndent(cache, "", "  ")
 	if err != nil {
-		return fmt.Errorf("序列化模型缓存失败: %w", err)
+		return WrapAppError(ErrCodeConfigWrite, "序列化模型缓存失败", "", nil, err)
 	}
 	if err := writeAtomic(c.cachePath, data); err != nil {
-		return fmt.Errorf("保存模型缓存失败: %w", err)
+		return WrapAppError(ErrCodeConfigWrite, "保存模型缓存失败", "", nil, err)
 	}
 	return nil
 }
@@ -586,7 +609,7 @@ func (registry *Registry) isProxyableCatalogProvider(p CatalogProvider) bool {
 func (registry *Registry) parseModelsDevCatalog(data []byte) (map[string]CatalogProvider, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("解析 models.dev JSON 失败: %w", err)
+		return nil, WrapAppError(ErrCodeCatalogUnavailable, "解析 models.dev JSON 失败", "", nil, err)
 	}
 	out := make(map[string]CatalogProvider, len(registry.tracked))
 	for providerID, chunk := range raw {
@@ -652,7 +675,7 @@ func (registry *Registry) parseModelsDevCatalog(data []byte) (map[string]Catalog
 		out[id] = candidate
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("models.dev 响应中缺少可用目录数据")
+		return nil, NewAppError(ErrCodeCatalogUnavailable, "models.dev 响应中缺少可用目录数据", "", nil)
 	}
 	return out, nil
 }

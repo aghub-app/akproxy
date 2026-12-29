@@ -13,6 +13,15 @@ import (
 
 const limitsTimeout = 15 * time.Second
 
+type limitsClientKey struct{}
+
+func limitsClient(ctx context.Context) *http.Client {
+	if client, ok := ctx.Value(limitsClientKey{}).(*http.Client); ok && client != nil {
+		return client
+	}
+	return Paths{}.OutboundClient(limitsTimeout)
+}
+
 // UsageWindow is one vendor rate-limit window. Used is the percent already consumed, 0–100.
 type UsageWindow struct {
 	Kind            string  `json:"kind"`
@@ -29,6 +38,7 @@ type AccountUsage struct {
 	Extra        *UsageExtra   `json:"extra"`
 	ResetCredits *int          `json:"resetCredits"`
 	Error        string        `json:"error"`
+	ErrorDetail  *AppError     `json:"errorDetail,omitempty"`
 }
 
 type UsageExtra struct {
@@ -50,7 +60,7 @@ func accessToken(metadata map[string]any) string {
 func keyRequest(ctx context.Context, endpoint, apiKey, userAgent string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, fmt.Errorf("额度暂时读不到")
+		return nil, WrapAppError(ErrCodeQuotaUnavailable, "额度暂时读不到", "", nil, err)
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
@@ -69,6 +79,7 @@ func keyLimits(ctx context.Context, endpoint, apiKey, userAgent string) ([]byte,
 }
 
 func validateUsageKey(ctx context.Context, client *http.Client, apiKey, baseURL, name, endpoint, userAgent string) error {
+	ctx = context.WithValue(ctx, limitsClientKey{}, client)
 	_, status, err := keyLimits(ctx, endpoint, apiKey, userAgent)
 	if err == nil {
 		return nil
@@ -84,9 +95,9 @@ func validateUsageKey(ctx context.Context, client *http.Client, apiKey, baseURL,
 		}
 	}
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return fmt.Errorf("API Key 无效或无权限（HTTP %d）", status)
+		return authStatusError(status)
 	}
-	return fmt.Errorf("校验 %s API Key 失败，请检查密钥与网络", name)
+	return NewAppError(ErrCodeKeyValidationFailed, fmt.Sprintf("校验 %s API Key 失败，请检查密钥与网络", name), "", map[string]string{"provider": name})
 }
 
 func doLimits(req *http.Request) ([]byte, error) {
@@ -95,18 +106,18 @@ func doLimits(req *http.Request) ([]byte, error) {
 }
 
 func limitsResponse(req *http.Request) ([]byte, int, error) {
-	client := &http.Client{Timeout: limitsTimeout}
+	client := limitsClient(req.Context())
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("额度暂时读不到")
+		return nil, 0, WrapAppError(ErrCodeQuotaUnavailable, "额度暂时读不到", "", nil, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("额度暂时读不到")
+		return nil, resp.StatusCode, WrapAppError(ErrCodeQuotaUnavailable, "额度暂时读不到", "", nil, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, fmt.Errorf("额度接口返回 %d", resp.StatusCode)
+		return nil, resp.StatusCode, quotaStatusError(resp.StatusCode)
 	}
 	return body, resp.StatusCode, nil
 }

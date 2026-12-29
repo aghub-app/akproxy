@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"errors"
 	"net/url"
 	"regexp"
 	"strings"
@@ -29,7 +28,7 @@ type APISourceDetail struct {
 
 func (r *Runtime) APISourceDetail(id string) (APISourceDetail, error) {
 	if strings.TrimSpace(id) == "" {
-		return APISourceDetail{}, errors.New("没有指定来源")
+		return APISourceDetail{}, NewAppError(ErrCodeNotFound, "没有指定来源", "", map[string]string{"resource": "source"})
 	}
 	records, err := r.sourceRecords()
 	if err != nil {
@@ -37,7 +36,7 @@ func (r *Runtime) APISourceDetail(id string) (APISourceDetail, error) {
 	}
 	i := findSourceIndex(records, id)
 	if i < 0 || records[i].Page != pageCustom {
-		return APISourceDetail{}, errors.New("来源不存在")
+		return APISourceDetail{}, NewAppError(ErrCodeNotFound, "来源不存在", "", map[string]string{"resource": "source"})
 	}
 
 	rec := records[i]

@@ -74,6 +74,13 @@ export function ApplyUpdate(): $CancellablePromise<void> {
     return $Call.ByID(4175318290);
 }
 
+/**
+ * BeginRemoteLogin starts a server-only sign-in without holding an HTTP request open.
+ */
+export function BeginRemoteLogin(id: string, reauthorize: boolean): $CancellablePromise<string> {
+    return $Call.ByID(2157242105, id, reauthorize);
+}
+
 export function BuildInfo(): $CancellablePromise<$models.BuildInfo> {
     return $Call.ByID(2153119103);
 }
@@ -90,6 +97,10 @@ export function CLIStatus(): $CancellablePromise<desktop$0.CLIStatus> {
  */
 export function CancelLogin(): $CancellablePromise<void> {
     return $Call.ByID(4242839088);
+}
+
+export function CancelRemoteLogin(id: string): $CancellablePromise<void> {
+    return $Call.ByID(2327281934, id);
 }
 
 export function CheckUpdates(): $CancellablePromise<void> {
@@ -111,8 +122,7 @@ export function DeleteAccount(id: string): $CancellablePromise<void> {
 }
 
 /**
- * DownloadPendingUpdate downloads the release found by a find-only automatic
- * check, after the user picks 立即下载 in the new-release dialog.
+ * DownloadPendingUpdate downloads the release selected in the update card.
  */
 export function DownloadPendingUpdate(): $CancellablePromise<void> {
     return $Call.ByID(639904889);
@@ -165,6 +175,10 @@ export function ReauthorizeAccount(id: string): $CancellablePromise<void> {
  */
 export function RefreshAPISource(id: string): $CancellablePromise<desktop$0.APISource> {
     return $Call.ByID(1165812689, id);
+}
+
+export function RemoteLoginStatus(id: string): $CancellablePromise<desktop$0.RemoteLoginStatus> {
+    return $Call.ByID(2646148602, id);
 }
 
 /**
@@ -235,6 +249,14 @@ export function Status(): $CancellablePromise<desktop$0.Status> {
  */
 export function Stop(): $CancellablePromise<void> {
     return $Call.ByID(4158193117);
+}
+
+/**
+ * SubmitRemoteCallback returns a field validation code. A rejected paste is
+ * expected user input, not a failed Wails transport request.
+ */
+export function SubmitRemoteCallback(id: string, address: string): $CancellablePromise<desktop$0.ErrorCode> {
+    return $Call.ByID(3723879044, id, address);
 }
 
 /**

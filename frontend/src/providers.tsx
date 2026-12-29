@@ -1,8 +1,10 @@
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { ToastProvider } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { api, type Status, type UpdatePrefsStatus } from "@/lib/desktop";
+import { isServer } from "@/lib/runtime";
+import { ReadStatus } from "@/components/page";
+import { api, type Status } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
 import { playInteractionSound } from "@/lib/ui-sounds";
 import { Events } from "@wailsio/runtime";
@@ -48,6 +50,10 @@ export function Providers({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const offStatus = Events.On("server:status", (event) => {
+      if (isServer || !event.data) {
+        for (const key of ["status", "home", "accounts"]) void client.invalidateQueries({ queryKey: [key] });
+        return;
+      }
       const next = event.data as Status;
       const previous = client.getQueryData<Status>(["status"]);
       client.setQueryData(["status"], next);
@@ -72,33 +78,36 @@ export function Providers({ children }: { children: ReactNode }) {
           void client.invalidateQueries({ queryKey: ["tray-usage"] });
         });
     });
-    const offUpdateChecked = Events.On("updates:checked", (event) => {
-      client.setQueryData<UpdatePrefsStatus>(["update-prefs"], event.data as UpdatePrefsStatus);
-    });
-    const offUpdatePrefs = Events.On("updates:prefs", (event) => {
-      client.setQueryData<UpdatePrefsStatus>(["update-prefs"], event.data as UpdatePrefsStatus);
-    });
-    const offUpdateError = Events.On("updates:check-error", (event) => {
-      notifyAppError(event.data, { client });
-    });
+    // A save can race a fast channel check. Read the latest scheduler
+    // snapshot so a late preference event cannot restore an obsolete card.
+    const refreshUpdates = () => void client.invalidateQueries({ queryKey: ["update-prefs"] });
+    const offUpdateChecked = Events.On("updates:checked", refreshUpdates);
+    const offUpdatePrefs = Events.On("updates:prefs", refreshUpdates);
     return () => {
       offStatus();
       offLogin();
       offUpdateChecked();
       offUpdatePrefs();
-      offUpdateError();
     };
   }, [client]);
 
   return (
     <QueryClientProvider client={client}>
-      <PresentationProvider>
-        <TooltipProvider delay={450} closeDelay={0} timeout={400}>
-          <ToastProvider position="bottom-center">
-            {children}
-          </ToastProvider>
-        </TooltipProvider>
-      </PresentationProvider>
+      <RuntimeGate>
+        <PresentationProvider>
+          <TooltipProvider delay={450} closeDelay={0} timeout={400}>
+            <ToastProvider position="bottom-center">
+              {children}
+            </ToastProvider>
+          </TooltipProvider>
+        </PresentationProvider>
+      </RuntimeGate>
     </QueryClientProvider>
   );
+}
+
+function RuntimeGate({ children }: { children: ReactNode }) {
+  const build = useQuery({ queryKey: ["build-info"], queryFn: api.buildInfo, staleTime: Infinity });
+  if (!build.data && build.isError) return <ReadStatus retry={() => void build.refetch()}>无法读取运行模式</ReadStatus>;
+  return build.data ? children : null;
 }

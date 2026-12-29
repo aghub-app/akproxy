@@ -40,7 +40,7 @@ func TestSubscriptionDescriptor(t *testing.T) {
 		}
 	}
 	checkedIn, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(checkedIn, output.Bytes()) {
+	if err != nil || !bytes.Equal(bytes.ReplaceAll(checkedIn, []byte("\r\n"), []byte("\n")), output.Bytes()) {
 		t.Fatalf("%s out of date (%v); run go test ./internal/desktop -run '^TestSubscriptionDescriptor$' -update-subscriptions", path, err)
 	}
 }

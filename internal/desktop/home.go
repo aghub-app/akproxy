@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -107,10 +108,10 @@ func (r *Runtime) HomeModels() ([]string, error) {
 		return nil, err
 	}
 	if !home.Status.Running {
-		return nil, fmt.Errorf("服务尚未启动")
+		return nil, NewAppError(ErrCodeServiceNotRunning, "服务尚未启动", FixStartService, nil)
 	}
 	if len(home.ClientKeys) == 0 || home.ClientKeys[0] == "" {
-		return nil, fmt.Errorf("没有客户端密钥")
+		return nil, NewAppError(ErrCodeNoClientKeys, "没有客户端密钥", FixOpenSettingsKeys, nil)
 	}
 	return FetchModels(home.Status.Address, home.ClientKeys[0])
 }
@@ -123,7 +124,7 @@ func ClientCredential(configPath string) (string, string, error) {
 	}
 	address, _ := ClientURL(SavedListen(cfg))
 	if address == "" {
-		return "", "", fmt.Errorf("服务地址无效")
+		return "", "", NewAppError(ErrCodeInvalidListenHost, "服务地址无效", FixOpenSettingsService, nil)
 	}
 	for _, key := range cfg.APIKeys {
 		key = strings.TrimSpace(key)
@@ -131,14 +132,14 @@ func ClientCredential(configPath string) (string, string, error) {
 			return address, key, nil
 		}
 	}
-	return "", "", fmt.Errorf("没有客户端密钥")
+	return "", "", NewAppError(ErrCodeNoClientKeys, "没有客户端密钥", FixOpenSettingsKeys, nil)
 }
 
 // FetchModels reads /v1/models from a running proxy.
 func FetchModels(address, apiKey string) ([]string, error) {
 	req, err := http.NewRequest(http.MethodGet, address+"/v1/models", nil)
 	if err != nil {
-		return nil, fmt.Errorf("服务地址无效")
+		return nil, NewAppError(ErrCodeInvalidListenHost, "服务地址无效", FixOpenSettingsService, nil)
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -147,16 +148,19 @@ func FetchModels(address, apiKey string) ([]string, error) {
 	client := &http.Client{Timeout: 5 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("无法读取模型列表，请检查服务连接与 TLS 证书")
+		return nil, WrapAppError(ErrCodeModelsReadFailed, "无法读取模型列表，请检查服务连接与 TLS 证书", "", map[string]string{"reason": "connect"}, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("读取模型列表失败（HTTP %d）", response.StatusCode)
+		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+			return nil, NewAppError(ErrCodeAuthInvalid, fmt.Sprintf("读取模型列表失败（HTTP %d）", response.StatusCode), "", map[string]string{"status": strconv.Itoa(response.StatusCode)})
+		}
+		return nil, NewAppError(ErrCodeModelsReadFailed, fmt.Sprintf("读取模型列表失败（HTTP %d）", response.StatusCode), "", map[string]string{"status": strconv.Itoa(response.StatusCode)})
 	}
 	const maxBody = 4 << 20
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxBody+1))
 	if err != nil || len(body) > maxBody {
-		return nil, fmt.Errorf("模型列表响应无法读取或过大")
+		return nil, NewAppError(ErrCodeModelsReadFailed, "模型列表响应无法读取或过大", "", map[string]string{"reason": "size"})
 	}
 	var payload struct {
 		Data []struct {
@@ -164,7 +168,7 @@ func FetchModels(address, apiKey string) ([]string, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil || payload.Data == nil {
-		return nil, fmt.Errorf("模型列表格式无效")
+		return nil, NewAppError(ErrCodeModelsReadFailed, "模型列表格式无效", "", map[string]string{"reason": "format"})
 	}
 	models := make([]string, 0, len(payload.Data))
 	for _, model := range payload.Data {

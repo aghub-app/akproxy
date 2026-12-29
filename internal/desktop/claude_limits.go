@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"net/http"
 	"strings"
@@ -25,7 +24,7 @@ func (claudeSubscription) Spec() Spec {
 
 func (claudeSubscription) BrowserRoutes() []BrowserRoute {
 	return []BrowserRoute{{
-		LoginID: claudeProviderName, Provider: claudeProviderName, Authenticator: auth.NewClaudeAuthenticator(),
+		LoginID: claudeProviderName, Provider: claudeProviderName, TokenHost: "platform.claude.com", Authenticator: auth.NewClaudeAuthenticator(),
 		CallbackPort: 54545, CallbackPath: "/callback",
 	}}
 }
@@ -70,7 +69,7 @@ func (claudeSubscription) AccountUsage(ctx context.Context, record *coreauth.Aut
 
 func fetchClaudeUsageWindows(ctx context.Context, token string) ([]UsageWindow, *UsageExtra, error) {
 	if token == "" {
-		return nil, nil, fmt.Errorf("这个账号没有可用的登录令牌")
+		return nil, nil, NewAppError(ErrCodeQuotaNoToken, "这个账号没有可用的登录令牌", "", nil)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.anthropic.com/api/oauth/usage", nil)
 	if err != nil {
@@ -87,7 +86,7 @@ func fetchClaudeUsageWindows(ctx context.Context, token string) ([]UsageWindow, 
 		return nil, nil, err
 	}
 	if len(windows) == 0 {
-		return nil, nil, fmt.Errorf("额度响应里没有可用的窗口")
+		return nil, nil, NewAppError(ErrCodeQuotaNoWindows, "额度响应里没有可用的窗口", "", nil)
 	}
 	return windows, parseClaudeExtra(body), nil
 }
@@ -189,7 +188,7 @@ func parseClaudeLimits(body []byte) ([]UsageWindow, error) {
 		SevenDaySonnet *claudeWindow `json:"seven_day_sonnet"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("额度响应无法解析")
+		return nil, NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 	}
 	pairs := []struct {
 		kind   string

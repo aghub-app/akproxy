@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Account, APISource } from "./desktop.ts";
-import { matchesSource, subscriptionSummary } from "./navigation.ts";
+import { groupSources, matchesSource, subscriptionSummary } from "./navigation.ts";
 import { translate } from "./i18n.ts";
 
 const source: APISource = {
@@ -28,4 +28,12 @@ test("subscription navigation and account counts are localized", () => {
   assert.equal(translate("API 来源", "en"), "API sources");
   assert.equal(translate("已接入 {count} 个", "en", { count: 3 }), "3 connected");
   assert.equal(translate("添加 {name} 账号", "zh-CN", { name: "Kimi" }), "添加 Kimi 账号");
+});
+
+test("source buckets preserve empty pages and input order without accepting unknown pages", () => {
+  const second = { ...source, id: "src_2" };
+  const key = { ...source, id: "key", page: "commandcode" };
+  const groups = groupSources([second, key, { ...source, page: "constructor" }, source]);
+  assert.deepEqual(groups, { "opencode-go": [], commandcode: [key], custom: [second, source] });
+  assert.deepEqual(groupSources([]), { "opencode-go": [], commandcode: [], custom: [] });
 });

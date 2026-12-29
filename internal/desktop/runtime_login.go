@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -16,19 +17,27 @@ import (
 func (r *Runtime) Login(provider string) error {
 	route, ok := r.subscriptions().logins[provider]
 	if !ok {
-		return fmt.Errorf("这个上游不能用浏览器登录")
+		return NewAppError(ErrCodeUnsupportedProvider, "这个上游不能用浏览器登录", "", map[string]string{"reason": "browser_login"})
 	}
 	return r.login(route, nil)
 }
 
 // ReauthorizeAccount updates only the selected saved login.
 func (r *Runtime) ReauthorizeAccount(id string) error {
+	route, target, err := r.reauthorization(id)
+	if err != nil {
+		return err
+	}
+	return r.login(route, target)
+}
+
+func (r *Runtime) reauthorization(id string) (loginRoute, *reauthTarget, error) {
 	if !filepath.IsLocal(id) || strings.TrimSpace(id) == "" {
-		return fmt.Errorf("账号无效")
+		return loginRoute{}, nil, NewAppError(ErrCodeInvalidAccount, "账号无效", "", nil)
 	}
 	records, err := r.accountRecords()
 	if err != nil {
-		return err
+		return loginRoute{}, nil, err
 	}
 	for _, record := range records {
 		if record == nil || record.ID != id {
@@ -36,18 +45,18 @@ func (r *Runtime) ReauthorizeAccount(id string) error {
 		}
 		route, ok := r.subscriptions().providers[record.Provider]
 		if !ok {
-			return fmt.Errorf("这个上游不能用浏览器登录")
+			return loginRoute{}, nil, NewAppError(ErrCodeUnsupportedProvider, "这个上游不能用浏览器登录", "", map[string]string{"reason": "browser_login"})
 		}
-		return r.login(route, &reauthTarget{ID: id, Provider: route.Provider})
+		return route, &reauthTarget{ID: id, Provider: route.Provider}, nil
 	}
-	return fmt.Errorf("账号不存在")
+	return loginRoute{}, nil, NewAppError(ErrCodeNotFound, "账号不存在", "", map[string]string{"resource": "account"})
 }
 
 func (r *Runtime) login(route loginRoute, target *reauthTarget) error {
 	r.loginMu.Lock()
 	if r.loginCancel != nil {
 		r.loginMu.Unlock()
-		return fmt.Errorf("已经有一个登录在进行")
+		return NewAppError(ErrCodeLoginInProgress, "已经有一个登录在进行", "", nil)
 	}
 	timeout := 6 * time.Minute
 	if route.service.device != nil {
@@ -82,18 +91,26 @@ func (r *Runtime) login(route loginRoute, target *reauthTarget) error {
 	case <-ctx.Done():
 		unblockCallbackLogin(route)
 		release()
-		return fmt.Errorf("登录已取消")
+		return NewAppError(ErrCodeLoginCancelled, "登录已取消", "", nil)
 	}
 	release()
 
 	if result.err != nil {
 		if errors.Is(result.err, context.Canceled) || errors.Is(result.err, context.DeadlineExceeded) {
-			return fmt.Errorf("登录已取消")
+			return NewAppError(ErrCodeLoginCancelled, "登录已取消", "", nil)
 		}
-		return fmt.Errorf("登录失败: %w", result.err)
+		var appErr *AppError
+		if errors.As(result.err, &appErr) && appErr != nil {
+			return appErr
+		}
+		classified := ClassifyError(result.err)
+		if classified.Code != ErrCodeUnknown {
+			return classified
+		}
+		return WrapAppError(ErrCodeLoginFailed, "登录失败: "+result.err.Error(), "", nil, result.err)
 	}
 	if result.record == nil {
-		return fmt.Errorf("登录失败: 上游没有返回账号")
+		return NewAppError(ErrCodeLoginFailed, "登录失败: 上游没有返回账号", "", map[string]string{"reason": "no_account"})
 	}
 	label := accountLabel(result.record)
 	r.emit("login:done", Account{ID: result.record.ID, Provider: result.record.Provider, Label: label})
@@ -103,21 +120,48 @@ func (r *Runtime) login(route loginRoute, target *reauthTarget) error {
 // loginWithSDK runs the SDK login. Some authenticators ignore context
 // cancellation, so the caller must not hold the login slot while it blocks.
 func (r *Runtime) loginWithSDK(ctx context.Context, route loginRoute, target *reauthTarget) (*coreauth.Auth, error) {
+	return r.authenticate(ctx, route, target, nil)
+}
+
+func (r *Runtime) authenticate(ctx context.Context, route loginRoute, target *reauthTarget, session *remoteSession) (*coreauth.Auth, error) {
 	cfg, err := loadConfig(r.paths.Config)
 	if err != nil {
 		return nil, err
 	}
 	cfg.AuthDir = r.paths.Auth
+	proxy, err := outboundConfig(cfg.ProxyURL)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ProxyURL = proxy.HTTPSProxy
+	if route.TokenHost != "" && cfg.ProxyURL != "" {
+		target := &url.URL{Scheme: "https", Host: route.TokenHost}
+		if u, err := proxy.ProxyFunc()(target); err != nil {
+			return nil, err
+		} else if u == nil {
+			cfg.ProxyURL = "direct"
+		}
+	}
 	var store coreauth.Store = r.accountStore()
 	authenticator := route.Authenticator
 	if device := route.service.device; device != nil {
-		authenticator = device.DeviceAuth(r.emit)
+		client := outboundClient(30*time.Second, proxy.ProxyFunc())
+		defer client.CloseIdleConnections()
+		emit := r.emit
+		if session != nil {
+			emit = session.receiveDeviceCode
+		}
+		authenticator = device.DeviceAuth(emit, client)
+	} else if session != nil {
+		authenticator = remoteAuthenticator{Authenticator: route.Authenticator, provider: route.service.remote, session: session}
+	}
+	if route.service.device != nil || session != nil {
 		store = cancelCheckStore{Store: store}
 	}
 	if target != nil {
 		store = sameAccountStore{Store: store, target: *target, authDir: r.paths.Auth}
 	}
-	record, _, err := auth.NewManager(store, authenticator).Login(ctx, route.Provider, cfg, &auth.LoginOptions{})
+	record, _, err := auth.NewManager(store, authenticator).Login(ctx, route.Provider, cfg, &auth.LoginOptions{NoBrowser: session != nil})
 	return record, err
 }
 
@@ -140,7 +184,7 @@ func unblockCallbackLogin(route loginRoute) {
 	if err != nil {
 		return
 	}
-	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{}}).Do(req)
 	if err == nil {
 		_ = resp.Body.Close()
 	}

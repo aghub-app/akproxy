@@ -8,7 +8,8 @@ import { chromium, webkit } from "playwright";
 
 const fromHere = name => fileURLToPath(new URL(name, import.meta.url));
 const fixture = fromHere("./fixture.mjs");
-const {output} = await build({
+const canvasOnly = process.argv.includes("--canvas");
+const {output} = canvasOnly ? {output: []} : await build({
   root: fromHere("../"), configFile: false, plugins: [react(), tailwindcss()], logLevel: "error",
   resolve: {alias: {"@": fromHere("../src"), "@wailsio/runtime": fixture, "../../bindings/akproxy/app": fixture}},
   build: {write: false, minify: false},
@@ -24,7 +25,7 @@ async function checkCanvas(browser) {
   page.on("pageerror", error => issues.push(`canvas: ${error}`));
   await page.route(/^https?:/, route => route.abort());
   await page.goto(url);
-  await page.waitForFunction(() => document.querySelectorAll(".tc-item").length === 13);
+  await page.waitForFunction(() => document.querySelectorAll(".tc-item").length === 14);
   assert.equal(await page.locator("template[data-name^=Application]").getAttribute("id"), "provider");
   await page.goto(url + "?solo=provider");
   const detail = page.getByRole("dialog", {name: "Meridian"});
@@ -49,17 +50,71 @@ async function checkCanvas(browser) {
   await page.keyboard.press("Enter");
   assert.ok(await detail.isVisible() && await list.isHidden());
   await page.goto(url + "?solo=subscription");
-  const pin = page.locator("[aria-pressed]");
-  await pin.click();
-  assert.equal(await pin.innerText(), "已固定");
+  assert.equal(await page.locator(".picker-grid button").count(), 6);
+  await page.getByRole("button", {name: /Iris/}).click();
+  assert.match(await page.locator("output").innerText(), /Iris/);
+  await page.keyboard.press("Escape");
+  assert.ok(await page.getByRole("dialog").isHidden());
+  await page.goto(url + "?solo=empty");
+  await page.getByRole("button", {name: "从模板添加"}).click();
+  const search = page.getByRole("combobox");
+  await search.fill("zzz");
+  await search.press("Enter");
+  assert.ok(await search.isVisible());
+  await search.fill("");
+  await search.press("ArrowDown");
+  await search.press("Enter");
+  assert.equal(await page.locator(".choice .section-title span").innerText(), "Northwind");
+  await page.keyboard.press("Escape");
+  assert.ok(await page.getByRole("dialog").isHidden());
+  await page.goto(url + "?solo=fields");
+  const proxy = page.locator("#proxy");
+  await page.getByRole("button", {name: "保存"}).click();
+  assert.ok(await page.getByRole("alert").isVisible());
+  assert.equal(await proxy.getAttribute("aria-invalid"), "true");
+  const errorBorder = await proxy.evaluate(el => getComputedStyle(el).borderColor);
+  await proxy.hover();
+  assert.equal(await proxy.evaluate(el => getComputedStyle(el).borderColor), errorBorder);
+  await proxy.fill("http://127.0.0.1:7890");
+  assert.ok(await page.getByRole("alert").isHidden());
+  await proxy.press("Enter");
+  assert.ok(await proxy.isHidden());
+  const custom = page.getByRole("button", {name: "自定义"});
+  await custom.click();
+  await proxy.fill("draft");
+  await proxy.press("Escape");
+  await custom.click();
+  assert.equal(await proxy.inputValue(), "http://127.0.0.1:7890");
+  await page.goto(url + "?solo=navigation");
+  await page.getByRole("tab", {name: "终端"}).press("ArrowRight");
+  assert.equal(await page.getByRole("tab", {selected: true}).innerText(), "API");
   await page.goto(url + "?solo=layout");
   await page.locator("[aria-pressed]").click();
-  assert.equal(await page.locator(".code-value").last().innerText(), "demo-local-001");
+  assert.equal(await page.locator(".pane:visible .code-value").last().innerText(), "demo-local-001");
+  await page.getByRole("button", {name: "订阅"}).click();
+  assert.equal(await page.locator("nav [aria-current]").innerText(), "订阅");
+  await page.goto(url + "?solo=guide");
+  await page.locator(".cmd").first().click();
+  assert.equal(await page.locator(".copy").first().innerText(), "已复制");
+  await page.goto(url + "?solo=update");
+  await page.getByRole("button", {name: "更新说明"}).click();
+  assert.ok(await page.locator("#notes").isVisible());
+  await page.getByRole("button", {name: "稍后"}).click();
+  assert.ok(await page.locator("aside").isHidden());
+  await page.getByRole("button", {name: "重新预览"}).click();
+  assert.ok(await page.locator("aside").isVisible() && await page.locator("#notes").isHidden());
   await page.goto(url + "?solo=motion");
   await page.emulateMedia({reducedMotion: "reduce"});
-  await page.locator("button:disabled").waitFor();
-  await page.locator("button:enabled").click();
-  assert.equal(await page.locator(".stage").evaluate(el => getComputedStyle(el).animationName), "fade");
+  await page.locator("[aria-pressed]:disabled").waitFor();
+  const stage = page.locator(".stage");
+  const initial = await stage.getAttribute("aria-expanded");
+  await stage.click();
+  assert.notEqual(await stage.getAttribute("aria-expanded"), initial);
+  const duration = () => page.locator(".surface").evaluate(el => getComputedStyle(el).transitionDuration);
+  assert.equal(await duration(), "0s");
+  await page.emulateMedia({reducedMotion: "no-preference"});
+  await page.locator("[aria-pressed]:enabled").waitFor();
+  assert.notEqual(await duration(), "0s");
   console.log(browser.browserType().name(), "offline canvas and interactions passed");
   await page.close();
 }
@@ -116,6 +171,33 @@ async function check(browser, locale, colorScheme) {
     return route.fulfill({contentType: types[file.fileName.split(".").pop()], body: Buffer.from(body)});
   });
   const find = selector => page.locator(selector);
+  if (process.argv.includes("--server")) {
+    const { checkServer } = await import("./server.mjs");
+    await checkServer(page);
+    await page.close();
+    return;
+  }
+  if (process.argv.includes("--updates")) {
+    await page.goto("http://desktop.test/index.html?mode=updates#/settings?tab=about");
+    await find(".about-hero").waitFor();
+    await page.evaluate(() => {
+      window.fixtureUpdate = { state: "ready", readyVersion: "2.0.0-rc.2" };
+      dispatchEvent(new CustomEvent("updates:checked"));
+    });
+    const card = find("[data-slot=update-card]");
+    await card.getByRole("button", {name: /^(稍后|Later)$/}).click();
+    await card.waitFor({state: "hidden"});
+    const restart = find(".about-hero").getByRole("button", {name: /v2\.0\.0-rc\.2/});
+    await restart.click();
+    await page.waitForFunction(() => window.fixtureRestart === "2.0.0-rc.2");
+    await find("#update-channel-stable").click();
+    await page.waitForFunction(() => window.fixtureChannel === "stable");
+    await restart.waitFor({state: "hidden"});
+    assert.ok(await card.isHidden());
+    console.log(label, "Later → About restart → channel reset passed");
+    await page.close();
+    return;
+  }
   const viewport = find("main [data-slot=scroll-area-viewport]").first();
   const key = value => page.keyboard.press(value);
   const cases = [];
@@ -317,14 +399,18 @@ async function check(browser, locale, colorScheme) {
   });
   await scene("settings", "one", "settings", ".field-label", async () => {
     const tabs = find("[role=tab]");
-    assert.equal(await tabs.count(),7);
+    assert.equal(await tabs.count(),4);
     for (const tab of await tabs.all()) {
       await tab.click();
       await find("[role=tabpanel]:visible:not([inert])").waitFor();
       await geometry();
     }
-    await page.evaluate(() => dispatchEvent(new CustomEvent("updates:new-release",{detail:{version:"2.0.0"}})));
-    await find("[role=dialog]").waitFor();
+    await page.evaluate(() => {
+      window.fixtureUpdate = { state: "available", latestVersion: "2.0.0" };
+      dispatchEvent(new CustomEvent("updates:checked"));
+    });
+    await find("[data-slot=update-card]").waitFor();
+    assert.equal(await find("[role=dialog]").count(), 0);
   });
   await scene("failure", "error", "custom", "main [role=alert]", async () => {
     assert.equal(await find(".empty-state").count(), 0);
@@ -363,7 +449,15 @@ async function check(browser, locale, colorScheme) {
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
-    await checkCanvas(browser);
+    if (canvasOnly) {
+      await checkCanvas(browser);
+      continue;
+    }
+    if (process.argv.includes("--server")) {
+      await check(browser, "zh-CN", "light");
+      continue;
+    }
+    if (!process.argv.includes("--updates")) await checkCanvas(browser);
     for (const locale of ["zh-CN", "en"]) {
       await Promise.all(["light", "dark"].map(theme => check(browser, locale, theme)));
     }

@@ -1,3 +1,5 @@
+//go:build !server
+
 package main
 
 import (
@@ -59,4 +61,31 @@ func decodePNG(t *testing.T, raw []byte) *image.NRGBA {
 		t.Fatalf("png type %T", img)
 	}
 	return nrgba
+}
+
+func TestInsetIconGrayAndTransparentBorder(t *testing.T) {
+	// An opaque grayscale PNG decodes as *image.Gray, not *image.NRGBA.
+	src := image.NewGray(image.Rect(0, 0, 2, 1))
+	src.SetGray(1, 0, color.Gray{Y: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, src); err != nil {
+		t.Fatal(err)
+	}
+	padded, err := insetIcon(buf.Bytes(), 5, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := decodePNG(t, padded)
+	for y := range 5 {
+		for x := range 5 {
+			var want color.NRGBA
+			if image.Pt(x, y).In(image.Rect(1, 1, 4, 4)) {
+				shade := []uint8{0, 128, 255}[x-1]
+				want = color.NRGBA{R: shade, G: shade, B: shade, A: 255}
+			}
+			if got := img.NRGBAAt(x, y); got != want {
+				t.Errorf("pixel (%d, %d) = %v, want %v", x, y, got, want)
+			}
+		}
+	}
 }

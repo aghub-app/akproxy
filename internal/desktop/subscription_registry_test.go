@@ -52,7 +52,7 @@ func (fixtureDevice) Spec() Spec {
 	return Spec{ID: "extra-device", Name: "Device", Aliases: []string{"test-device"}}
 }
 func (fixtureDevice) DeviceEvent() string { return "login:extra-code" }
-func (device fixtureDevice) DeviceAuth(emit Emit) auth.Authenticator {
+func (device fixtureDevice) DeviceAuth(emit Emit, _ *http.Client) auth.Authenticator {
 	return fixtureLogin{"device-sdk", func(ctx context.Context) (*coreauth.Auth, error) {
 		deadline, ok := ctx.Deadline()
 		if !ok || time.Until(deadline) < 14*time.Minute || time.Until(deadline) > 15*time.Minute {

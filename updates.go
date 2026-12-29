@@ -1,8 +1,10 @@
+//go:build !server
+
 package main
 
 import (
-	"errors"
-	"runtime"
+	"context"
+	"time"
 
 	"akproxy/internal/desktop"
 	"akproxy/internal/updates"
@@ -10,45 +12,30 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
-// Release builds inject the tag. Development builds never replace themselves.
-var version = "dev"
-
-// Development build metadata is injected by the build task.
-var buildRevision string
-
-type BuildInfo struct {
-	Version  string `json:"version"`
-	Revision string `json:"revision"`
-}
-
 // Build-time override for the local end-to-end fixture; production uses GitHub.
 var updateAPIBase string
 
 var scheduler *updateScheduler
 
-func prefsRoot() string {
-	paths, err := desktop.Resolve()
-	if err != nil {
-		return ""
-	}
-	return paths.Root
+type installedUpdater struct {
+	*updater.Updater
+	paths desktop.Paths
 }
 
-func platformLabel() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "macOS " + runtime.GOARCH
-	case "windows":
-		return "Windows " + runtime.GOARCH
-	case "linux":
-		return "Linux " + runtime.GOARCH
-	default:
-		return runtime.GOOS + " " + runtime.GOARCH
-	}
+func (u installedUpdater) Restart(ctx context.Context, target string) error {
+	return u.paths.RestartForUpdate(target, func() error { return u.Updater.Restart(ctx) })
 }
 
 func configureUpdates(app *application.App) error {
-	p, err := updates.NewProvider(updateAPIBase)
+	paths, err := desktop.Resolve()
+	if err != nil {
+		return err
+	}
+	p, err := updates.NewProvider(
+		updateAPIBase,
+		paths.OutboundClient(30*time.Minute),
+		updates.WithTokenProvider(updates.GHTokenProvider(desktop.FindBinary)),
+	)
 	if err != nil {
 		return err
 	}
@@ -60,7 +47,7 @@ func configureUpdates(app *application.App) error {
 		// restarted after StopPeriodicCheck.
 		CheckInterval: 0,
 		// The built-in window opens as soon as a check starts, including the
-		// startup check and the up-to-date result. The app window shows a dialog
+		// startup check and the up-to-date result. The app window shows a card
 		// only when there is something to act on.
 		Window: updater.WindowNone,
 	}); err != nil {
@@ -68,21 +55,13 @@ func configureUpdates(app *application.App) error {
 	}
 	scheduler = newUpdateScheduler(func(event string, data any) {
 		app.Event.Emit(event, data)
-	}, app.Updater)
+	}, installedUpdater{app.Updater, paths}, p.SetChannel)
 	scheduler.Start()
 	app.OnShutdown(func() {
 		scheduler.Stop()
 		app.Updater.StopPeriodicCheck()
 	})
 	return nil
-}
-
-func (a *App) BuildInfo() BuildInfo {
-	info := BuildInfo{Version: version}
-	if version == "dev" {
-		info.Revision = buildRevision
-	}
-	return info
 }
 
 // UpdatePrefStatus returns the 关于 tab's preferences and last check result.
@@ -101,18 +80,17 @@ func (a *App) SaveUpdatePrefs(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 	return saved, err
 }
 
-// DownloadPendingUpdate downloads the release found by a find-only automatic
-// check, after the user picks 立即下载 in the new-release dialog.
+// DownloadPendingUpdate downloads the release selected in the update card.
 func (a *App) DownloadPendingUpdate() error {
 	if version == "dev" {
-		return errors.New("开发版本不执行更新，请使用正式安装包")
+		return desktop.NewAppError(desktop.ErrCodeUpdateDevBuild, "开发版本不执行更新，请使用正式安装包", "", nil)
 	}
 	return scheduler.DownloadPendingUpdate()
 }
 
 func (a *App) CheckUpdates() error {
 	if version == "dev" {
-		return errors.New("开发版本不执行更新，请使用正式安装包")
+		return desktop.NewAppError(desktop.ErrCodeUpdateDevBuild, "开发版本不执行更新，请使用正式安装包", "", nil)
 	}
 	return scheduler.ManualCheck(a.ctx)
 }
@@ -120,7 +98,7 @@ func (a *App) CheckUpdates() error {
 // ApplyUpdate restarts into a downloaded release. It does not restart the proxy.
 func (a *App) ApplyUpdate() error {
 	if version == "dev" {
-		return errors.New("开发版本不执行更新，请使用正式安装包")
+		return desktop.NewAppError(desktop.ErrCodeUpdateDevBuild, "开发版本不执行更新，请使用正式安装包", "", nil)
 	}
-	return application.Get().Updater.Restart(a.ctx)
+	return scheduler.ApplyUpdate(a.ctx)
 }

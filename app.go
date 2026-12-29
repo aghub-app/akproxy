@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 
 	"akproxy/internal/desktop"
 
@@ -11,10 +10,9 @@ import (
 
 // App is the Wails binding surface. It delegates to the desktop runtime.
 type App struct {
-	ctx       context.Context
-	desktop   *desktop.Runtime
-	aboutMenu *application.MenuItem
-	tray      *trayController
+	ctx     context.Context
+	desktop *desktop.Runtime
+	platformState
 }
 
 // NewApp creates the application before the window starts.
@@ -24,29 +22,11 @@ func NewApp() *App {
 
 func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	a.ctx = ctx
-	service, err := desktop.NewRuntime(func(event string, data any) {
-		if event == "login:done" {
-			presentMainWindow()
-		}
-		if event == "server:status" {
-			if status, ok := data.(desktop.Status); ok {
-				a.tray.SetRunning(status.Running)
-			}
-		}
-		application.Get().Event.Emit(event, data)
-	})
-	if err != nil {
+	if err := a.prepareRuntime(); err != nil {
 		return err
 	}
-	a.desktop = service
-	a.syncCLIInstall()
-	a.desktop.StartAuto()
+	a.desktop.StartAuto(version)
 	return nil
-}
-
-func (a *App) syncCLIInstall() {
-	err := desktop.ApplyCLIInstall(true, version)
-	desktop.RememberCLIError(err)
 }
 
 func (a *App) ServiceShutdown() error {
@@ -69,60 +49,6 @@ func runWithRuntime(a *App, fn func(*desktop.Runtime) error) error {
 		return errNotReady
 	}
 	return fn(a.desktop)
-}
-
-// presentMainWindow brings the window forward after a browser login has been saved.
-// It runs before login:done reaches the renderer, so the new account paints while the window is visible.
-func presentMainWindow() {
-	app := application.Get()
-	if app == nil {
-		return
-	}
-	window, ok := app.Window.GetByName("main")
-	if !ok || window == nil {
-		return
-	}
-	window.UnMinimise()
-	window.Show()
-	window.Focus()
-}
-
-// SetPresentation keeps the native menu and window background in sync with the renderer.
-func (a *App) SetPresentation(language string, dark bool) error {
-	if language != "zh-CN" && language != "en" {
-		return fmt.Errorf("界面语言无效")
-	}
-	if a.aboutMenu != nil {
-		label := "关于 akproxy"
-		if language == "en" {
-			label = "About akproxy"
-		}
-		a.aboutMenu.SetLabel(label)
-	}
-	if window, ok := application.Get().Window.GetByName("main"); ok {
-		window.SetBackgroundColour(windowBackground(dark))
-	}
-	a.tray.SetDark(dark)
-	return nil
-}
-
-// ShowMainWindow hides the tray popover and brings the main window forward.
-func (a *App) ShowMainWindow() {
-	a.tray.Hide()
-	presentMainWindow()
-}
-
-// QuitApp stops the proxy and terminates the application.
-func (a *App) QuitApp() {
-	appQuitting.Store(true)
-	if app := application.Get(); app != nil {
-		app.Quit()
-	}
-}
-
-// ResizeTrayWindow adjusts the tray popover height to match its content.
-func (a *App) ResizeTrayWindow(height int) {
-	a.tray.Resize(height)
 }
 
 // AllSubscriptionUsage queries live session-limit windows across all saved subscription accounts.
@@ -167,20 +93,6 @@ func (a *App) Restart() error {
 // SwitchToAvailablePort picks a free port, persists it, and starts the proxy.
 func (a *App) SwitchToAvailablePort() (int, error) {
 	return withRuntime(a, (*desktop.Runtime).SwitchToAvailablePort)
-}
-
-// Login opens the system browser for one upstream.
-func (a *App) Login(provider string) error {
-	return runWithRuntime(a, func(r *desktop.Runtime) error {
-		return r.Login(provider)
-	})
-}
-
-// ReauthorizeAccount renews the selected saved browser login.
-func (a *App) ReauthorizeAccount(id string) error {
-	return runWithRuntime(a, func(r *desktop.Runtime) error {
-		return r.ReauthorizeAccount(id)
-	})
 }
 
 // CancelLogin stops the login that is waiting.
@@ -280,11 +192,40 @@ func (a *App) Home() (desktop.HomeSnapshot, error) {
 // CLIStatus reports whether the terminal command is enabled and the latest install error.
 func (a *App) CLIStatus() (desktop.CLIStatus, error) {
 	return withRuntime(a, func(*desktop.Runtime) (desktop.CLIStatus, error) {
-		return desktop.CurrentCLIStatus(true), nil
+		return desktop.CurrentCLIStatus(buildMode == "desktop"), nil
 	})
 }
 
 // HomeModels reads models from the running local proxy.
 func (a *App) HomeModels() ([]string, error) {
 	return withRuntime(a, (*desktop.Runtime).HomeModels)
+}
+
+// BeginRemoteLogin starts a server-only sign-in without holding an HTTP request open.
+func (a *App) BeginRemoteLogin(id string, reauthorize bool) (string, error) {
+	if buildMode != "server" {
+		return "", errNotReady
+	}
+	return withRuntime(a, func(r *desktop.Runtime) (string, error) { return r.BeginRemoteLogin(id, reauthorize) })
+}
+
+func (a *App) RemoteLoginStatus(id string) (desktop.RemoteLoginStatus, error) {
+	return withRuntime(a, func(r *desktop.Runtime) (desktop.RemoteLoginStatus, error) { return r.RemoteLoginStatus(id), nil })
+}
+
+// SubmitRemoteCallback returns a field validation code. A rejected paste is
+// expected user input, not a failed Wails transport request.
+func (a *App) SubmitRemoteCallback(id, address string) (desktop.ErrorCode, error) {
+	return withRuntime(a, func(r *desktop.Runtime) (desktop.ErrorCode, error) {
+		if err := r.SubmitRemoteCallback(id, address); err != nil {
+			return desktop.ClassifyError(err).Code, nil
+		}
+		return "", nil
+	})
+}
+
+func (a *App) CancelRemoteLogin(id string) {
+	if a.desktop != nil {
+		a.desktop.CancelRemoteLogin(id)
+	}
 }

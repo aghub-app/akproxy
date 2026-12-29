@@ -1,50 +1,50 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitBranch } from "kubai-icons-react/duotone";
-import { Browser } from "@wailsio/runtime";
+import { openExternalURL, isServer } from "@/lib/runtime";
 import type { FC, MouseEvent } from "react";
 import { ReadStatus } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import appIcon from "@/assets/images/appicon.png";
-import { beginManualUpdateCheck, finishManualUpdateCheck, showNewRelease } from "@/features/update-dialog";
-import { api, type AppPrefs, type BuildInfo, type UpdatePrefsStatus } from "@/lib/desktop";
+import { useUpdateActions } from "@/features/updates";
+import { api, UpdateState, type AppPrefs, type BuildInfo, type UpdatePrefsStatus } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
 import { usePresentation } from "@/presentation";
 
 function openExternalLink(event: MouseEvent<HTMLAnchorElement>) {
   event.preventDefault();
-  void Browser.OpenURL(event.currentTarget.href).catch((error: unknown) => notifyAppError(error));
+  void openExternalURL(event.currentTarget.href).catch((error: unknown) => notifyAppError(error));
 }
 
 export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
   const { t, locale } = usePresentation();
   const client = useQueryClient();
   const status = useQuery({ queryKey: ["update-prefs"], queryFn: api.updatePrefStatus });
-  const check = useMutation({
-    mutationFn: api.checkUpdates,
-    onError: () => {
-      finishManualUpdateCheck();
-    },
-  });
+  const updates = useUpdateActions();
   const save = useMutation({
     mutationFn: (prefs: AppPrefs) => api.saveUpdatePrefs(prefs),
     onMutate: async (prefs) => {
       await client.cancelQueries({ queryKey: ["update-prefs"] });
       const previous = client.getQueryData<UpdatePrefsStatus>(["update-prefs"]);
       if (previous) {
-        client.setQueryData<UpdatePrefsStatus>(["update-prefs"], { ...previous, prefs });
+        const switched = prefs.updateChannel !== previous.prefs.updateChannel;
+        client.setQueryData<UpdatePrefsStatus>(["update-prefs"], {
+          ...previous,
+          prefs,
+          ...(switched && {
+            state: UpdateState.UpdateIdle, readyVersion: "", latestVersion: "",
+            releaseNotes: "", lastCheckAt: "", lastCheckResult: "", lastError: null,
+          }),
+        });
       }
       return { previous };
     },
-    onSuccess: (next) => {
-      client.setQueryData(["update-prefs"], next);
-    },
+    onSettled: () => client.invalidateQueries({ queryKey: ["update-prefs"] }),
     onError: (_error, _prefs, context) => {
       if (context?.previous) {
         client.setQueryData(["update-prefs"], context.previous);
-      } else {
-        void client.invalidateQueries({ queryKey: ["update-prefs"] });
       }
     },
   });
@@ -57,6 +57,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
   }
 
   const current = status.data;
+  const downloading = current.state === "downloading" || current.state === "silent";
   const dev = build?.version === "dev";
   const autoUpdateEnabled = current.prefs.autoUpdate && current.prefs.autoCheck;
   return (
@@ -73,12 +74,14 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
                 </span>
               ) : null}
             </div>
-            <span className="caption soft">{current.platform}</span>
-            {current.latestVersion ? (
+            <span className="caption soft">{isServer && "Server · "}{current.platform}</span>
+            {isServer ? null : downloading ? (
+              <span className="caption soft">{t("正在更新到 v{version}", { version: current.latestVersion })}</span>
+            ) : current.latestVersion ? (
               <button
                 type="button"
-                className="focus-outline rounded-sm text-left text-sm text-primary underline-offset-4 hover:underline"
-                onClick={() => showNewRelease({ version: current.latestVersion })}
+                className="cursor-pointer text-left text-sm text-primary underline-offset-4 hover:underline focus-visible:underline"
+                onClick={updates.show}
               >
                 {t("发现新版本 v{version}，查看详情", { version: current.latestVersion })}
               </button>
@@ -89,20 +92,24 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
             ) : null}
           </div>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          data-sound="refresh"
-          loading={check.isPending}
-          onClick={() => {
-            beginManualUpdateCheck();
-            check.mutate();
-          }}
-        >
-          {t("检查更新")}
-        </Button>
+        {isServer ? null : current.readyVersion ? (
+          <Button size="sm" loading={updates.pending === "restart"} disabled={save.isPending} onClick={() => updates.run("restart")}>
+            {t("重启以更新到 v{version}", { version: current.readyVersion })}
+          </Button>
+        ) : (
+          <Button
+            variant="outline"
+            size="sm"
+            data-sound="refresh"
+            loading={updates.pending === "check" || current.state === "checking"}
+            disabled={downloading || save.isPending}
+            onClick={() => updates.run("check")}
+          >
+            {t("检查更新")}
+          </Button>
+        )}
       </div>
-      <div className="settings-section">
+      {!isServer && <div className="settings-section">
         <Field className="setting-row">
           <div className="setting-row-copy">
             <FieldLabel>{t("自动更新")}</FieldLabel>
@@ -110,6 +117,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
           </div>
           <div className="setting-row-control">
             <Switch
+              disabled={save.isPending}
               checked={autoUpdateEnabled}
               onCheckedChange={(enabled) =>
                 save.mutate({
@@ -122,7 +130,33 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
             />
           </div>
         </Field>
-      </div>
+        <Field className="setting-row">
+          <div className="setting-row-copy">
+            <FieldLabel>{t("更新通道")}</FieldLabel>
+            <FieldDescription>{t("预览版可提前试用新功能，也会收到正式版更新。")}</FieldDescription>
+          </div>
+          <div className="setting-row-control">
+            <SegmentedControl
+              size="sm"
+              aria-label={t("更新通道")}
+              value={current.prefs.updateChannel}
+              disabled={save.isPending || updates.pending === "restart"}
+              onValueChange={(updateChannel) => {
+                if (updateChannel === "stable" || updateChannel === "rc") {
+                  save.mutate({ ...current.prefs, updateChannel });
+                }
+              }}
+            >
+              <SegmentedControlItem value="stable" aria-labelledby="update-channel-stable">
+                <span id="update-channel-stable">{t("正式版")}</span>
+              </SegmentedControlItem>
+              <SegmentedControlItem value="rc" aria-labelledby="update-channel-rc">
+                <span id="update-channel-rc">{t("预览版 (RC)")}</span>
+              </SegmentedControlItem>
+            </SegmentedControl>
+          </div>
+        </Field>
+      </div>}
       <div className="about-footer caption soft">
         <span className="flex items-center gap-1.5 font-medium">
           <GitBranch size={15} trigger="auto" />

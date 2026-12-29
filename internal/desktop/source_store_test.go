@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -55,7 +56,7 @@ gemini-api-key:
 	if err := json.Unmarshal(data, &f); err != nil || f.Version != 2 || len(f.Sources) != 1 || len(f.Sources[0].Endpoints) != 3 || bytes.Contains(data, []byte("bindings")) {
 		t.Fatalf("v2 migration failed: %v", err)
 	}
-	if info, err := os.Stat(r.sourcesPath()); err != nil || info.Mode().Perm() != 0600 {
+	if info, err := os.Stat(r.sourcesPath()); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Fatal("sources must be private")
 	}
 	for _, key := range []string{"displayName", "inputModalities", "isCompat", "maxContextLength", "baseUrl", "alias"} {

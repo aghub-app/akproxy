@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+	"time"
+
+	"akproxy/internal/updates"
 )
 
 func TestClassifyAndMarshalAppError(t *testing.T) {
@@ -38,19 +41,30 @@ func TestClassifyAndMarshalAppError(t *testing.T) {
 		t.Fatalf("unreachable = %#v", unreachable)
 	}
 
-	authErr := ClassifyError(errors.New("读取模型列表失败（HTTP 401）"))
-	if authErr.Code != ErrCodeAuthInvalid {
-		t.Fatalf("auth = %#v", authErr)
+	// Origin-typed AppErrors pass straight through ClassifyError even when wrapped.
+	noModels := ClassifyError(fmt.Errorf("probe: %w", NewAppError(ErrCodeNoModelsDetected, "未探测到可用模型，请检查 Base URL 与 API Key", "", nil)))
+	if noModels.Code != ErrCodeNoModelsDetected {
+		t.Fatalf("no models = %#v", noModels)
 	}
 
-	noKeys := ClassifyError(errors.New("没有客户端密钥"))
+	invalidBase := ClassifyError(NewAppError(ErrCodeInvalidBaseURL, "Base URL 格式无效", "", map[string]string{"reason": "format"}))
+	if invalidBase.Code != ErrCodeInvalidBaseURL || invalidBase.Params["reason"] != "format" {
+		t.Fatalf("invalid base url = %#v", invalidBase)
+	}
+
+	noKeys := ClassifyError(NewAppError(ErrCodeNoClientKeys, "没有客户端密钥", FixOpenSettingsKeys, nil))
 	if noKeys.Code != ErrCodeNoClientKeys || noKeys.Fix != FixOpenSettingsKeys {
 		t.Fatalf("no keys = %#v", noKeys)
 	}
 
-	notRunning := ClassifyError(errors.New("服务尚未启动"))
+	notRunning := ClassifyError(NewAppError(ErrCodeServiceNotRunning, "服务尚未启动", FixStartService, nil))
 	if notRunning.Code != ErrCodeServiceNotRunning || notRunning.Fix != FixStartService {
 		t.Fatalf("not running = %#v", notRunning)
+	}
+
+	authErr := ClassifyError(authStatusError(401))
+	if authErr.Code != ErrCodeAuthInvalid || authErr.Params["status"] != "401" {
+		t.Fatalf("auth = %#v", authErr)
 	}
 }
 
@@ -105,5 +119,38 @@ func TestSwitchToAvailablePortUpdatesConfig(t *testing.T) {
 	}
 	if strconv.Itoa(nextPort) == strconv.Itoa(busyPort) {
 		t.Fatalf("expected port != %d", busyPort)
+	}
+}
+
+func TestTokenExchangeRegionBlocked(t *testing.T) {
+	for _, message := range []string{
+		`登录失败: code_exchange_failed: token exchange failed with status 403: {"error":{"code":"unsupported_country_region_territory"}}`,
+		"code_exchange_failed: HTTP 403 Country, region, or territory not supported",
+	} {
+		got := ClassifyError(errors.New(message))
+		if got.Code != ErrCodeRegionBlocked || got.Fix != FixOpenSettingsService || got.Detail != "" || got.Message == message {
+			t.Fatalf("region error = %#v", got)
+		}
+	}
+	if got := ClassifyError(authStatusError(403)); got.Code != ErrCodeAuthInvalid {
+		t.Fatalf("ordinary 403 = %#v", got)
+	}
+}
+
+func TestGitHubRateLimitClassification(t *testing.T) {
+	resetAt := time.Date(2026, 12, 29, 3, 15, 0, 0, time.Local)
+	wrapped := fmt.Errorf("github: api request: %w", &updates.RateLimitError{
+		StatusCode: 403,
+		ResetAt:    resetAt,
+		Message:    "API rate limit exceeded",
+	})
+	got := ClassifyError(wrapped)
+	if got.Code != ErrCodeGitHubRateLimit || got.Fix != FixOpenSettingsService || got.Params["resetAt"] != "03:15" {
+		t.Fatalf("typed rate limit = %#v", got)
+	}
+
+	raw := ClassifyError(errors.New(`github: api 403: {"message":"API rate limit exceeded for 1.2.3.4"}`))
+	if raw.Code != ErrCodeGitHubRateLimit || raw.Fix != FixOpenSettingsService {
+		t.Fatalf("raw rate limit = %#v", raw)
 	}
 }

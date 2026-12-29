@@ -1,3 +1,4 @@
+import { isServer } from "@/lib/runtime";
 import { useQuery } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { api, errorText } from "@/lib/desktop";
@@ -43,6 +44,7 @@ export function PresentationProvider({ children }: { children: ReactNode }) {
     document.documentElement.classList.toggle("dark", dark);
     document.documentElement.style.colorScheme = dark ? "dark" : "light";
     setActiveLocale(locale);
+    if (isServer) return;
     void api.setPresentation(locale, dark).catch((error: unknown) => {
       toastManager.add({ title: errorText(error, locale), type: "error" });
     });

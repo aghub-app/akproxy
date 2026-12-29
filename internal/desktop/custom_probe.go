@@ -58,7 +58,7 @@ func NormalizeCustomBaseURL(raw string) (NormalizedCustomURL, error) {
 	text = strings.Trim(text, "\"'`")
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return NormalizedCustomURL{}, fmt.Errorf("Base URL 不能为空")
+		return NormalizedCustomURL{}, NewAppError(ErrCodeInvalidBaseURL, "Base URL 不能为空", "", map[string]string{"reason": "empty"})
 	}
 
 	if !strings.Contains(text, "://") {
@@ -71,14 +71,14 @@ func NormalizeCustomBaseURL(raw string) (NormalizedCustomURL, error) {
 
 	parsed, err := url.Parse(text)
 	if err != nil {
-		return NormalizedCustomURL{}, fmt.Errorf("Base URL 格式无效")
+		return NormalizedCustomURL{}, NewAppError(ErrCodeInvalidBaseURL, "Base URL 格式无效", "", map[string]string{"reason": "format"})
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return NormalizedCustomURL{}, fmt.Errorf("Base URL 仅支持 http 或 https")
+		return NormalizedCustomURL{}, NewAppError(ErrCodeInvalidBaseURL, "Base URL 仅支持 http 或 https", "", map[string]string{"reason": "scheme"})
 	}
 	if strings.TrimSpace(parsed.Host) == "" {
-		return NormalizedCustomURL{}, fmt.Errorf("Base URL 缺少主机名")
+		return NormalizedCustomURL{}, NewAppError(ErrCodeInvalidBaseURL, "Base URL 缺少主机名", "", map[string]string{"reason": "host"})
 	}
 
 	parsed.Scheme = scheme
@@ -200,7 +200,7 @@ func ProbeTemplateEndpoint(ctx context.Context, client *http.Client, apiKey stri
 	}
 	for _, a := range attempts {
 		if a.statusCode == http.StatusUnauthorized || a.statusCode == http.StatusForbidden {
-			return CustomProbeResult{}, false, fmt.Errorf("API Key 无效或无权限（HTTP %d）", a.statusCode)
+			return CustomProbeResult{}, false, authStatusError(a.statusCode)
 		}
 	}
 	hasHTTP := false
@@ -211,7 +211,7 @@ func ProbeTemplateEndpoint(ctx context.Context, client *http.Client, apiKey stri
 		}
 	}
 	if !hasHTTP {
-		return CustomProbeResult{}, false, fmt.Errorf("无法连接到目标地址，请检查 Base URL 与网络")
+		return CustomProbeResult{}, false, NewAppError(ErrCodeUpstreamUnreachable, "无法连接到目标地址，请检查 Base URL 与网络", "", nil)
 	}
 	return CustomProbeResult{}, true, nil
 }
@@ -219,7 +219,7 @@ func ProbeTemplateEndpoint(ctx context.Context, client *http.Client, apiKey stri
 func probeEndpointInternal(ctx context.Context, client *http.Client, apiKey, rawBaseURL string, forceHintAnthropic bool) (CustomProbeResult, []probeAttempt, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		return CustomProbeResult{}, nil, fmt.Errorf("API Key 不能为空")
+		return CustomProbeResult{}, nil, NewAppError(ErrCodeEmptyAPIKey, "API Key 不能为空", "", nil)
 	}
 	norm, err := NormalizeCustomBaseURL(rawBaseURL)
 	if err != nil {
@@ -229,7 +229,7 @@ func probeEndpointInternal(ctx context.Context, client *http.Client, apiKey, raw
 		norm.HintAnthropic = true
 	}
 	if client == nil {
-		client = &http.Client{Timeout: customProbeTimeout}
+		client = Paths{}.OutboundClient(customProbeTimeout)
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, customProbeTimeout)
@@ -242,18 +242,14 @@ func probeEndpointInternal(ctx context.Context, client *http.Client, apiKey, raw
 	)
 
 	for i, candidate := range norm.OpenAICandidates {
-		wg.Add(1)
-		go func(idx int, base string) {
-			defer wg.Done()
-			openAIResults[idx] = probeOpenAIModels(probeCtx, client, base, apiKey)
-		}(i, candidate)
+		wg.Go(func() {
+			openAIResults[i] = probeOpenAIModels(probeCtx, client, candidate, apiKey)
+		})
 	}
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		anthropicRes = probeAnthropicModels(probeCtx, client, norm.AnthropicBase, apiKey)
-	}()
+	})
 
 	wg.Wait()
 
@@ -337,7 +333,7 @@ func executeModelsProbe(client *http.Client, req *http.Request, protocol, baseUR
 		return probeAttempt{protocol: protocol, baseURL: baseURL, statusCode: resp.StatusCode, err: err}
 	}
 	if len(body) > customProbeMaxBytes {
-		return probeAttempt{protocol: protocol, baseURL: baseURL, statusCode: resp.StatusCode, err: fmt.Errorf("响应过大")}
+		return probeAttempt{protocol: protocol, baseURL: baseURL, statusCode: resp.StatusCode, err: NewAppError(ErrCodeModelsReadFailed, "响应过大", "", map[string]string{"reason": "size"})}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return probeAttempt{
@@ -362,7 +358,7 @@ func executeModelsProbe(client *http.Client, req *http.Request, protocol, baseUR
 func parseModelIDList(body []byte) ([]string, error) {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("模型列表格式无效")
+		return nil, NewAppError(ErrCodeModelsReadFailed, "模型列表格式无效", "", map[string]string{"reason": "format"})
 	}
 
 	if rawData, ok := payload["data"]; ok {
@@ -413,18 +409,18 @@ func parseModelIDList(body []byte) ([]string, error) {
 		}
 	}
 
-	return nil, fmt.Errorf("模型列表格式无效")
+	return nil, NewAppError(ErrCodeModelsReadFailed, "模型列表格式无效", "", map[string]string{"reason": "format"})
 }
 
 func summarizeProbeFailure(attempts []probeAttempt) error {
 	for _, a := range attempts {
 		if a.statusCode == http.StatusUnauthorized || a.statusCode == http.StatusForbidden {
-			return fmt.Errorf("API Key 无效或无权限（HTTP %d）", a.statusCode)
+			return authStatusError(a.statusCode)
 		}
 	}
 	for _, a := range attempts {
 		if a.statusCode >= 200 && a.statusCode < 300 && a.err == nil && len(a.models) == 0 {
-			return fmt.Errorf("未探测到可用模型，请检查 Base URL 与 API Key")
+			return NewAppError(ErrCodeNoModelsDetected, "未探测到可用模型，请检查 Base URL 与 API Key", "", nil)
 		}
 	}
 	hasHTTP := false
@@ -435,7 +431,7 @@ func summarizeProbeFailure(attempts []probeAttempt) error {
 		}
 	}
 	if !hasHTTP {
-		return fmt.Errorf("无法连接到目标地址，请检查 Base URL 与网络")
+		return NewAppError(ErrCodeUpstreamUnreachable, "无法连接到目标地址，请检查 Base URL 与网络", "", nil)
 	}
-	return fmt.Errorf("未探测到可用模型，请检查 Base URL 与 API Key")
+	return NewAppError(ErrCodeNoModelsDetected, "未探测到可用模型，请检查 Base URL 与 API Key", "", nil)
 }

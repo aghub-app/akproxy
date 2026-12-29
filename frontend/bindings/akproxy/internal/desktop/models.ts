@@ -59,6 +59,7 @@ export interface AccountUsage {
     "extra": UsageExtra | null;
     "resetCredits": number | null;
     "error": string;
+    "errorDetail"?: AppError | null;
 }
 
 /**
@@ -78,6 +79,7 @@ export interface AppError {
  */
 export interface AppPrefs {
     "sidebarPins": string[];
+    "updateChannel": string;
     "autoUpdate": boolean;
     "autoCheck": boolean;
     "checkIntervalHours": number;
@@ -100,6 +102,7 @@ export interface AppPrefs {
 export interface CLIStatus {
     "enabled": boolean;
     "error": string;
+    "errorDetail"?: AppError | null;
 }
 
 /**
@@ -120,10 +123,31 @@ export enum ErrorCode {
      */
     $zero = "",
 
+    /**
+     * Service & listener errors
+     */
     ErrCodePortInUse = "PORT_IN_USE",
+    ErrCodeNoAvailablePort = "NO_AVAILABLE_PORT",
     ErrCodeNoClientKeys = "NO_CLIENT_KEYS",
+    ErrCodeDuplicateClientKey = "DUPLICATE_CLIENT_KEY",
     ErrCodeInvalidPort = "INVALID_PORT",
     ErrCodeInvalidListenHost = "INVALID_LISTEN_HOST",
+    ErrCodeInvalidListenScope = "INVALID_LISTEN_SCOPE",
+    ErrCodeInvalidProxyURL = "INVALID_PROXY_URL",
+    ErrCodeInvalidRouting = "INVALID_ROUTING_STRATEGY",
+    ErrCodeTLSCertRequired = "TLS_CERT_REQUIRED",
+    ErrCodeInvalidAuthDir = "INVALID_AUTH_DIR",
+    ErrCodeServiceNotRunning = "SERVICE_NOT_RUNNING",
+    ErrCodeServiceAlreadyUp = "SERVICE_ALREADY_RUNNING",
+    ErrCodeServiceStartFailed = "SERVICE_START_FAILED",
+    ErrCodeServiceStartTimeout = "SERVICE_START_TIMEOUT",
+    ErrCodeServiceStopTimeout = "SERVICE_STOP_TIMEOUT",
+
+    /**
+     * Upstream, network & probe errors
+     */
+    ErrCodeRegionBlocked = "REGION_BLOCKED",
+    ErrCodeGitHubRateLimit = "GITHUB_RATE_LIMIT",
     ErrCodeInvalidBaseURL = "INVALID_BASE_URL",
     ErrCodeEmptyAPIKey = "EMPTY_API_KEY",
     ErrCodeAuthInvalid = "AUTH_INVALID",
@@ -131,13 +155,48 @@ export enum ErrorCode {
     ErrCodeUpstreamTimeout = "UPSTREAM_TIMEOUT",
     ErrCodeTLSError = "TLS_ERROR",
     ErrCodeNoModelsDetected = "NO_MODELS_DETECTED",
+    ErrCodeModelsReadFailed = "MODELS_READ_FAILED",
     ErrCodeDuplicateSource = "DUPLICATE_SOURCE",
-    ErrCodeServiceNotRunning = "SERVICE_NOT_RUNNING",
-    ErrCodeServiceAlreadyUp = "SERVICE_ALREADY_RUNNING",
-    ErrCodeServiceStartTimeout = "SERVICE_START_TIMEOUT",
+    ErrCodeUnsupportedProvider = "UNSUPPORTED_PROVIDER",
+    ErrCodeTemplateNotSelected = "TEMPLATE_NOT_SELECTED",
+    ErrCodeTemplateNotProxy = "TEMPLATE_NOT_PROXYABLE",
+    ErrCodeCatalogUnavailable = "CATALOG_UNAVAILABLE",
+    ErrCodeKeyValidationFailed = "KEY_VALIDATION_FAILED",
+
+    /**
+     * Account & login errors
+     */
+    ErrCodeInvalidCallback = "INVALID_CALLBACK",
+    ErrCodeLoginExpired = "LOGIN_EXPIRED",
     ErrCodeLoginInProgress = "LOGIN_IN_PROGRESS",
     ErrCodeLoginCancelled = "LOGIN_CANCELLED",
+    ErrCodeLoginFailed = "LOGIN_FAILED",
+    ErrCodeDeviceCodeExpired = "DEVICE_CODE_EXPIRED",
+    ErrCodeDeviceAuthDenied = "DEVICE_AUTH_DENIED",
+    ErrCodeAccountMismatch = "ACCOUNT_MISMATCH",
+    ErrCodeInvalidAccount = "INVALID_ACCOUNT",
+    ErrCodeAccountReadFailed = "ACCOUNT_READ_FAILED",
+    ErrCodeAccountDelFailed = "ACCOUNT_DELETE_FAILED",
     ErrCodeNotFound = "NOT_FOUND",
+
+    /**
+     * Quota errors
+     */
+    ErrCodeQuotaNoToken = "QUOTA_NO_TOKEN",
+    ErrCodeQuotaUnavailable = "QUOTA_UNAVAILABLE",
+    ErrCodeQuotaNoWindows = "QUOTA_NO_WINDOWS",
+    ErrCodeQuotaParseFailed = "QUOTA_PARSE_FAILED",
+    ErrCodeSubscriptionExpired = "SUBSCRIPTION_EXPIRED",
+
+    /**
+     * App, config, CLI & updater errors
+     */
+    ErrCodeAppNotReady = "APP_NOT_READY",
+    ErrCodeInvalidLanguage = "INVALID_LANGUAGE",
+    ErrCodeInvalidCheckInterval = "INVALID_CHECK_INTERVAL",
+    ErrCodeUpdateDevBuild = "UPDATE_DEV_BUILD",
+    ErrCodeUpdateBusy = "UPDATE_BUSY",
+    ErrCodeUpdateMissingChecksum = "UPDATE_MISSING_CHECKSUM",
     ErrCodeConfigRead = "CONFIG_READ_FAILED",
     ErrCodeConfigWrite = "CONFIG_WRITE_FAILED",
     ErrCodeCLIInstallFailed = "CLI_INSTALL_FAILED",
@@ -168,6 +227,17 @@ export interface ProviderTemplate {
 }
 
 /**
+ * RemoteLoginStatus is only returned through authenticated bindings. It never
+ * contains the device secret, PKCE verifier, callback code or account tokens.
+ */
+export interface RemoteLoginStatus {
+    "phase": string;
+    "url"?: string;
+    "code"?: string;
+    "redirect"?: string;
+}
+
+/**
  * ServiceSettings is the 服务 page.
  */
 export interface ServiceSettings {
@@ -176,6 +246,7 @@ export interface ServiceSettings {
     "port": number;
     "clientApiKeys": string[] | null;
     "clientKeyEntries": ClientKeyEntry[] | null;
+    "proxyMode": string;
     "proxyUrl": string;
     "routingStrategy": string;
     "debug": boolean;

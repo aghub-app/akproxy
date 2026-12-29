@@ -45,6 +45,20 @@ func DetectInstalledAgents() []string {
 	return found
 }
 
+// FindBinary locates an executable by name across process PATH (respecting
+// Windows PATHEXT via exec.LookPath), login-shell PATH, and common user/system
+// installation directories.
+func FindBinary(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", false
+	}
+	if path, err := exec.LookPath(name); err == nil {
+		return path, true
+	}
+	return findExecutableInDirs(name, agentSearchDirs())
+}
+
 func detectAgentsInDirs(names, dirs []string) []string {
 	found := make([]string, 0, len(names))
 	for _, name := range names {
@@ -56,10 +70,12 @@ func detectAgentsInDirs(names, dirs []string) []string {
 }
 
 func hasExecutableInDirs(name string, dirs []string) bool {
-	candidates := []string{name}
-	if runtime.GOOS == "windows" {
-		candidates = []string{name + ".exe", name + ".cmd", name + ".bat", name}
-	}
+	_, ok := findExecutableInDirs(name, dirs)
+	return ok
+}
+
+func findExecutableInDirs(name string, dirs []string) (string, bool) {
+	candidates := executableCandidates(name, runtime.GOOS, os.Getenv("PATHEXT"))
 	for _, dir := range dirs {
 		if dir == "" {
 			continue
@@ -71,11 +87,49 @@ func hasExecutableInDirs(name string, dirs []string) bool {
 				continue
 			}
 			if runtime.GOOS == "windows" || info.Mode()&0o111 != 0 {
-				return true
+				return full, true
 			}
 		}
 	}
-	return false
+	return "", false
+}
+
+func executableCandidates(name, goos, pathExt string) []string {
+	if goos != "windows" {
+		return []string{name}
+	}
+	exts := windowsPathExts(pathExt)
+	if ext := strings.ToLower(filepath.Ext(name)); ext != "" {
+		return []string{name}
+	}
+	candidates := make([]string, 0, len(exts))
+	for _, ext := range exts {
+		candidates = append(candidates, name+ext)
+	}
+	return candidates
+}
+
+func windowsPathExts(pathExt string) []string {
+	var exts []string
+	seen := make(map[string]struct{})
+	for _, raw := range strings.Split(pathExt, ";") {
+		ext := strings.ToLower(strings.TrimSpace(raw))
+		if ext == "" {
+			continue
+		}
+		if !strings.HasPrefix(ext, ".") {
+			ext = "." + ext
+		}
+		if _, ok := seen[ext]; ok {
+			continue
+		}
+		seen[ext] = struct{}{}
+		exts = append(exts, ext)
+	}
+	if len(exts) == 0 {
+		return []string{".exe", ".cmd", ".bat", ".com"}
+	}
+	return exts
 }
 
 func agentSearchDirs() []string {
@@ -87,6 +141,9 @@ func agentSearchDirs() []string {
 			return
 		}
 		clean := filepath.Clean(dir)
+		if !filepath.IsAbs(clean) {
+			return
+		}
 		if _, ok := seen[clean]; ok {
 			return
 		}
@@ -111,11 +168,17 @@ func agentSearchDirs() []string {
 		}
 		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
 			add(filepath.Join(localAppData, "pnpm"))
+			add(filepath.Join(localAppData, "Programs", "GitHub CLI"))
+		}
+		if programFiles := os.Getenv("ProgramFiles"); programFiles != "" {
+			add(filepath.Join(programFiles, "GitHub CLI"))
 		}
 		if home != "" {
 			add(filepath.Join(home, ".bun", "bin"))
 			add(filepath.Join(home, ".volta", "bin"))
 			add(filepath.Join(home, ".local", "bin"))
+			add(filepath.Join(home, ".claude", "local"))
+			add(filepath.Join(home, ".opencode", "bin"))
 		}
 		return dirs
 	}

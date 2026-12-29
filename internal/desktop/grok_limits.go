@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"net/http"
 	"strings"
@@ -22,14 +21,14 @@ func (grokSubscription) Spec() Spec {
 }
 
 func (grokSubscription) BrowserRoutes() []BrowserRoute {
-	return []BrowserRoute{{LoginID: "grok", Provider: "xai", Authenticator: auth.NewXAIAuthenticator()}}
+	return []BrowserRoute{{LoginID: "grok", Provider: "xai", TokenHost: "auth.x.ai", Authenticator: auth.NewXAIAuthenticator()}}
 }
 
 // Grok 的周窗口百分比来自 credits 计费接口，套餐名来自设置接口。按月计费的旧账号没有周窗口。
 func (grokSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
 	token := accessToken(record.Metadata)
 	if token == "" {
-		return AccountUsage{}, fmt.Errorf("这个账号没有可用的登录令牌")
+		return AccountUsage{}, NewAppError(ErrCodeQuotaNoToken, "这个账号没有可用的登录令牌", "", nil)
 	}
 	billing, plan, err := fetchGrokBillingAndPlan(ctx, token)
 	if err != nil {
@@ -43,34 +42,22 @@ func (grokSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth)
 }
 
 func fetchGrokBillingAndPlan(ctx context.Context, token string) ([]byte, string, error) {
-	billingBody := make(chan []byte, 1)
-	var billingErr error
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		body, err := grokGet(ctx, token, "https://cli-chat-proxy.grok.com/v1/billing?format=credits")
-		billingBody <- body
-		if err != nil {
-			billingErr = err
+	var (
+		wg         sync.WaitGroup
+		billing    []byte
+		billingErr error
+		plan       string
+	)
+	wg.Go(func() {
+		billing, billingErr = grokGet(ctx, token, "https://cli-chat-proxy.grok.com/v1/billing?format=credits")
+	})
+	wg.Go(func() {
+		if body, err := grokGet(ctx, token, "https://cli-chat-proxy.grok.com/v1/settings"); err == nil {
+			plan = grokPlanName(body)
 		}
-	}()
-	plan := make(chan string, 1)
-	go func() {
-		defer wg.Done()
-		body, err := grokGet(ctx, token, "https://cli-chat-proxy.grok.com/v1/settings")
-		if err != nil {
-			plan <- ""
-			return
-		}
-		plan <- grokPlanName(body)
-	}()
+	})
 	wg.Wait()
-	body := <-billingBody
-	if billingErr != nil {
-		return nil, <-plan, billingErr
-	}
-	return body, <-plan, nil
+	return billing, plan, billingErr
 }
 
 func grokGet(ctx context.Context, token, url string) ([]byte, error) {
@@ -95,26 +82,26 @@ func grokPlanName(body []byte) string {
 func parseGrokLimits(body []byte) ([]UsageWindow, error) {
 	var root map[string]any
 	if json.Unmarshal(body, &root) != nil {
-		return nil, fmt.Errorf("额度响应无法解析")
+		return nil, NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 	}
 	if config, ok := objectField(root, "config"); ok {
 		period, ok := objectField(config, "currentPeriod")
 		if !ok {
-			return nil, fmt.Errorf("额度响应无法解析")
+			return nil, NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 		}
 		startText := metadataString(period, "start")
 		endText := metadataString(period, "end")
 		start, startErr := time.Parse(time.RFC3339Nano, startText)
 		end, endErr := time.Parse(time.RFC3339Nano, endText)
 		if startErr != nil || endErr != nil || !end.After(start) {
-			return nil, fmt.Errorf("额度响应无法解析")
+			return nil, NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 		}
 		used := 0.0 // proto-JSON omits an explicit zero.
 		if value, found := config["creditUsagePercent"]; found {
 			var valid bool
 			used, valid = jsonNumber(value)
 			if !valid || math.IsNaN(used) || math.IsInf(used, 0) {
-				return nil, fmt.Errorf("额度响应无法解析")
+				return nil, NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 			}
 		}
 		if metadataString(period, "type") != "USAGE_PERIOD_TYPE_WEEKLY" {
@@ -129,7 +116,7 @@ func parseGrokLimits(body []byte) ([]UsageWindow, error) {
 		PeriodSeconds int64    `json:"period_duration_seconds"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("额度响应无法解析")
+		return nil, NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 	}
 	if payload.PeriodType != "weekly" || payload.UsedPercent == nil {
 		return nil, nil

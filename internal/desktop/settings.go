@@ -21,12 +21,15 @@ func EnvPort() (int, bool, error) {
 	}
 	port, err := strconv.Atoi(raw)
 	if err != nil || port < 1 || port > 65535 {
-		return 0, true, fmt.Errorf("%s 要填 1 到 65535 之间的端口", EnvPortKey)
+		return 0, true, NewAppError(ErrCodeInvalidPort, fmt.Sprintf("%s 要填 1 到 65535 之间的端口", EnvPortKey), FixOpenSettingsService, map[string]string{"env": EnvPortKey})
 	}
 	return port, true, nil
 }
 
 const (
+	proxySystem = "system"
+	proxyCustom = "custom"
+
 	listenLocal  = "local"
 	listenAll    = "all"
 	listenCustom = "custom"
@@ -41,9 +44,14 @@ const (
 // ReadService copies the 服务 page from a loaded config.
 func ReadService(cfg *config.Config) ServiceSettings {
 	if cfg == nil {
-		return ServiceSettings{ListenMode: listenLocal, Port: defaultPort, RoutingStrategy: strategyRoundRobin}
+		return ServiceSettings{ProxyMode: proxySystem, ListenMode: listenLocal, Port: defaultPort, RoutingStrategy: strategyRoundRobin}
 	}
 	mode, custom := listenModeFromHost(cfg.Host)
+	proxyURL := strings.TrimSpace(cfg.ProxyURL)
+	proxyMode := proxySystem
+	if proxyURL != "" {
+		proxyMode = proxyCustom
+	}
 	strategy := cfg.Routing.Strategy
 	if strategy == "" {
 		strategy = strategyRoundRobin
@@ -57,7 +65,8 @@ func ReadService(cfg *config.Config) ServiceSettings {
 		CustomHost:      custom,
 		Port:            port,
 		ClientAPIKeys:   append([]string(nil), cfg.APIKeys...),
-		ProxyURL:        cfg.ProxyURL,
+		ProxyMode:       proxyMode,
+		ProxyURL:        proxyURL,
 		RoutingStrategy: strategy,
 		Debug:           cfg.Debug,
 	}
@@ -66,26 +75,37 @@ func ReadService(cfg *config.Config) ServiceSettings {
 // ApplyService writes the 服务 page onto cfg and pins the account directory.
 func ApplyService(cfg *config.Config, in ServiceSettings, authDir string) error {
 	if cfg == nil {
-		return fmt.Errorf("没有配置")
+		return NewAppError(ErrCodeConfigRead, "没有配置", "", nil)
 	}
 	host, err := hostFromSettings(in)
 	if err != nil {
 		return err
 	}
 	if in.Port < 1 || in.Port > 65535 {
-		return fmt.Errorf("端口要在 1 到 65535 之间")
+		return NewAppError(ErrCodeInvalidPort, "端口要在 1 到 65535 之间", FixOpenSettingsService, nil)
 	}
 	if !validStrategy(in.RoutingStrategy) {
-		return fmt.Errorf("路由策略无效")
+		return NewAppError(ErrCodeInvalidRouting, "路由策略无效", "", nil)
 	}
 	keys, err := clientKeys(in.ClientAPIKeys)
 	if err != nil {
 		return err
 	}
+	proxyURL := strings.TrimSpace(in.ProxyURL)
+	switch in.ProxyMode {
+	case proxySystem:
+		proxyURL = ""
+	case proxyCustom:
+		if !validProxyURL(proxyURL) {
+			return invalidProxyError()
+		}
+	default:
+		return invalidProxyError()
+	}
 	cfg.Host = host
 	cfg.Port = in.Port
 	cfg.APIKeys = keys
-	cfg.ProxyURL = strings.TrimSpace(in.ProxyURL)
+	cfg.ProxyURL = proxyURL
 	cfg.Routing.Strategy = in.RoutingStrategy
 	cfg.Debug = in.Debug
 	cfg.AuthDir = authDir
@@ -101,10 +121,10 @@ func CheckRunnable(cfg *config.Config, authDir string) error {
 		return err
 	}
 	if cfg.Port < 1 || cfg.Port > 65535 {
-		return fmt.Errorf("端口要在 1 到 65535 之间")
+		return NewAppError(ErrCodeInvalidPort, "端口要在 1 到 65535 之间", FixOpenSettingsService, nil)
 	}
 	if cfg.TLS.Enable && (strings.TrimSpace(cfg.TLS.Cert) == "" || strings.TrimSpace(cfg.TLS.Key) == "") {
-		return fmt.Errorf("打开 TLS 时要填写证书和私钥路径")
+		return NewAppError(ErrCodeTLSCertRequired, "打开 TLS 时要填写证书和私钥路径", FixOpenSettingsService, nil)
 	}
 	return nil
 }
@@ -112,13 +132,13 @@ func CheckRunnable(cfg *config.Config, authDir string) error {
 // CheckSavedFile rejects a config that must not be written or kept.
 func CheckSavedFile(cfg *config.Config, authDir string) error {
 	if cfg == nil {
-		return fmt.Errorf("没有配置")
+		return NewAppError(ErrCodeConfigRead, "没有配置", "", nil)
 	}
 	if err := atLeastOneClientKey(cfg.APIKeys); err != nil {
 		return err
 	}
 	if filepathClean(cfg.AuthDir) != filepathClean(authDir) {
-		return fmt.Errorf("账号目录必须留在这个应用里")
+		return NewAppError(ErrCodeInvalidAuthDir, "账号目录必须留在这个应用里", "", nil)
 	}
 	return nil
 }
@@ -129,7 +149,7 @@ func atLeastOneClientKey(keys []string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("至少保留一把客户端密钥")
+	return NewAppError(ErrCodeNoClientKeys, "至少保留一把客户端密钥", FixOpenSettingsKeys, nil)
 }
 
 // SavedListen reads the listen tuple that a start would bind.
@@ -170,7 +190,7 @@ func ClientBaseURL(configPath string) (string, error) {
 	}
 	address, _ := ClientURL(SavedListen(cfg))
 	if address == "" {
-		return "", fmt.Errorf("服务地址无效")
+		return "", NewAppError(ErrCodeInvalidListenHost, "服务地址无效", FixOpenSettingsService, nil)
 	}
 	return address, nil
 }
@@ -209,14 +229,14 @@ func hostFromSettings(in ServiceSettings) (string, error) {
 	case listenCustom:
 		host := strings.TrimSpace(in.CustomHost)
 		if host == "" {
-			return "", fmt.Errorf("要填写自定义监听地址")
+			return "", NewAppError(ErrCodeInvalidListenHost, "要填写自定义监听地址", FixOpenSettingsService, map[string]string{"reason": "empty"})
 		}
 		if strings.Contains(host, "://") || strings.ContainsAny(host, " /\\") {
-			return "", fmt.Errorf("监听地址无效")
+			return "", NewAppError(ErrCodeInvalidListenHost, "监听地址无效", FixOpenSettingsService, nil)
 		}
 		return host, nil
 	default:
-		return "", fmt.Errorf("监听范围无效")
+		return "", NewAppError(ErrCodeInvalidListenScope, "监听范围无效", FixOpenSettingsService, nil)
 	}
 }
 
@@ -238,13 +258,13 @@ func clientKeys(keys []string) ([]string, error) {
 			continue
 		}
 		if _, ok := seen[key]; ok {
-			return nil, fmt.Errorf("客户端密钥不能重复")
+			return nil, NewAppError(ErrCodeDuplicateClientKey, "客户端密钥不能重复", FixOpenSettingsKeys, nil)
 		}
 		seen[key] = struct{}{}
 		out = append(out, key)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("至少保留一把客户端密钥")
+		return nil, NewAppError(ErrCodeNoClientKeys, "至少保留一把客户端密钥", FixOpenSettingsKeys, nil)
 	}
 	return out, nil
 }

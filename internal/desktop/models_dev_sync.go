@@ -291,7 +291,9 @@ func isEligibleSupplementalChatModel(m CatalogModel) bool {
 	if strings.EqualFold(strings.TrimSpace(m.Status), "deprecated") {
 		return false
 	}
-	if len(m.OutputModalities) > 0 && !containsStringFold(m.OutputModalities, "text") {
+	if len(m.OutputModalities) > 0 && !slices.ContainsFunc(m.OutputModalities, func(modality string) bool {
+		return strings.EqualFold(strings.TrimSpace(modality), "text")
+	}) {
 		return false
 	}
 	for _, kw := range nonChatModelKeywords {
@@ -337,15 +339,6 @@ func normalizeModalities(modalities []string) []string {
 		return []string{"text"}
 	}
 	return out
-}
-
-func containsStringFold(items []string, target string) bool {
-	for _, item := range items {
-		if strings.EqualFold(strings.TrimSpace(item), target) {
-			return true
-		}
-	}
-	return false
 }
 
 func extractModelIDs(models []*cliproxy.ModelInfo) []string {

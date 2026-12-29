@@ -3,7 +3,6 @@
 package desktop
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,24 +14,24 @@ import (
 
 func installCLIBinary(bundled, dest string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return fmt.Errorf("无法创建命令目录: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法创建命令目录", "", map[string]string{"reason": "mkdir"}, err)
 	}
 	in, err := os.Open(bundled)
 	if err != nil {
-		return fmt.Errorf("找不到随附的命令行程序: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "找不到随附的命令行程序", "", map[string]string{"reason": "missing_cli"}, err)
 	}
 	defer in.Close()
 	out, err := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
 	if err != nil {
-		return fmt.Errorf("无法替换已有的 akproxy 命令: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法替换已有的 akproxy 命令", "", map[string]string{"reason": "replace"}, err)
 	}
 	_, copyErr := io.Copy(out, in)
 	closeErr := out.Close()
 	if copyErr != nil {
-		return fmt.Errorf("无法安装 akproxy 命令: %w", copyErr)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法安装 akproxy 命令", "", map[string]string{"reason": "install"}, copyErr)
 	}
 	if closeErr != nil {
-		return fmt.Errorf("无法安装 akproxy 命令: %w", closeErr)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法安装 akproxy 命令", "", map[string]string{"reason": "install"}, closeErr)
 	}
 	return nil
 }
@@ -48,12 +47,12 @@ func removeUserPath(home string) error {
 func updateUserPath(dir string, add bool) error {
 	key, err := registry.OpenKey(registry.CURRENT_USER, `Environment`, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
-		return fmt.Errorf("无法写入终端 PATH: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法写入终端 PATH", "", map[string]string{"reason": "path"}, err)
 	}
 	defer key.Close()
 	existing, _, err := key.GetStringValue("Path")
 	if err != nil && err != registry.ErrNotExist {
-		return fmt.Errorf("无法写入终端 PATH: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法写入终端 PATH", "", map[string]string{"reason": "path"}, err)
 	}
 	var next string
 	var changed bool
@@ -66,7 +65,7 @@ func updateUserPath(dir string, add bool) error {
 		return nil
 	}
 	if err := key.SetExpandStringValue("Path", next); err != nil {
-		return fmt.Errorf("无法写入终端 PATH: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法写入终端 PATH", "", map[string]string{"reason": "path"}, err)
 	}
 	notifyPathChange()
 	return nil

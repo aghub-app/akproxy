@@ -14,7 +14,7 @@
 - **Codex**：创建临时目录写入符合 Codex catalog schema 的 `catalog.json`（含全量 `models`），退出后清理。通过 `-c model_provider=akproxy`、`model_providers.akproxy.*`、`model_catalog_json="<临时文件>"`（以及未显式传 `-m`/`--model` 时的 `-c model=...`）直接叠加在用户原有 `~/.codex/config.toml` 上，无需复制 `~/.codex`，保留用户既有会话、MCP 与规则；密钥仅经 `AKPROXY_CLI_KEY` 环境变量传递。
 - **OpenCode**：配置仍在本次进程的 `OPENCODE_CONFIG_CONTENT` 环境变量里，provider 用 `@ai-sdk/openai-compatible`，地址带 `/v1`，将全部可用模型写入 `provider.akproxy.models`，`model` 设为 `akproxy/<默认模型>`，不写磁盘文件。
 - **Pi**：本次进程使用临时目录作为 `PI_CODING_AGENT_DIR`，退出后清理。若 `~/.pi/agent` 存在，优先软链除 `models.json`/`settings.json` 外的已有内容（扩展、主题、会话等；不支持创建软链的系统改为复制）并合并原 `settings.json` 的非模型偏好，再写入包含全量模型的 `models.json` 与指向 `akproxy` 的 `settings.json`。`apiKey` 写成 `$AKPROXY_CLI_KEY`，不修改 `~/.pi`。
-- 查找顺序：先 `PATH`。Claude 再看 `~/.local/bin` 和 `~/.claude/local`。OpenCode 再看 `~/.opencode/bin`。找不到就失败。
+- 查找顺序：复用 `desktop.FindBinary`，先走标准库 `exec.LookPath`（原生尊重全平台 `PATH` 与 Windows `PATHEXT`），未命中再按绝对路径扫描 login-shell `PATH` 及常见用户/包管理器安装目录（含 `~/.local/bin`、`~/.claude/local`、`~/.opencode/bin`、`%APPDATA%\npm` 等），与桌面首页 Agent 检测保持同一口径；找不到就失败。
 - `akproxy model` 保留为可选的终端查看/固定默认模型命令，选择界面见 `cli-model-picker.md`。
 
 ## 备选

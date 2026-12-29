@@ -1,0 +1,126 @@
+//go:build server
+
+package main
+
+import (
+	"crypto/subtle"
+	"fmt"
+	"log"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+
+	"akproxy/internal/desktop"
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+const buildMode = "server"
+
+func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--device-login" {
+		if err := desktop.RunDeviceWorker(os.Args[2]); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	opts, err := serverOptions()
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Wails 3.2 constructs host:port with Sprintf, including env overrides.
+	if ip := net.ParseIP(os.Getenv("WAILS_SERVER_HOST")); ip != nil && strings.Contains(os.Getenv("WAILS_SERVER_HOST"), ":") {
+		if err := os.Setenv("WAILS_SERVER_HOST", "["+ip.String()+"]"); err != nil {
+			log.Fatal(err)
+		}
+	}
+	// Wails' server loop handles SIGINT/SIGTERM and runs ServiceShutdown.
+	if err := application.New(opts).Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func serverOptions() (application.Options, error) {
+	host := os.Getenv("WAILS_SERVER_HOST")
+	token := os.Getenv("AKPROXY_WEB_TOKEN")
+	if strings.TrimSpace(token) == "" {
+		token = ""
+	}
+	local := host == "" || strings.EqualFold(host, "localhost") || net.ParseIP(strings.Trim(host, "[]")).IsLoopback()
+	if !local && token == "" && os.Getenv("AKPROXY_WEB_NO_AUTH") != "1" {
+		return application.Options{}, fmt.Errorf("non-loopback WAILS_SERVER_HOST requires AKPROXY_WEB_TOKEN (or explicitly set AKPROXY_WEB_NO_AUTH=1 behind an authenticated reverse proxy)")
+	}
+	var origins []string
+	for origin := range strings.SplitSeq(os.Getenv("AKPROXY_WEB_ORIGINS"), ",") {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	opts := application.Options{
+		Name: "akproxy", Services: []application.Service{application.NewService(NewApp())},
+		Assets:       application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
+		Server:       application.ServerOptions{WebSocketOriginPatterns: origins},
+		MarshalError: desktop.MarshalAppError,
+		Logger:       slog.Default(), DisableDefaultSignalHandler: true,
+	}
+	if token != "" {
+		opts.Assets.Middleware = basicAuth(token)
+	}
+	return opts, nil
+}
+
+func basicAuth(token string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, password, ok := r.BasicAuth()
+			if !ok || subtle.ConstantTimeCompare([]byte(password), []byte(token)) != 1 {
+				w.Header().Set("WWW-Authenticate", `Basic realm="akproxy"`)
+				http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+type platformState struct{ prefsMu sync.Mutex }
+
+func (a *App) prepareRuntime() error {
+	service, err := desktop.NewServerRuntime(func(event string, _ any) {
+		// The event socket is outside AssetOptions.Middleware. Invalidate only.
+		switch event {
+		case "server:status", "login:done":
+			application.Get().Event.Emit(event)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	a.desktop = service
+	return nil
+}
+
+func (a *App) UpdatePrefStatus() (UpdatePrefsStatus, error) {
+	a.prefsMu.Lock()
+	defer a.prefsMu.Unlock()
+	return UpdatePrefsStatus{Prefs: desktop.ReadAppPrefs(prefsRoot()), Platform: platformLabel()}, nil
+}
+
+func (a *App) SaveUpdatePrefs(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
+	a.prefsMu.Lock()
+	defer a.prefsMu.Unlock()
+	root := prefsRoot()
+	prefs := desktop.ReadAppPrefs(root)
+	in.AutoCheck, in.AutoUpdate, in.UpdateChannel, in.CheckIntervalHours = prefs.AutoCheck, prefs.AutoUpdate, prefs.UpdateChannel, prefs.CheckIntervalHours
+	in.SidebarPins, in.CLIEnabled = prefs.SidebarPins, prefs.CLIEnabled
+	in = desktop.NormalizeAppPrefs(in)
+	if err := desktop.WriteAppPrefs(root, in); err != nil {
+		return UpdatePrefsStatus{}, err
+	}
+	if app := application.Get(); app != nil {
+		app.Event.Emit("updates:prefs")
+	}
+	return UpdatePrefsStatus{Prefs: in, Platform: platformLabel()}, nil
+}

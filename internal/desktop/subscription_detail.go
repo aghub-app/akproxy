@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"errors"
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy"
@@ -28,7 +27,7 @@ func (r *Runtime) SubscriptionAccountDetail(page, id string) (SubscriptionAccoun
 	registry := r.subscriptions()
 	service := registry.byID[page]
 	if service == nil || id == "" {
-		return SubscriptionAccountDetail{}, errors.New("账号不存在")
+		return SubscriptionAccountDetail{}, NewAppError(ErrCodeNotFound, "账号不存在", "", map[string]string{"resource": "account"})
 	}
 
 	if service.keyPlan != nil {
@@ -38,7 +37,7 @@ func (r *Runtime) SubscriptionAccountDetail(page, id string) (SubscriptionAccoun
 		}
 		idx := findSourceIndex(records, id)
 		if idx < 0 || records[idx].Page != page {
-			return SubscriptionAccountDetail{}, errors.New("账号不存在")
+			return SubscriptionAccountDetail{}, NewAppError(ErrCodeNotFound, "账号不存在", "", map[string]string{"resource": "account"})
 		}
 		rec := records[idx]
 		ids := rec.modelIDs()
@@ -101,7 +100,7 @@ func (r *Runtime) SubscriptionAccountDetail(page, id string) (SubscriptionAccoun
 		return detail, nil
 	}
 
-	return SubscriptionAccountDetail{}, errors.New("账号不存在")
+	return SubscriptionAccountDetail{}, NewAppError(ErrCodeNotFound, "账号不存在", "", map[string]string{"resource": "account"})
 }
 
 func (r *Runtime) buildSubscriptionModels(catProvider string, raw []*cliproxy.ModelInfo) []APISourceModel {
