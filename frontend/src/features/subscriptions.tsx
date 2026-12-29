@@ -209,10 +209,12 @@ export function SubscriptionIndex() {
             <Plus size={15} trigger="auto" />
             {t("添加订阅")}
           </Button>
-          <Button variant="outline" onClick={() => setImportOpen(true)}>
-            <Download size={15} trigger="auto" />
-            {t("导入本地订阅")}
-          </Button>
+          {!isServer && (
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              <Download size={15} trigger="auto" />
+              {t("导入本地订阅")}
+            </Button>
+          )}
           {loginActive ? (
             <Button variant="outline" onClick={cancelLogin}>
               {t("取消登录")}
@@ -329,7 +331,7 @@ export function SubscriptionIndex() {
         })() : null}
       </Dialog>
       <AddSubscription session={session} />
-      <ImportLocalSubscriptions open={importOpen} onOpenChange={setImportOpen} />
+      {!isServer && <ImportLocalSubscriptions open={importOpen} onOpenChange={setImportOpen} />}
       <DeviceCode session={session} />
       {session.callback && <CallbackDialog key={session.callback.id} login={session.callback} session={session} />}
       {deleteDialog}

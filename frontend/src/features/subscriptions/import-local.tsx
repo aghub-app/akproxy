@@ -269,7 +269,7 @@ export function ImportLocalSubscriptions({
               onClick={() => importMutation.mutate(selectedList)}
             >
               {selectedList.length > 0
-                ? t("导入所选 ({count})", { count: selectedList.length })
+                ? t("导入所选（{count}）", { count: selectedList.length })
                 : t("导入所选")}
             </Button>
           </div>

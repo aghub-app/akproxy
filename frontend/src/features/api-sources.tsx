@@ -23,6 +23,7 @@ import { SourceDetails } from "@/features/source-details";
 import { matchesSource } from "@/lib/navigation";
 import { api, errorText, type APISource, type LocalImportBatchResult } from "@/lib/desktop";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
+import { isServer } from "@/lib/runtime";
 import { usePresentation } from "@/presentation";
 import { useRefreshModels } from "./card-actions";
 import { useLocalImport } from "./sources/local-import";
@@ -108,10 +109,12 @@ export const APISourcesPanel: FC = () => {
         <SquarePen size={15} trigger="auto" />
         {t("手动添加")}
       </Button>
-      <Button variant={rows?.length ? "ghost" : "outline"} onClick={localImport.open}>
-        <Download size={15} trigger="auto" />
-        {t("从本地导入")}
-      </Button>
+      {!isServer && (
+        <Button variant={rows?.length ? "ghost" : "outline"} onClick={localImport.open}>
+          <Download size={15} trigger="auto" />
+          {t("从本地导入")}
+        </Button>
+      )}
     </>
   );
 
@@ -133,7 +136,7 @@ export const APISourcesPanel: FC = () => {
         </Empty>
         {picker.dialog}
         {manual.dialog}
-        {localImport.dialog}
+        {!isServer && localImport.dialog}
       </>
     );
   }
@@ -227,7 +230,7 @@ export const APISourcesPanel: FC = () => {
       </Dialog>
       {picker.dialog}
       {manual.dialog}
-      {localImport.dialog}
+      {!isServer && localImport.dialog}
       <AlertDialog
         open={pendingDelete !== null}
         onOpenChange={(open) => {

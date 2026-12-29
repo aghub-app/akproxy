@@ -615,7 +615,6 @@ const english: Record<string, string> = {
   "发现 {count} 个账号，已选 {selected} 个": "{count} found, {selected} selected",
   "全选": "Select all",
   "已导入": "Already added",
-  "导入所选 ({count})": "Import selected ({count})",
   "已导入 {count} 个账号": "Imported {count} account(s)",
   "已导入 {count} 个账号，跳过 {skipped} 个已存在账号": "Imported {count} account(s), skipped {skipped} already added",
   "所选账号均已存在，未重复导入": "Selected accounts are already added",

@@ -360,7 +360,7 @@ export function useLocalImport(
                       </div>
                       {res?.status === "failed" && res.error ? (
                         <p role="alert" className="pl-7 text-xs wrap-anywhere text-destructive-foreground">
-                          {res.error}
+                          {errorText(res.error, locale)}
                         </p>
                       ) : null}
                     </div>
@@ -373,7 +373,7 @@ export function useLocalImport(
 
         {(warnings.length > 0 || submitError) && (
           <div className="px-4 py-2 text-xs text-destructive-foreground">
-            {submitError || warnings.join("；")}
+            {submitError || warnings.map((warning) => errorText(warning, locale)).join(locale === "en" ? "; " : "；")}
           </div>
         )}
 
