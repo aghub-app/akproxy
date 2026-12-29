@@ -53,12 +53,13 @@
   - 探测不到任何可用模型或鉴权/连接失败时直接拒绝添加并给出明确错误原因。
   - 探测成功后按原模型名保存到 `sources.json`，运行中的代理通过 `openai-compatibility` 或 `claude-api-key` 热重载生效。
 
-### 4.5 从本地导入（Magpie / CC-Switch）
+### 4.5 从本地导入
 
-- API 来源页空状态与列表顶部提供第三个入口：**「从本地导入」**。
-- 打开弹窗后自动扫描本机 Magpie（`~/.config/magpie/providers.json`）与 CC-Switch（`~/.cc-switch/cc-switch.db`，若不存在则回退 `config.json`，支持 `CC_SWITCH_CONFIG_DIR`）中的 API 供应商。
-- 扫描自动过滤无 API Key、无有效远程地址、Magpie 已隐藏项、CC-Switch 托管 OAuth 项，以及指向 `localhost`/`127.0.0.1`/`::1` 等本机回环地址的条目；与 `sources.json` 已有来源按规范化地址和密钥比对，已存在的条目灰置标记「已添加」。
-- 弹窗支持即时搜索（按名称、域名、来源工具或脱敏密钥尾号）、来源工具筛选与「全选可导入 / 取消全选」，脱敏密钥遵循直播模式打码；明文密钥仅保留在后端内存，不跨边界传到前端。
+- API 来源页空状态与列表顶部在桌面模式下提供第三个入口：**「从本地导入」**（Server/Docker 模式下隐藏）。
+- 弹窗采用通用**两步流程**：
+  1. **选择检测到的本地来源**：打开弹窗后自动扫描本机受支持工具的 API 供应商配置——Magpie（`~/.config/magpie/providers.json`）、CC-Switch（`$CC_SWITCH_CONFIG_DIR` 或 `~/.cc-switch/cc-switch.db`，若不存在则回退 `config.json`）、OpenCode（`$XDG_CONFIG_HOME` / `~/.config/opencode/opencode.json` 与 `$XDG_DATA_HOME` / `~/.local/share/opencode/auth.json`）、Claude Code（`$CLAUDE_CONFIG_DIR` / `~/.claude/settings.json`）及 Codex CLI（`$CODEX_HOME` / `~/.codex/config.toml` 与 `~/.codex/auth.json`）。界面**仅展示本机实际检测到且至少包含 1 个有效候选项的工具来源**（含工具名与发现/可导入数量）；未在用户机器上检测到的工具绝不显示或提及。当未检测到任何可导入来源时，展示通用空状态与「重新扫描」按钮。
+  2. **选择并导入所选来源的供应商**：点击某一来源后进入二级列表，顶部提供返回来源列表按钮、来源名称、即时搜索框（按名称、域名、应用类型或脱敏密钥尾号筛选）与「重新扫描」；下方提供「全选可导入 / 取消全选」与复选框列表。
+- 扫描自动过滤无 API Key、无有效远程地址、Magpie 已隐藏项、CC-Switch 托管 OAuth 项，以及指向 `localhost`/`127.0.0.1`/`::1` 等本机回环地址的条目；与 `sources.json` 已有来源按规范化地址和密钥比对，已存在的条目灰置标记「已添加」。脱敏密钥遵循直播模式打码；明文密钥仅保留在后端内存，不跨边界传到前端。
 - 点击「导入所选」后并发探测并写入 `sources.json`（保留原供应商可读名称，不改动 `config.yaml`），单条失败仅在该项下方内联提示原因，不阻断其余选中项的导入。
 
 ### 5. 极简卡片交互
@@ -93,4 +94,4 @@
 9. 含凭据的地址、未通过校验的文档链接和完整密钥不出现在详情中。无本地模板缓存时仍能查看来源与模型。
 10. 没有手写上游时，三种协议的受管模型均可列出和对话。刷新替换旧模型，删除后不再路由。检查每次操作前后用户 YAML 字节相同。
 11. 旧记录只恢复唯一匹配的绑定。手写和有歧义的上游保持原样，删除或刷新已迁移的卡片后旧模型不会重新出现。来源文件损坏时提示错误并保留原文件。无效投影或写入失败不改变可用来源。
-12. 「从本地导入」可检索本机 Magpie 与 CC-Switch 中带远程地址和 API Key 的供应商，自动跳过回环地址、隐藏项与托管 OAuth，不向渲染层暴露明文密钥；勾选批量导入时单条失败不影响其余条目，成功后保留原名称写入 `sources.json` 且不改变 `config.yaml` 字节。
+12. 桌面模式下「从本地导入」采用两步流程，自动检测本机已安装工具（Magpie、CC-Switch、OpenCode、Claude Code、Codex CLI）中带远程地址和 API Key 的供应商；第一步仅展示实际检测到且含候选项的来源（无来源时展示通用空状态，不硬编码未安装工具名），自动跳过回环地址、隐藏项与托管 OAuth，不向渲染层暴露明文密钥；第二步勾选批量导入时单条失败不影响其余条目，成功后保留原名称写入 `sources.json` 且不改变 `config.yaml` 字节；Server 模式下隐藏该入口。

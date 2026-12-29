@@ -36,10 +36,53 @@ func TestScanLocalSubscriptionsMissingFile(t *testing.T) {
 		t.Fatalf("ScanLocalSubscriptions: %v", err)
 	}
 	if res.Found {
-		t.Fatalf("expected Found=false when logins.json is absent")
+		t.Fatalf("expected Found=false when no local tools exist")
+	}
+	if len(res.Origins) != 0 {
+		t.Fatalf("expected 0 origins, got %+v", res.Origins)
 	}
 	if len(res.Candidates) != 0 {
 		t.Fatalf("expected 0 candidates, got %d", len(res.Candidates))
+	}
+}
+
+func TestScanLocalSubscriptions_EmptyOrApiKeyOnlyToolsOmittedFromOrigins(t *testing.T) {
+	root := t.TempDir()
+	authDir := filepath.Join(root, "auths")
+	magpieDir := filepath.Join(root, "magpie")
+	if err := os.MkdirAll(authDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(magpieDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Magpie has only an unsupported plugin entry.
+	writeJSONFixture(t, filepath.Join(magpieDir, "logins.json"), []map[string]any{
+		{"id": "m1", "agent": "plugin:raccoon", "user": "raccoon@example.com"},
+	})
+	// Codex CLI has only an API key, no OAuth tokens.
+	codexAuth := filepath.Join(root, "codex-auth.json")
+	writeJSONFixture(t, codexAuth, map[string]any{
+		"OPENAI_API_KEY": "sk-api-key-only",
+	})
+
+	rt := &Runtime{
+		paths: Paths{Root: root, Auth: authDir},
+		localSubImportPaths: func() localSubscriptionImportLocations {
+			return localSubscriptionImportLocations{
+				MagpieDir: magpieDir,
+				CodexAuth: codexAuth,
+			}
+		},
+	}
+
+	res, err := rt.ScanLocalSubscriptions()
+	if err != nil {
+		t.Fatalf("ScanLocalSubscriptions: %v", err)
+	}
+	if res.Found || len(res.Origins) != 0 || len(res.Candidates) != 0 {
+		t.Fatalf("expected empty scan when no valid OAuth subscriptions exist, got %+v", res)
 	}
 }
 
@@ -202,6 +245,9 @@ func TestScanAndImportLocalSubscriptions(t *testing.T) {
 	if !scan1.Found {
 		t.Fatalf("expected Found=true")
 	}
+	if len(scan1.Origins) != 1 || scan1.Origins[0] != (LocalImportOrigin{ID: importOriginMagpie, Label: "Magpie", Count: 3, ImportableCount: 2}) {
+		t.Fatalf("unexpected origins: %+v", scan1.Origins)
+	}
 	if len(scan1.Candidates) != 3 {
 		t.Fatalf("expected 3 candidates (alice codex, existing codex, grok), got %d: %+v", len(scan1.Candidates), scan1.Candidates)
 	}
@@ -238,6 +284,9 @@ func TestScanAndImportLocalSubscriptions(t *testing.T) {
 
 	var aliceID, existingID, grokID string
 	for _, c := range scan1.Candidates {
+		if c.Source != importOriginMagpie || c.SourceLabel != "Magpie" {
+			t.Fatalf("unexpected source metadata: %+v", c)
+		}
 		switch c.Label {
 		case "alice@example.com":
 			aliceID = c.ID
@@ -312,6 +361,248 @@ func TestScanAndImportLocalSubscriptions(t *testing.T) {
 	// Importing an unknown ID must fail cleanly.
 	if _, err := rt.ImportLocalSubscriptions([]string{"nonexistent-id"}); err == nil {
 		t.Fatalf("expected error for unknown candidate ID")
+	}
+}
+
+func TestScanAndImportLocalSubscriptions_MultiSource(t *testing.T) {
+	root := t.TempDir()
+	authDir := filepath.Join(root, "auths")
+	ccSwitchDir := filepath.Join(root, "cc-switch")
+	if err := os.MkdirAll(authDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(ccSwitchDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	expUnix := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC).Unix()
+
+	// 1. CC-Switch: codex_oauth_auth.json + xai_oauth_auth.json + copilot_auth.json
+	ccsCodexIDToken := makeTestJWT(t, map[string]any{
+		"email": "ccs-codex@example.com",
+		"exp":   expUnix,
+		"https://api.openai.com/auth": map[string]any{
+			"chatgpt_account_id": "ccs-acct-1",
+			"chatgpt_plan_type":  "team",
+		},
+	})
+	writeJSONFixture(t, filepath.Join(ccSwitchDir, "codex_oauth_auth.json"), map[string]any{
+		"version":            2,
+		"default_account_id": "local-1",
+		"accounts": map[string]any{
+			"local-1": map[string]any{
+				"account_id":                "local-1",
+				"chatgpt_account_id":        "ccs-acct-1",
+				"email":                     "ccs-codex@example.com",
+				"refresh_token":             "secret-ccs-codex-refresh",
+				"id_token":                  ccsCodexIDToken,
+				"authenticated_at":          1700000000,
+				"token_updated_at_ms":       1700000000000,
+				"access_token":              "secret-ccs-codex-access",
+				"access_token_expires_at_ms": expUnix * 1000,
+			},
+		},
+	})
+	writeJSONFixture(t, filepath.Join(ccSwitchDir, "xai_oauth_auth.json"), map[string]any{
+		"version":            1,
+		"default_account_id": "xai-1",
+		"accounts": map[string]any{
+			"xai-1": map[string]any{
+				"account_id":       "xai-ccs-sub-1",
+				"login":            "ccs-grok@example.com",
+				"refresh_token":    "secret-ccs-xai-refresh",
+				"authenticated_at": 1700000000,
+				"requires_reauth":  false,
+			},
+			"xai-reauth": map[string]any{
+				"account_id":      "xai-ccs-sub-2",
+				"login":           "expired@example.com",
+				"refresh_token":   "secret-ccs-xai-skip",
+				"requires_reauth": true,
+			},
+		},
+	})
+	writeJSONFixture(t, filepath.Join(ccSwitchDir, "copilot_auth.json"), map[string]any{
+		"version":            3,
+		"default_account_id": "12345",
+		"accounts": map[string]any{
+			"12345": map[string]any{
+				"github_token":     "gho_secret_ccs_copilot_token",
+				"authenticated_at": 1700000000,
+				"github_domain":    "github.com",
+				"user": map[string]any{
+					"login": "octocat",
+					"id":    12345,
+				},
+			},
+			"99999": map[string]any{
+				"github_token":  "gho_enterprise_skip",
+				"github_domain": "ghe.corp.example.com",
+				"user": map[string]any{
+					"login": "corpuser",
+					"id":    99999,
+				},
+			},
+		},
+	})
+
+	// 2. Codex CLI ~/.codex/auth.json
+	codexAuthPath := filepath.Join(root, "codex-auth.json")
+	codexCLIIDToken := makeTestJWT(t, map[string]any{
+		"email": "cli-codex@example.com",
+		"exp":   expUnix,
+		"https://api.openai.com/auth": map[string]any{
+			"chatgpt_account_id": "cli-acct-1",
+			"chatgpt_plan_type":  "plus",
+		},
+	})
+	writeJSONFixture(t, codexAuthPath, map[string]any{
+		"auth_mode":    "chatgpt",
+		"last_refresh": "2026-12-28T00:00:00Z",
+		"tokens": map[string]any{
+			"id_token":      codexCLIIDToken,
+			"access_token":  "secret-cli-codex-access",
+			"refresh_token": "secret-cli-codex-refresh",
+			"account_id":    "cli-acct-1",
+		},
+	})
+
+	// 3. Claude Code ~/.claude/.credentials.json
+	claudeCredsPath := filepath.Join(root, "claude-creds.json")
+	writeJSONFixture(t, claudeCredsPath, map[string]any{
+		"organizationUuid": "org-uuid-1234",
+		"claudeAiOauth": map[string]any{
+			"accessToken":      "secret-claude-code-access",
+			"refreshToken":     "secret-claude-code-refresh",
+			"expiresAt":        expUnix * 1000,
+			"subscriptionType": "max",
+			"rateLimitTier":    "default_claude_max_20x",
+		},
+	})
+
+	// 4. OpenCode ~/.local/share/opencode/auth.json
+	openCodeAuthPath := filepath.Join(root, "opencode-auth.json")
+	ocGrokAccess := makeTestJWT(t, map[string]any{
+		"iss":   "https://auth.x.ai",
+		"sub":   "oc-xai-sub-1",
+		"email": "oc-grok@example.com",
+		"exp":   expUnix,
+	})
+	writeJSONFixture(t, openCodeAuthPath, map[string]any{
+		"api-only": map[string]any{
+			"type": "api",
+			"key":  "sk-should-ignore",
+		},
+		"xai": map[string]any{
+			"type":    "oauth",
+			"access":  ocGrokAccess,
+			"refresh": "secret-oc-xai-refresh",
+			"expires": expUnix * 1000,
+		},
+	})
+
+	rt := &Runtime{
+		paths: Paths{Root: root, Auth: authDir},
+		localSubImportPaths: func() localSubscriptionImportLocations {
+			return localSubscriptionImportLocations{
+				MagpieDir:    filepath.Join(root, "missing-magpie"),
+				CCSwitchDir:  ccSwitchDir,
+				CodexAuth:    codexAuthPath,
+				ClaudeCreds:  claudeCredsPath,
+				OpenCodeAuth: openCodeAuthPath,
+			}
+		},
+	}
+
+	scan, err := rt.ScanLocalSubscriptions()
+	if err != nil {
+		t.Fatalf("ScanLocalSubscriptions: %v", err)
+	}
+	if !scan.Found {
+		t.Fatal("expected Found=true")
+	}
+
+	wantOrigins := []LocalImportOrigin{
+		{ID: importOriginCCSwitch, Label: "CC-Switch", Count: 3, ImportableCount: 3},
+		{ID: importOriginCodexCLI, Label: "Codex CLI", Count: 1, ImportableCount: 1},
+		{ID: importOriginClaudeCode, Label: "Claude Code", Count: 1, ImportableCount: 1},
+		{ID: importOriginOpenCode, Label: "OpenCode", Count: 1, ImportableCount: 1},
+	}
+	if len(scan.Origins) != len(wantOrigins) {
+		t.Fatalf("expected %d origins, got %+v", len(wantOrigins), scan.Origins)
+	}
+	for i, want := range wantOrigins {
+		if scan.Origins[i] != want {
+			t.Fatalf("origin[%d] = %+v, want %+v", i, scan.Origins[i], want)
+		}
+	}
+
+	// Ensure zero secrets leak into wire JSON.
+	wire, err := json.Marshal(scan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{
+		"secret-ccs-codex-refresh",
+		"secret-ccs-codex-access",
+		"secret-ccs-xai-refresh",
+		"gho_secret_ccs_copilot_token",
+		"secret-cli-codex-access",
+		"secret-cli-codex-refresh",
+		"secret-claude-code-access",
+		"secret-claude-code-refresh",
+		"secret-oc-xai-refresh",
+	} {
+		if strings.Contains(string(wire), secret) {
+			t.Fatalf("scan JSON leaked secret %q", secret)
+		}
+	}
+
+	// Import all 6 candidates.
+	allIDs := make([]string, 0, len(scan.Candidates))
+	for _, c := range scan.Candidates {
+		allIDs = append(allIDs, c.ID)
+	}
+	imported, err := rt.ImportLocalSubscriptions(allIDs)
+	if err != nil {
+		t.Fatalf("ImportLocalSubscriptions: %v", err)
+	}
+	if len(imported.Imported) != 6 || len(imported.Skipped) != 0 {
+		t.Fatalf("expected 6 imported and 0 skipped, got %+v", imported)
+	}
+
+	// Verify SubscriptionAccounts recognizes all 4 services (codex, grok, copilot, claude).
+	grouped, err := rt.SubscriptionAccounts()
+	if err != nil {
+		t.Fatalf("SubscriptionAccounts: %v", err)
+	}
+	if len(grouped["codex"]) != 2 {
+		t.Fatalf("expected 2 codex accounts, got %+v", grouped["codex"])
+	}
+	if len(grouped["grok"]) != 2 {
+		t.Fatalf("expected 2 grok accounts, got %+v", grouped["grok"])
+	}
+	if len(grouped["copilot"]) != 1 || grouped["copilot"][0].Label != "octocat" {
+		t.Fatalf("expected 1 copilot account (octocat), got %+v", grouped["copilot"])
+	}
+	if len(grouped["claude"]) != 1 {
+		t.Fatalf("expected 1 claude account, got %+v", grouped["claude"])
+	}
+
+	// Rescanning must mark all 6 as alreadyAdded and set ImportableCount=0 on all origins.
+	rescan, err := rt.ScanLocalSubscriptions()
+	if err != nil {
+		t.Fatalf("rescan: %v", err)
+	}
+	for _, origin := range rescan.Origins {
+		if origin.ImportableCount != 0 {
+			t.Fatalf("expected ImportableCount=0 after full import for %+v", origin)
+		}
+	}
+	for _, c := range rescan.Candidates {
+		if !c.AlreadyAdded {
+			t.Fatalf("expected AlreadyAdded=true after import for %+v", c)
+		}
 	}
 }
 

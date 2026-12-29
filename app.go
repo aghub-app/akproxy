@@ -128,7 +128,7 @@ func (a *App) DeleteAccount(id string) error {
 	})
 }
 
-// ScanLocalSubscriptions scans local Magpie logins for importable OAuth subscriptions.
+// ScanLocalSubscriptions scans detected local tools for importable OAuth subscriptions.
 func (a *App) ScanLocalSubscriptions() (desktop.LocalSubscriptionScanResult, error) {
 	return withRuntime(a, (*desktop.Runtime).ScanLocalSubscriptions)
 }
@@ -175,7 +175,7 @@ func (a *App) AddCustomSource(apiKey, baseURL string) (desktop.APISource, error)
 	})
 }
 
-// ScanLocalProviders discovers importable API providers from Magpie and CC-Switch.
+// ScanLocalProviders discovers importable API providers from detected local tools.
 func (a *App) ScanLocalProviders() (desktop.LocalImportScanResult, error) {
 	return withRuntime(a, (*desktop.Runtime).ScanLocalProviders)
 }

@@ -19,6 +19,7 @@ export type {
     LocalImportBatchResult,
     LocalImportCandidate,
     LocalImportItemResult,
+    LocalImportOrigin,
     LocalImportScanResult,
     LocalSubscriptionCandidate,
     LocalSubscriptionImportResult,

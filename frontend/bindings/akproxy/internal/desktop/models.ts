@@ -226,7 +226,7 @@ export interface LocalImportBatchResult {
 
 /**
  * LocalImportCandidate is a frontend-safe preview of a provider discovered from
- * a local tool (Magpie or CC-Switch). Plaintext API keys are never exposed.
+ * a local tool. Plaintext API keys are never exposed.
  */
 export interface LocalImportCandidate {
     "id": string;
@@ -253,9 +253,22 @@ export interface LocalImportItemResult {
 }
 
 /**
- * LocalImportScanResult reports providers found in supported local tools.
+ * LocalImportOrigin summarizes one detected local tool that has at least one
+ * discovered candidate. Tools not present on the machine or with zero
+ * candidates are omitted.
+ */
+export interface LocalImportOrigin {
+    "id": string;
+    "label": string;
+    "count": number;
+    "importableCount": number;
+}
+
+/**
+ * LocalImportScanResult reports providers found in detected local tools.
  */
 export interface LocalImportScanResult {
+    "origins": LocalImportOrigin[] | null;
     "candidates": LocalImportCandidate[] | null;
     "sources": string[] | null;
     "warnings"?: string[] | null;
@@ -270,6 +283,7 @@ export interface LocalSubscriptionCandidate {
     "serviceId": string;
     "provider": string;
     "source": string;
+    "sourceLabel": string;
     "label": string;
     "plan": string;
     "alreadyAdded": boolean;
@@ -284,12 +298,15 @@ export interface LocalSubscriptionImportResult {
 }
 
 /**
- * LocalSubscriptionScanResult reports whether a local Magpie logins store was found
- * along with all importable, secret-free subscription candidates.
+ * LocalSubscriptionScanResult reports detected local tools with importable OAuth
+ * subscriptions along with all secret-free subscription candidates.
+ * Only tools actually detected on this machine with >= 1 valid candidate appear in Origins.
  */
 export interface LocalSubscriptionScanResult {
     "found": boolean;
+    "origins": LocalImportOrigin[] | null;
     "candidates": LocalSubscriptionCandidate[] | null;
+    "warnings"?: string[] | null;
 }
 
 /**

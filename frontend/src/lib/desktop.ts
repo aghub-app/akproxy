@@ -11,7 +11,7 @@ import { groupSources } from "./navigation";
 
 export type {
   Account, AccountUsage, APISource, APISourceModel, AppPrefs, ClientKeyEntry,
-  LocalImportBatchResult, LocalImportCandidate, LocalImportItemResult, LocalImportScanResult,
+  LocalImportBatchResult, LocalImportCandidate, LocalImportItemResult, LocalImportOrigin, LocalImportScanResult,
   LocalSubscriptionCandidate, LocalSubscriptionImportResult, LocalSubscriptionScanResult,
   ProviderTemplate, SubscriptionUsageEntry, UsageWindow,
 } from "../../bindings/akproxy/internal/desktop/models";

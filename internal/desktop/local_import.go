@@ -19,8 +19,11 @@ import (
 )
 
 const (
-	importOriginMagpie   = "magpie"
-	importOriginCCSwitch = "cc-switch"
+	importOriginMagpie     = "magpie"
+	importOriginCCSwitch   = "cc-switch"
+	importOriginOpenCode   = "opencode"
+	importOriginClaudeCode = "claude-code"
+	importOriginCodexCLI   = "codex-cli"
 
 	importStatusImported = "imported"
 	importStatusSkipped  = "skipped"
@@ -29,8 +32,18 @@ const (
 	localImportMaxConcurrency = 4
 )
 
+// LocalImportOrigin summarizes one detected local tool that has at least one
+// discovered candidate. Tools not present on the machine or with zero
+// candidates are omitted.
+type LocalImportOrigin struct {
+	ID              string `json:"id"`
+	Label           string `json:"label"`
+	Count           int    `json:"count"`
+	ImportableCount int    `json:"importableCount"`
+}
+
 // LocalImportCandidate is a frontend-safe preview of a provider discovered from
-// a local tool (Magpie or CC-Switch). Plaintext API keys are never exposed.
+// a local tool. Plaintext API keys are never exposed.
 type LocalImportCandidate struct {
 	ID           string `json:"id"`
 	Origin       string `json:"origin"`
@@ -44,8 +57,9 @@ type LocalImportCandidate struct {
 	Disabled     bool   `json:"disabled,omitempty"`
 }
 
-// LocalImportScanResult reports providers found in supported local tools.
+// LocalImportScanResult reports providers found in detected local tools.
 type LocalImportScanResult struct {
+	Origins    []LocalImportOrigin    `json:"origins"`
 	Candidates []LocalImportCandidate `json:"candidates"`
 	Sources    []string               `json:"sources"`
 	Warnings   []string               `json:"warnings,omitempty"`
@@ -82,6 +96,11 @@ type localImportLocations struct {
 	MagpieProviders string
 	CCSwitchDB      string
 	CCSwitchJSON    string
+	OpenCodeConfig  string
+	OpenCodeAuth    string
+	ClaudeSettings  string
+	CodexConfig     string
+	CodexAuth       string
 }
 
 func defaultLocalImportLocations() localImportLocations {
@@ -93,10 +112,31 @@ func defaultLocalImportLocations() localImportLocations {
 	if ccSwitchDir == "" {
 		ccSwitchDir = filepath.Join(home, ".cc-switch")
 	}
+	xdgConfig := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
+	if xdgConfig == "" {
+		xdgConfig = filepath.Join(home, ".config")
+	}
+	xdgData := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
+	if xdgData == "" {
+		xdgData = filepath.Join(home, ".local", "share")
+	}
+	claudeDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	if claudeDir == "" {
+		claudeDir = filepath.Join(home, ".claude")
+	}
+	codexDir := strings.TrimSpace(os.Getenv("CODEX_HOME"))
+	if codexDir == "" {
+		codexDir = filepath.Join(home, ".codex")
+	}
 	return localImportLocations{
 		MagpieProviders: filepath.Join(home, ".config", "magpie", "providers.json"),
 		CCSwitchDB:      filepath.Join(ccSwitchDir, "cc-switch.db"),
 		CCSwitchJSON:    filepath.Join(ccSwitchDir, "config.json"),
+		OpenCodeConfig:  filepath.Join(xdgConfig, "opencode", "opencode.json"),
+		OpenCodeAuth:    filepath.Join(xdgData, "opencode", "auth.json"),
+		ClaudeSettings:  filepath.Join(claudeDir, "settings.json"),
+		CodexConfig:     filepath.Join(codexDir, "config.toml"),
+		CodexAuth:       filepath.Join(codexDir, "auth.json"),
 	}
 }
 
@@ -107,8 +147,87 @@ func (r *Runtime) resolveLocalImportLocations() localImportLocations {
 	return defaultLocalImportLocations()
 }
 
-// ScanLocalProviders discovers importable API providers from Magpie and CC-Switch.
+type localProviderScanner struct {
+	id    string
+	label string
+	scan  func(loc localImportLocations) ([]discoveredProvider, string, bool)
+}
+
+func builtinLocalProviderScanners() []localProviderScanner {
+	return []localProviderScanner{
+		{
+			id:    importOriginMagpie,
+			label: "Magpie",
+			scan: func(loc localImportLocations) ([]discoveredProvider, string, bool) {
+				if !fileExists(loc.MagpieProviders) {
+					return nil, "", false
+				}
+				items, warn := scanMagpieProviders(loc.MagpieProviders)
+				return items, warn, true
+			},
+		},
+		{
+			id:    importOriginCCSwitch,
+			label: "CC-Switch",
+			scan: func(loc localImportLocations) ([]discoveredProvider, string, bool) {
+				if fileExists(loc.CCSwitchDB) {
+					items, warn := scanCCSwitchSQLite(loc.CCSwitchDB)
+					return items, warn, true
+				}
+				if fileExists(loc.CCSwitchJSON) {
+					items, warn := scanCCSwitchJSON(loc.CCSwitchJSON)
+					return items, warn, true
+				}
+				return nil, "", false
+			},
+		},
+		{
+			id:    importOriginOpenCode,
+			label: "OpenCode",
+			scan: func(loc localImportLocations) ([]discoveredProvider, string, bool) {
+				if !fileExists(loc.OpenCodeConfig) {
+					return nil, "", false
+				}
+				items, warn := scanOpenCodeProviders(loc.OpenCodeConfig, loc.OpenCodeAuth)
+				return items, warn, true
+			},
+		},
+		{
+			id:    importOriginClaudeCode,
+			label: "Claude Code",
+			scan: func(loc localImportLocations) ([]discoveredProvider, string, bool) {
+				if !fileExists(loc.ClaudeSettings) {
+					return nil, "", false
+				}
+				items, warn := scanClaudeCodeProviders(loc.ClaudeSettings)
+				return items, warn, true
+			},
+		},
+		{
+			id:    importOriginCodexCLI,
+			label: "Codex CLI",
+			scan: func(loc localImportLocations) ([]discoveredProvider, string, bool) {
+				if !fileExists(loc.CodexConfig) {
+					return nil, "", false
+				}
+				items, warn := scanCodexCLIProviders(loc.CodexConfig, loc.CodexAuth)
+				return items, warn, true
+			},
+		},
+	}
+}
+
+func fileExists(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+// ScanLocalProviders discovers importable API providers from detected local tools.
 // Plaintext API keys remain cached in backend memory and are never sent to the renderer.
+// Only tools actually detected on this machine with >= 1 discovered candidate appear in Origins.
 func (r *Runtime) ScanLocalProviders() (LocalImportScanResult, error) {
 	loc := r.resolveLocalImportLocations()
 	existing, err := r.sourceRecords()
@@ -117,14 +236,29 @@ func (r *Runtime) ScanLocalProviders() (LocalImportScanResult, error) {
 	}
 
 	result := LocalImportScanResult{
+		Origins:    []LocalImportOrigin{},
 		Candidates: []LocalImportCandidate{},
 		Sources:    []string{},
 	}
 	cache := make(map[string]localImportSecret)
 	seen := make(map[string]bool)
 
-	addDiscovered := func(items []discoveredProvider) {
+	for _, scanner := range builtinLocalProviderScanners() {
+		items, warn, detected := scanner.scan(loc)
+		if !detected {
+			continue
+		}
+		if warn != "" {
+			result.Warnings = append(result.Warnings, warn)
+		}
+
+		originCandidates := make([]LocalImportCandidate, 0, len(items))
+		importableCount := 0
 		for _, item := range items {
+			item.origin = scanner.id
+			if strings.TrimSpace(item.originLabel) == "" {
+				item.originLabel = scanner.label
+			}
 			cand, secret, ok := normalizeDiscoveredProvider(item, existing)
 			if !ok {
 				continue
@@ -135,42 +269,23 @@ func (r *Runtime) ScanLocalProviders() (LocalImportScanResult, error) {
 			}
 			seen[dedupKey] = true
 			cache[cand.ID] = secret
-			result.Candidates = append(result.Candidates, cand)
+			originCandidates = append(originCandidates, cand)
+			if !cand.AlreadyAdded {
+				importableCount++
+			}
 		}
-	}
 
-	if loc.MagpieProviders != "" {
-		if _, err := os.Stat(loc.MagpieProviders); err == nil {
-			result.Sources = append(result.Sources, importOriginMagpie)
-			items, warn := scanMagpieProviders(loc.MagpieProviders)
-			if warn != "" {
-				result.Warnings = append(result.Warnings, warn)
-			}
-			addDiscovered(items)
+		if len(originCandidates) == 0 {
+			continue
 		}
-	}
-
-	ccSwitchFound := false
-	if loc.CCSwitchDB != "" {
-		if _, err := os.Stat(loc.CCSwitchDB); err == nil {
-			ccSwitchFound = true
-			result.Sources = append(result.Sources, importOriginCCSwitch)
-			items, warn := scanCCSwitchSQLite(loc.CCSwitchDB)
-			if warn != "" {
-				result.Warnings = append(result.Warnings, warn)
-			}
-			addDiscovered(items)
-		}
-	}
-	if !ccSwitchFound && loc.CCSwitchJSON != "" {
-		if _, err := os.Stat(loc.CCSwitchJSON); err == nil {
-			result.Sources = append(result.Sources, importOriginCCSwitch)
-			items, warn := scanCCSwitchJSON(loc.CCSwitchJSON)
-			if warn != "" {
-				result.Warnings = append(result.Warnings, warn)
-			}
-			addDiscovered(items)
-		}
+		result.Origins = append(result.Origins, LocalImportOrigin{
+			ID:              scanner.id,
+			Label:           scanner.label,
+			Count:           len(originCandidates),
+			ImportableCount: importableCount,
+		})
+		result.Sources = append(result.Sources, scanner.id)
+		result.Candidates = append(result.Candidates, originCandidates...)
 	}
 
 	r.localImportMu.Lock()
@@ -767,6 +882,227 @@ func extractCodexTOMLBaseURL(raw string) string {
 	return stringField(doc, "base_url")
 }
 
+// --- OpenCode scanner (~/.config/opencode/opencode.json + ~/.local/share/opencode/auth.json) ---
+
+type openCodeAPIAuthEntry struct {
+	Type string `json:"type"`
+	Key  string `json:"key"`
+}
+
+func scanOpenCodeProviders(configPath, authPath string) ([]discoveredProvider, string) {
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, "无法读取 OpenCode 配置文件"
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, "解析 OpenCode 配置文件失败"
+	}
+
+	authMap := make(map[string]openCodeAPIAuthEntry)
+	if fileExists(authPath) {
+		if authRaw, err := os.ReadFile(authPath); err == nil && len(authRaw) > 0 {
+			_ = json.Unmarshal(authRaw, &authMap)
+		}
+	}
+
+	var out []discoveredProvider
+	collectProviders := func(providers map[string]any) {
+		if len(providers) == 0 {
+			return
+		}
+		ids := make([]string, 0, len(providers))
+		for id := range providers {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			entry, ok := providers[id].(map[string]any)
+			if !ok || entry == nil {
+				continue
+			}
+			options := mapField(entry, "options")
+			settings := mapField(entry, "settings")
+
+			baseURL := firstNonEmptyString(
+				stringField(options, "baseURL"),
+				stringField(options, "baseUrl"),
+				stringField(options, "base_url"),
+				stringField(settings, "baseURL"),
+				stringField(settings, "baseUrl"),
+				stringField(settings, "base_url"),
+				stringField(entry, "api"),
+			)
+			if !looksLikeHTTPURL(baseURL) {
+				continue
+			}
+
+			apiKey := firstNonEmptyString(
+				literalOpenCodeSecret(stringField(options, "apiKey")),
+				literalOpenCodeSecret(stringField(options, "api_key")),
+				literalOpenCodeSecret(stringField(settings, "apiKey")),
+				literalOpenCodeSecret(stringField(settings, "api_key")),
+				literalOpenCodeSecret(stringField(entry, "apiKey")),
+			)
+			if apiKey == "" {
+				if authEntry, ok := authMap[id]; ok && strings.EqualFold(strings.TrimSpace(authEntry.Type), "api") {
+					apiKey = literalOpenCodeSecret(authEntry.Key)
+				}
+			}
+			if apiKey == "" {
+				continue
+			}
+
+			pkg := strings.ToLower(firstNonEmptyString(stringField(entry, "npm"), stringField(entry, "package")))
+			hint := ""
+			switch {
+			case strings.Contains(pkg, "anthropic"):
+				hint = protocolAnthropic
+			case strings.Contains(pkg, "openai"):
+				hint = protocolOpenAI
+			}
+
+			displayName := firstNonEmptyString(stringField(entry, "name"), id)
+			out = append(out, discoveredProvider{
+				origin:       importOriginOpenCode,
+				originLabel:  "OpenCode",
+				name:         displayName,
+				baseURL:      baseURL,
+				apiKey:       apiKey,
+				protocolHint: hint,
+			})
+		}
+	}
+
+	collectProviders(mapField(doc, "provider"))
+	collectProviders(mapField(doc, "providers"))
+	return out, ""
+}
+
+func literalOpenCodeSecret(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return ""
+	}
+	if strings.HasPrefix(v, "{") && strings.HasSuffix(v, "}") {
+		lower := strings.ToLower(v)
+		if strings.HasPrefix(lower, "{env:") || strings.HasPrefix(lower, "{file:") {
+			return ""
+		}
+	}
+	return v
+}
+
+// --- Claude Code scanner (~/.claude/settings.json) ---
+
+func scanClaudeCodeProviders(settingsPath string) ([]discoveredProvider, string) {
+	raw, err := os.ReadFile(settingsPath)
+	if err != nil {
+		return nil, "无法读取 Claude Code 配置文件"
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, "解析 Claude Code 配置文件失败"
+	}
+	env := mapField(doc, "env")
+	baseURL := stringField(env, "ANTHROPIC_BASE_URL")
+	apiKey := firstNonEmptyString(
+		stringField(env, "ANTHROPIC_AUTH_TOKEN"),
+		stringField(env, "ANTHROPIC_API_KEY"),
+	)
+	if !looksLikeHTTPURL(baseURL) || apiKey == "" {
+		return nil, ""
+	}
+	return []discoveredProvider{{
+		origin:       importOriginClaudeCode,
+		originLabel:  "Claude Code",
+		name:         "Claude Code",
+		baseURL:      baseURL,
+		apiKey:       apiKey,
+		protocolHint: protocolAnthropic,
+	}}, ""
+}
+
+// --- Codex CLI scanner (~/.codex/config.toml + ~/.codex/auth.json) ---
+
+func scanCodexCLIProviders(configPath, authPath string) ([]discoveredProvider, string) {
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, "无法读取 Codex CLI 配置文件"
+	}
+	var doc map[string]any
+	if err := toml.Unmarshal(raw, &doc); err != nil {
+		return nil, "解析 Codex CLI 配置文件失败"
+	}
+
+	var authDoc map[string]any
+	if fileExists(authPath) {
+		if authRaw, err := os.ReadFile(authPath); err == nil && len(authRaw) > 0 {
+			_ = json.Unmarshal(authRaw, &authDoc)
+		}
+	}
+	defaultAPIKey := stringField(authDoc, "OPENAI_API_KEY")
+
+	var out []discoveredProvider
+	if providers, ok := doc["model_providers"].(map[string]any); ok && len(providers) > 0 {
+		selected := stringField(doc, "model_provider")
+		keys := make([]string, 0, len(providers))
+		for k := range providers {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		if selected != "" {
+			if idx := slices.Index(keys, selected); idx > 0 {
+				keys = append([]string{selected}, append(keys[:idx], keys[idx+1:]...)...)
+			}
+		}
+
+		for _, id := range keys {
+			section, ok := providers[id].(map[string]any)
+			if !ok || section == nil {
+				continue
+			}
+			baseURL := stringField(section, "base_url")
+			if !looksLikeHTTPURL(baseURL) {
+				continue
+			}
+			envKey := stringField(section, "env_key")
+			apiKey := firstNonEmptyString(
+				stringField(section, "experimental_bearer_token"),
+				stringField(authDoc, envKey),
+				defaultAPIKey,
+			)
+			if apiKey == "" {
+				continue
+			}
+			displayName := firstNonEmptyString(stringField(section, "name"), id)
+			out = append(out, discoveredProvider{
+				origin:       importOriginCodexCLI,
+				originLabel:  "Codex CLI",
+				name:         displayName,
+				baseURL:      baseURL,
+				apiKey:       apiKey,
+				protocolHint: protocolOpenAI,
+			})
+		}
+	}
+
+	if len(out) == 0 {
+		if baseURL := stringField(doc, "base_url"); looksLikeHTTPURL(baseURL) && defaultAPIKey != "" {
+			out = append(out, discoveredProvider{
+				origin:       importOriginCodexCLI,
+				originLabel:  "Codex CLI",
+				name:         "Codex CLI",
+				baseURL:      baseURL,
+				apiKey:       defaultAPIKey,
+				protocolHint: protocolOpenAI,
+			})
+		}
+	}
+
+	return out, ""
+}
+
 func mapField(m map[string]any, key string) map[string]any {
 	if m == nil {
 		return nil
@@ -779,7 +1115,7 @@ func mapField(m map[string]any, key string) map[string]any {
 }
 
 func stringField(m map[string]any, key string) string {
-	if m == nil {
+	if m == nil || key == "" {
 		return ""
 	}
 	v, ok := m[key].(string)

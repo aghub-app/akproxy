@@ -224,14 +224,14 @@ export function SaveUpdatePrefs($in: desktop$0.AppPrefs): $CancellablePromise<$m
 }
 
 /**
- * ScanLocalProviders discovers importable API providers from Magpie and CC-Switch.
+ * ScanLocalProviders discovers importable API providers from detected local tools.
  */
 export function ScanLocalProviders(): $CancellablePromise<desktop$0.LocalImportScanResult> {
     return $Call.ByID(3250188475);
 }
 
 /**
- * ScanLocalSubscriptions scans local Magpie logins for importable OAuth subscriptions.
+ * ScanLocalSubscriptions scans detected local tools for importable OAuth subscriptions.
  */
 export function ScanLocalSubscriptions(): $CancellablePromise<desktop$0.LocalSubscriptionScanResult> {
     return $Call.ByID(3917956183);

@@ -3,6 +3,7 @@ package desktop
 import (
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -144,6 +145,15 @@ func TestScanLocalProviders_MagpieAndCCSwitch(t *testing.T) {
 	if len(scan.Sources) != 2 {
 		t.Fatalf("expected 2 detected sources, got %v", scan.Sources)
 	}
+	if len(scan.Origins) != 2 {
+		t.Fatalf("expected 2 origins, got %+v", scan.Origins)
+	}
+	if scan.Origins[0] != (LocalImportOrigin{ID: importOriginMagpie, Label: "Magpie", Count: 2, ImportableCount: 1}) {
+		t.Fatalf("unexpected magpie origin: %+v", scan.Origins[0])
+	}
+	if scan.Origins[1] != (LocalImportOrigin{ID: importOriginCCSwitch, Label: "CC-Switch", Count: 2, ImportableCount: 2}) {
+		t.Fatalf("unexpected cc-switch origin: %+v", scan.Origins[1])
+	}
 	if len(scan.Candidates) != 4 {
 		t.Fatalf("expected 4 candidates (2 magpie + 2 cc-switch), got %d: %+v", len(scan.Candidates), scan.Candidates)
 	}
@@ -177,6 +187,169 @@ func TestScanLocalProviders_MagpieAndCCSwitch(t *testing.T) {
 	}
 	if byName["Relay Codex"].ProtocolHint != protocolOpenAI || byName["Relay Codex"].AppType != "codex" {
 		t.Fatalf("unexpected Relay Codex candidate: %+v", byName["Relay Codex"])
+	}
+}
+
+func TestScanLocalProviders_OpenCodeClaudeCodeCodexCLIAndEmptyFilter(t *testing.T) {
+	tmp := t.TempDir()
+
+	// Magpie file exists but has only loopback / hidden entries -> MUST be omitted from Origins.
+	magpiePath := filepath.Join(tmp, "magpie-providers.json")
+	if err := os.WriteFile(magpiePath, []byte(`{
+		"providers": [
+			{"id": "local", "chat": "http://127.0.0.1:8317/v1", "key": "sk-local-only"},
+			{"id": "hidden", "chat": "https://hidden.example.com/v1", "key": "sk-hidden", "hidden": true}
+		]
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// OpenCode opencode.json (V1 + V2) + auth.json
+	openCodeConfig := filepath.Join(tmp, "opencode.json")
+	if err := os.WriteFile(openCodeConfig, []byte(`{
+		"provider": {
+			"my-relay": {
+				"name": "OpenCode Relay",
+				"npm": "@ai-sdk/openai-compatible",
+				"options": {
+					"baseURL": "https://oc-relay.example.com/v1",
+					"apiKey": "sk-oc-direct-11112222"
+				}
+			},
+			"auth-backed": {
+				"name": "Auth Backed Claude",
+				"npm": "@ai-sdk/anthropic",
+				"options": {
+					"baseURL": "https://oc-anth.example.com",
+					"apiKey": "{env:ANTHROPIC_API_KEY}"
+				}
+			},
+			"loopback": {
+				"options": {
+					"baseURL": "http://localhost:8317/v1",
+					"apiKey": "sk-oc-loopback"
+				}
+			}
+		},
+		"providers": {
+			"v2-provider": {
+				"name": "OpenCode V2",
+				"package": "@ai-sdk/openai",
+				"settings": {
+					"baseURL": "https://oc-v2.example.com/v1",
+					"apiKey": "sk-oc-v2-33334444"
+				}
+			}
+		}
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	openCodeAuth := filepath.Join(tmp, "opencode-auth.json")
+	if err := os.WriteFile(openCodeAuth, []byte(`{
+		"auth-backed": {"type": "api", "key": "sk-oc-authfile-55556666"},
+		"openai": {"type": "oauth", "access": "oauth-access", "refresh": "oauth-refresh"}
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Claude Code settings.json
+	claudeSettings := filepath.Join(tmp, "claude-settings.json")
+	if err := os.WriteFile(claudeSettings, []byte(`{
+		"env": {
+			"ANTHROPIC_BASE_URL": "https://cc-relay.example.com",
+			"ANTHROPIC_AUTH_TOKEN": "sk-cc-settings-77778888"
+		}
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Codex CLI config.toml + auth.json
+	codexConfig := filepath.Join(tmp, "codex-config.toml")
+	if err := os.WriteFile(codexConfig, []byte(`
+model_provider = "team_relay"
+
+[model_providers.team_relay]
+name = "Team Codex Relay"
+base_url = "https://codex-team.example.com/v1"
+
+[model_providers.local_only]
+base_url = "http://127.0.0.1:8317/v1"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	codexAuth := filepath.Join(tmp, "codex-auth.json")
+	if err := os.WriteFile(codexAuth, []byte(`{
+		"OPENAI_API_KEY": "sk-codex-cli-99990000"
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rt := newTestRuntimeWithCatalog(t, nil)
+	rt.localImportPaths = func() localImportLocations {
+		return localImportLocations{
+			MagpieProviders: magpiePath,
+			CCSwitchDB:      filepath.Join(tmp, "missing-cc-switch.db"),
+			CCSwitchJSON:    filepath.Join(tmp, "missing-cc-switch.json"),
+			OpenCodeConfig:  openCodeConfig,
+			OpenCodeAuth:    openCodeAuth,
+			ClaudeSettings:  claudeSettings,
+			CodexConfig:     codexConfig,
+			CodexAuth:       codexAuth,
+		}
+	}
+
+	scan, err := rt.ScanLocalProviders()
+	if err != nil {
+		t.Fatalf("ScanLocalProviders failed: %v", err)
+	}
+
+	// Only opencode, claude-code, codex-cli should appear; magpie (0 valid) and cc-switch (absent) must be omitted.
+	wantOrigins := []LocalImportOrigin{
+		{ID: importOriginOpenCode, Label: "OpenCode", Count: 3, ImportableCount: 3},
+		{ID: importOriginClaudeCode, Label: "Claude Code", Count: 1, ImportableCount: 1},
+		{ID: importOriginCodexCLI, Label: "Codex CLI", Count: 1, ImportableCount: 1},
+	}
+	if len(scan.Origins) != len(wantOrigins) {
+		t.Fatalf("expected %d origins, got %+v", len(wantOrigins), scan.Origins)
+	}
+	for i, want := range wantOrigins {
+		if scan.Origins[i] != want {
+			t.Fatalf("origin[%d] = %+v, want %+v", i, scan.Origins[i], want)
+		}
+	}
+
+	// Verify zero plaintext keys leak in JSON output.
+	wire, err := json.Marshal(scan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{
+		"sk-oc-direct-11112222",
+		"sk-oc-authfile-55556666",
+		"sk-oc-v2-33334444",
+		"sk-cc-settings-77778888",
+		"sk-codex-cli-99990000",
+	} {
+		if strings.Contains(string(wire), secret) {
+			t.Fatalf("scan JSON leaked secret %q", secret)
+		}
+	}
+
+	byName := map[string]LocalImportCandidate{}
+	for _, c := range scan.Candidates {
+		byName[c.Name] = c
+	}
+	if byName["OpenCode Relay"].ProtocolHint != protocolOpenAI {
+		t.Fatalf("unexpected OpenCode Relay: %+v", byName["OpenCode Relay"])
+	}
+	if byName["Auth Backed Claude"].ProtocolHint != protocolAnthropic {
+		t.Fatalf("unexpected Auth Backed Claude: %+v", byName["Auth Backed Claude"])
+	}
+	if byName["Claude Code"].ProtocolHint != protocolAnthropic || byName["Claude Code"].Origin != importOriginClaudeCode {
+		t.Fatalf("unexpected Claude Code candidate: %+v", byName["Claude Code"])
+	}
+	if byName["Team Codex Relay"].ProtocolHint != protocolOpenAI || byName["Team Codex Relay"].Origin != importOriginCodexCLI {
+		t.Fatalf("unexpected Team Codex Relay candidate: %+v", byName["Team Codex Relay"])
 	}
 }
 
@@ -320,6 +493,9 @@ func TestScanLocalProviders_CCSwitchLegacyJSONFallback(t *testing.T) {
 	scan, err := rt.ScanLocalProviders()
 	if err != nil {
 		t.Fatalf("ScanLocalProviders: %v", err)
+	}
+	if len(scan.Origins) != 1 || scan.Origins[0] != (LocalImportOrigin{ID: importOriginCCSwitch, Label: "CC-Switch", Count: 1, ImportableCount: 1}) {
+		t.Fatalf("unexpected legacy origins: %+v", scan.Origins)
 	}
 	if len(scan.Candidates) != 1 || scan.Candidates[0].Name != "Legacy Claude Relay" || scan.Candidates[0].Origin != importOriginCCSwitch {
 		t.Fatalf("unexpected legacy scan result: %+v", scan)
