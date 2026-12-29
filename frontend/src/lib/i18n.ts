@@ -579,6 +579,19 @@ const english: Record<string, string> = {
   "订阅不可用或已过期": "Subscription is unavailable or expired",
   "间隔要填 1 到 {maxHours} 之间的小时数": "Interval must be between 1 and {maxHours} hours",
   "检查间隔无效": "Invalid check interval",
+  "登录失败: 上游没有返回账号": "Sign-in failed: upstream returned no account",
+  "端口已被占用": "Port is already in use",
+  "配置无法读取: YAML 无效": "Could not read configuration: invalid YAML",
+  "保存 API 上游列表失败": "Could not save the API sources list",
+  "保存模型缓存失败": "Could not save the model cache",
+  "创建模型缓存目录失败": "Could not create the model cache directory",
+  "读取 models.dev 响应失败": "Could not read the models.dev response",
+  "解析 models.dev JSON 失败": "Could not parse the models.dev JSON",
+  "拉取 models.dev 失败": "Could not fetch models.dev",
+  "生成来源 ID 失败": "Could not generate the source ID",
+  "无法安装 akproxy 命令": "Could not install the akproxy command",
+  "无法创建命令目录": "Could not create the command directory",
+  "无法替换已有的 akproxy 命令": "Could not replace the existing akproxy command",
 };
 
 export function translate(source: string, locale: Locale, values?: Record<string, string | number>): string {
