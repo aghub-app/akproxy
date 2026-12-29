@@ -20,7 +20,7 @@ const brandIcons: Record<string, FC<{ size?: number }>> = {
 export function LocalOriginIcon({
   originId,
   label,
-  size = 18,
+  size = 24,
 }: {
   originId: string;
   label?: string;
@@ -28,15 +28,16 @@ export function LocalOriginIcon({
 }) {
   const imageSrc = Object.hasOwn(imageIcons, originId) ? imageIcons[originId] : null;
   if (imageSrc) {
+    const imgSize = size + 4;
     return (
       <img
         src={imageSrc}
         alt={label ?? originId}
-        width={size}
-        height={size}
+        width={imgSize}
+        height={imgSize}
         decoding="async"
-        className="shrink-0 rounded-sm object-contain"
-        style={{ width: size, height: size }}
+        className="shrink-0 rounded-md object-contain"
+        style={{ width: imgSize, height: imgSize }}
       />
     );
   }

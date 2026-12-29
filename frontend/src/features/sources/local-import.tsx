@@ -217,7 +217,7 @@ export function useLocalImport(
                 <ArrowLeft size={15} trigger="none" />
               </Button>
               <span aria-hidden className="flex shrink-0 items-center">
-                <LocalOriginIcon originId={selectedOrigin.id} label={selectedOrigin.label} size={16} />
+                <LocalOriginIcon originId={selectedOrigin.id} label={selectedOrigin.label} size={18} />
               </span>
               <span className="field-label shrink-0">{selectedOrigin.label}</span>
               <Search size={15} trigger="none" className="shrink-0 text-muted-foreground" />
@@ -457,7 +457,7 @@ export function useLocalImport(
                         onClick={() => chooseOrigin(origin.id)}
                       >
                         <span aria-hidden className="picker-icon-tile">
-                          <LocalOriginIcon originId={origin.id} label={origin.label} size={18} />
+                          <LocalOriginIcon originId={origin.id} label={origin.label} size={24} />
                         </span>
                         <span className="flex min-w-0 flex-1 flex-col">
                           <span className="field-label truncate">{origin.label}</span>
