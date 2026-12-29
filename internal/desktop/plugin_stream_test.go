@@ -168,7 +168,8 @@ func TestPluginStreaming(t *testing.T) {
 	}
 	// At the executor boundary an unread downstream chunk must block the
 	// next upstream pull. EOF without [DONE] and malformed JSON are errors.
-	e := pluginExecutor{provider: "stream", backend: s}
+	provider, _ = s.Snapshot().Provider("stream")
+	e := pluginExecutor{id: pluginRouteID(provider), provider: "stream", backend: s}
 	for _, tail := range []string{"data: broken\n\n", ""} {
 		out, err := e.ExecuteStream(ctx, nil, executor.Request{Model: "stream-test", Payload: []byte(data)}, executor.Options{SourceFormat: tr.FormatOpenAI, OriginalRequest: []byte(data)})
 		pluginCheck(t, err)
