@@ -1,5 +1,13 @@
 # 发布与更新验收
 
+## 分支与 PR 检查
+
+[`CI`](../.github/workflows/ci.yml) 在任意分支推送、目标为 `main` 的 PR 和手动触发时运行。相同工作流和 ref 的新运行会取消旧运行，`main` 上正在执行的任务除外。推送标签只触发 [`release`](../.github/workflows/macos-dmg.yml)。常规 CI 只读仓库，不使用发布凭据。
+
+- 前端和官网分别按各自锁文件安装并构建。前端运行 Node 单元测试、Taste、类型检查和 Vite 构建。Go 作业复用该次构建的 `frontend/dist`，Windows 另在原生检出目录运行 Taste，检查离线画布与样式的换行和字体。
+- macOS、Windows 和 Linux 分别运行 `go vet ./...`、`go test -race -count=1 ./...`，并编译桌面程序和 CLI。单个平台失败时其余平台继续。原生测试和编译不覆盖安装包升级或图形界面验收。
+- Linux 另跑 Server 竞态测试、无 CGO 的 `server,gtk3` 构建和 Docker 镜像构建。使用仓库固定版本的 Wails 运行 `wails3 task bindings`，新增、修改或删除的绑定都必须随代码提交。Go 模块文件也须保持原样。本地复现 Go 命令时设置 `GOFLAGS=-mod=readonly`，避免将设计工具子模块当作 Go 依赖。
+
 ## akproxy 独立签名材料
 
 不要复用其他应用的证书、私钥、p12 密码或公证密码，也不要撤销其他应用正在使用的证书。Developer ID 是团队级身份，独立材料不是 Apple 强制执行的单 App 权限隔离。
@@ -26,7 +34,7 @@
 
 `security find-identity -v -p codesigning` 可查看证书指纹；必须和新 `.cer` 的指纹核对，不能只凭相同的 Developer ID 名称选择。p12 可用 `base64 -i /绝对路径/akproxy-developer-id.p12 | tr -d '\n' | gh secret set AKPROXY_CERTIFICATE_BASE64 --repo aghub-app/akproxy` 直接送入指定仓库，不打印内容。其他 secret 使用 `gh secret set NAME --repo aghub-app/akproxy` 的交互输入，不把密码放进命令行历史。
 
-CI 将这组材料及 Apple 官方 Developer ID 中间证书导入一次性钥匙串，并临时加入用户钥匙串搜索列表以构建证书链。通用包编译前检查指定指纹是否为有效签名身份；结束时恢复原搜索列表，删除临时钥匙串、p12 和中间证书。缺少材料、签名或公证失败都会阻止草稿 Release。
+`release` 将这组材料及 Apple 官方 Developer ID 中间证书导入一次性钥匙串，并临时加入用户钥匙串搜索列表以构建证书链。通用包编译前检查指定指纹是否为有效签名身份；结束时恢复原搜索列表，删除临时钥匙串、p12 和中间证书。缺少材料、签名或公证失败都会阻止草稿 Release。
 
 仅传 `codesign --keychain` 不会把该钥匙串加入证书链搜索列表。相关流程见 [GitHub 签名指南](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)；公开中间证书来源为 [Apple PKI](https://www.apple.com/certificateauthority/)，不修改系统信任设置。
 
@@ -45,7 +53,7 @@ CI 将这组材料及 Apple 官方 Developer ID 中间证书导入一次性钥�
    - `SHA256SUMS`：以上六个文件的 SHA-256 校验值。
 5. 检查签名、公证、资产和校验文件，下载并做真实升级验收，再手动发布。两个通道都忽略草稿和不高于当前版本的 Release。仅预览通道接收 RC，正式版发布后可从同版本 RC 升级。
 
-macOS 应用应复制到可写安装目录，不要直接从只读 DMG 运行更新。Windows/Linux 当前不做本机原生验收；Windows 未接入 Authenticode。开发版 `dev` 不执行更新。
+macOS 应用应复制到可写安装目录，不要直接从只读 DMG 运行更新。Windows/Linux 的安装与重启仍需单独验收，Windows 未接入 Authenticode。开发版 `dev` 不执行更新。
 
 ## 公证失败排查
 
@@ -65,7 +73,7 @@ Apple 侧迟迟不生效时，用 `notarytool history` 的 Correlation Key（`xc
 
 ## 本地 macOS 更新测试
 
-`go test -race ./internal/updates ./internal/ci` 覆盖真实官方 provider/更新器的版本过滤、资产选择、缺失/错误校验和、损坏 ZIP、HTTP 错误及下载后等待重启。`go test ./...` 覆盖其余后端；`wails3 task build` 覆盖绑定、前端和桌面构建。CI YAML 使用 `actionlint .github/workflows/macos-dmg.yml` 检查。
+`go test -race ./internal/updates ./internal/ci` 覆盖真实官方 provider/更新器的版本过滤、资产选择、缺失/错误校验和、损坏 ZIP、HTTP 错误及下载后等待重启。`go test ./...` 覆盖其余后端；`wails3 task build` 覆盖绑定、前端和桌面构建。CI YAML 使用 `actionlint .github/workflows/*.yml` 检查。
 
 ### 可重复的自动化验收
 

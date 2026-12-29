@@ -107,6 +107,7 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 
 ### 工程约束
 
+- 每次分支推送及以 `main` 为目标的 PR 都在 macOS、Windows 和 Linux 原生环境中检查、测试并编译桌面程序与 CLI，同时校验渲染器、官网、Server、容器镜像和生成绑定。常规检查不签名、不发布，标签推送仍由独立的发版流程处理。见 [发布与更新验收](releasing.md)。
 - 桌面壳使用 Wails v3，迁移范围与兼容要求见 `docs/prd/wails-v3.md` 和 `docs/adr/wails-v3.md`。
 - Repository agent entrypoint is root `AGENTS.md` (`CLAUDE.md` is a symlink to it).
 - Feature development workflow skill lives at `.agents/skills/feature-dev/` (also linked from `.claude/skills/`).
