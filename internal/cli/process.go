@@ -51,12 +51,12 @@ func mergeEnv(base []string, launch Launch) []string {
 }
 
 func findBinary(name string) (string, error) {
+	if path, err := exec.LookPath(name); err == nil {
+		return path, nil
+	}
 	file := name
 	if runtime.GOOS == "windows" {
 		file += ".exe"
-	}
-	if path, err := exec.LookPath(file); err == nil {
-		return path, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
