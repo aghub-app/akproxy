@@ -11,6 +11,7 @@ import { TabsPanel } from "@/components/ui/tabs";
 import { addSilentToast, toastManager } from "@/components/ui/toast";
 import { api, errorText, type ServiceSettings } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
+import { translatedLabel } from "@/lib/i18n";
 import { validListenHost, validProxyURL } from "@/lib/service-settings";
 import { usePresentation } from "@/presentation";
 
@@ -18,7 +19,7 @@ const strategies = [
   { value: "round-robin", label: "轮询" },
   { value: "weighted-round-robin", label: "加权轮询" },
   { value: "fill-first", label: "填满优先" },
-];
+] as const;
 
 const strategyLabels = Object.fromEntries(strategies.map((item) => [item.value, item.label]));
 
@@ -343,7 +344,7 @@ export function ServiceForm({ settings, active }: ServiceFormProps) {
             >
               <SelectTrigger className="setting-control-select">
                 <SelectValue>
-                  {(value) => (typeof value === "string" ? t(strategyLabels[value]) : null)}
+                  {(value) => (typeof value === "string" ? translatedLabel(strategyLabels, value, t) : null)}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>

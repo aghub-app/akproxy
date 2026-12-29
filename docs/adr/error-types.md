@@ -29,12 +29,12 @@ Define `ErrorCode`, `FixAction`, and `AppError` in `internal/desktop/errors.go`:
 
 ### 2. Native Wails v3 error marshaling
 
-Configure `application.Options.MarshalError = desktop.MarshalAppError` in `main.go`. Wails v3 automatically serializes every Go error returned by any bound method into JSON attached to `RuntimeError.cause` in the frontend without changing method signatures.
+Register `desktop.MarshalAppError` on the App service in both desktop and server builds. Wails v3.2.0 selects the service marshaler when binding methods. Relying on the application option alone can fall back to ordinary JSON encoding and lose the code of a wrapped error. The renderer reads `RuntimeError.cause` without changing method signatures. Desktop status events carry `errorDetail` even when the snapshot itself fails. Server events remain payload-free.
 
 ### 3. Exhaustive frontend formatting, actionable toasts, error boundaries, and automated guards
 
 - `frontend/src/lib/errors.ts` parses structured `AppError` payloads (from Wails `RuntimeError.cause`, `Status.errorDetail`, `AccountUsage.errorDetail`, `CLIStatus.errorDetail`, `UpdatePrefsStatus.lastError`, or JSON strings) and maps every generated `ErrorCode` (excluding `UNKNOWN`) through an exhaustive `Record<KnownErrorCode, CodeFormatter>` table (`codeFormatters`). Known codes format strictly from `code` + `params` + `translate(..., locale, values)` and never leak raw Go `message` strings. Adding, renaming, or removing an `ErrorCode` in Go breaks `tsc --noEmit` after `wails3 task bindings` until `errors.ts` is updated.
-- `frontend/src/components/error-message.tsx` (`<ErrorMessage />` and `<ErrorDetailDisclosure />`) provides global progressive disclosure for raw error details across toasts (`error-toast.ts`), inline/page `ReadStatus`, Home stopped states, header status banners, subscription/tray quota cards, `UpdateCard`, and `AppErrorBoundary`. By default only the calm formatted human-readable `title` is displayed; when a distinct non-empty `detail` exists (sanitized via `sanitizeErrorDetail` to redact tokens/passwords/credentials), an understated `查看详情 / Details` toggle expands a scrollable monospace block with error code and one-click copy. Expanding a toast pauses its auto-dismiss timer until collapsed.
+- `frontend/src/components/error-message.tsx` (`<ErrorMessage />` and `<ErrorDetailDisclosure />`) provides global progressive disclosure for raw error details across toasts (`error-toast.ts`), inline/page `ReadStatus`, Home stopped states, header status banners, subscription/tray quota cards, `UpdateCard`, and `AppErrorBoundary`. By default only the calm formatted human-readable `title` is displayed; when a distinct non-empty `detail` exists (sanitized via `sanitizeErrorDetail` to redact tokens/passwords/credentials), an understated `详情 / Details` toggle expands a scrollable monospace block with error code and one-click copy. Expanding a toast pauses its auto-dismiss timer until collapsed.
 - `frontend/src/lib/error-toast.ts` (`notifyAppError`) renders error toasts with progressive raw-error disclosure and one-click `Toast.Action` buttons whenever `fix` is present (for example, `switch_free_port` → 「换个可用端口」, calling `api.switchToAvailablePort()` and invalidating status/home/service queries). Header and Connect-page stopped error states surface the same one-click action.
 - `frontend/src/providers.tsx` registers a global `MutationCache.onError` alongside `QueryCache.onError` so mutations automatically display actionable error toasts without boilerplate `onError` handlers. Dialog forms that render inline validation errors opt out of duplicate toasts with `meta: { suppressErrorToast: true }`.
 - `frontend/src/components/error-boundary.tsx` provides `AppErrorBoundary` (wrapping the React tree in `main.tsx`) and `RouteErrorFallback` (attached as root `errorElement` in `router.tsx`) so unexpected UI exceptions render a recoverable fallback view with 「重新加载」 and 「返回接入」 actions.
@@ -44,7 +44,7 @@ Configure `application.Options.MarshalError = desktop.MarshalAppError` in `main.
 
 ## Alternatives considered
 
-- **Wrap every Wails binding in a `{ data, error }` envelope**: would break idiomatic Go error returns and bloat all 39 bound methods. Wails v3 already supports `Options.MarshalError` natively.
+- **Wrap every Wails binding in a `{ data, error }` envelope**: would break idiomatic Go error returns and complicate all bound methods. Wails v3 supports `ServiceOptions.MarshalError` natively.
 - **Keep regex string matching on the frontend only**: brittle across Go/OS locales and cannot reliably attach structured parameters (such as port number) or safe remediation intents.
 
 ## Failure bounds

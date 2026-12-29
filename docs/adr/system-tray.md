@@ -18,7 +18,7 @@
    - `MacOptions.ApplicationShouldTerminateAfterLastWindowClosed` 改为 `false`。
    - 通过 `mainWindow.RegisterHook(events.Common.WindowClosing, ...)` 在非主动退出时隐藏主窗口并取消关闭；主动退出（托盘「退出」或 `⌘Q`）跳过拦截直接退出并触发 `ServiceShutdown` 停止代理。
    - 监听 `events.Mac.ApplicationShouldHandleReopen`，确保点击 Dock 图标时隐藏 `tray` 窗口并仅拉起 `main` 窗口（覆盖 Wails 默认把所有隐藏窗口一并显示的逻辑）。
-   - `SetPresentation` 同步更新 `main` 与 `tray` 两个窗口的背景色，并通过 `presentation:changed` 事件让托盘窗口即时同步语言、明暗与偏好改动。
+   - 保存偏好后，主窗口和托盘收到 `updates:prefs` 事件并重新读取偏好，按各自 WebView 解析的语言与明暗渲染。`SetPresentation` 更新原生「关于」菜单与主窗口背景，托盘窗口保持透明。
 
 ## 备选方案
 

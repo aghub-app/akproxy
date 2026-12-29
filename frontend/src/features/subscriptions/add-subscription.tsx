@@ -17,8 +17,9 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { toastManager } from "@/components/ui/toast";
-import { catalogGuides, deviceLoginConfig, siteLabels } from "@/features/subscription-config";
+import { catalogGuides, deviceLoginEvents, siteLabels } from "@/features/subscription-config";
 import { api, errorText } from "@/lib/desktop";
+import { translatedLabel } from "@/lib/i18n";
 import { notifyAppError } from "@/lib/error-toast";
 import { subscriptions, usesKey } from "@/lib/providers";
 import { usePresentation } from "@/presentation";
@@ -37,7 +38,7 @@ export function AddSubscription({ session }: { session: LoginSession }) {
     meta: { suppressErrorToast: true },
     mutationFn: async () => {
       if (!selectedServiceId || !usesKey(selectedServiceId)) {
-        throw new Error("不支持的上游类型");
+        throw new Error(t("不支持的上游类型"));
       }
       return api.addCatalogSource(selectedServiceId, apiKey);
     },
@@ -87,7 +88,7 @@ export function AddSubscription({ session }: { session: LoginSession }) {
   const selectedKeyGuide = selectedServiceId && usesKey(selectedServiceId)
     ? catalogGuides[selectedServiceId]
     : null;
-  const selectedDeviceLogin = selectedServiceId ? deviceLoginConfig.get(selectedServiceId) : undefined;
+  const selectedDeviceLogin = selectedServiceId && deviceLoginEvents.has(selectedServiceId);
 
   return (
     <Dialog
@@ -242,7 +243,7 @@ export function AddSubscription({ session }: { session: LoginSession }) {
                     onValueChange={(value) => { if (value) setLoginSite(value); }}
                   >
                     {selectedService.sites.map((site) => (
-                      <SegmentedControlItem key={site} value={site}>{t(siteLabels[site] ?? site)}</SegmentedControlItem>
+                      <SegmentedControlItem key={site} value={site}>{translatedLabel(siteLabels, site, t)}</SegmentedControlItem>
                     ))}
                   </SegmentedControl>
                 </Field>

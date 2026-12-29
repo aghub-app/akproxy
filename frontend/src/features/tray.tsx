@@ -18,6 +18,7 @@ import {
 import { windowPace } from "@/features/usage-pace";
 import { api, type Status, type SubscriptionUsageEntry } from "@/lib/desktop";
 import { formatAppError } from "@/lib/errors";
+import { planLabel, translatedLabel } from "@/lib/i18n";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
 import { subscriptions, usesKey } from "@/lib/providers";
 import { playUiSound } from "@/lib/ui-sounds";
@@ -248,7 +249,7 @@ export const TrayPopover: FC = () => {
                         <span className="flex-1" />
                       )}
                       {plan ? (
-                        <span className="caption soft shrink-0">{t(plan)}</span>
+                        <span className="caption soft shrink-0">{planLabel(plan, t)}</span>
                       ) : null}
                     </div>
 
@@ -275,7 +276,7 @@ export const TrayPopover: FC = () => {
                             ? window.durationSeconds % 3600 === 0
                               ? t("{count} 小时滚动窗口", { count: window.durationSeconds / 3600 })
                               : t("{count} 分钟滚动窗口", { count: Math.round(window.durationSeconds / 60) })
-                            : t(windowLabel[window.kind] ?? window.kind);
+                            : translatedLabel(windowLabel, window.kind, t);
                         const pct = Math.round(
                           usageOptions.usagePercentMode === "used"
                             ? window.used

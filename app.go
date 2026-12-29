@@ -20,6 +20,12 @@ func NewApp() *App {
 	return &App{}
 }
 
+// Wails 3.2 binds method errors using the service's marshaler. Plain JSON
+// encoding loses the AppError inside a wrapped error.
+func appService(app *App) application.Service {
+	return application.NewServiceWithOptions(app, application.ServiceOptions{MarshalError: desktop.MarshalAppError})
+}
+
 func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	a.ctx = ctx
 	if err := a.prepareRuntime(); err != nil {

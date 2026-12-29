@@ -177,6 +177,32 @@ async function check(browser, locale, colorScheme) {
     await page.close();
     return;
   }
+  if (process.argv.includes("--i18n")) {
+    const en = locale === "en";
+    const alert = page.getByRole("alert");
+    await page.goto("http://desktop.test/index.html?mode=runtime-error");
+    await alert.getByText(en ? "Could not determine the runtime mode" : "无法读取运行模式").waitFor();
+    await alert.getByRole("button", {name: en ? "Retry" : "重试"}).waitFor();
+    // Before preferences can load, the saved language hint takes priority over the browser.
+    await page.evaluate(value => localStorage.setItem("akproxy-language", value), en ? "zh-CN" : "en");
+    await page.reload();
+    await alert.getByText(en ? "无法读取运行模式" : "Could not determine the runtime mode").waitFor();
+    await page.evaluate(() => { window.retry = true; });
+    await alert.getByRole("button", {name: en ? "重试" : "Retry"}).click();
+    await find("main").waitFor();
+    await page.waitForFunction(value => document.documentElement.lang === value, locale);
+
+    const subscriptions = "http://desktop.test/index.html?mode=device#/subscriptions";
+    await page.goto(subscriptions);
+    await page.getByRole("button", {name: en ? "Reauthorize" : "重新授权", exact: true}).click();
+    await page.getByRole("dialog", {name: en ? "Reauthorize Meta" : "重新授权 Meta 账号", exact: true}).waitFor();
+    await page.goto("http://desktop.test/index.html?mode=device&case=add#/subscriptions?add=1");
+    await page.getByRole("button", {name: "GitHub Copilot"}).click();
+    await page.getByRole("dialog", {name: en ? "Authorize GitHub Copilot" : "授权 GitHub Copilot 账号", exact: true}).waitFor();
+    console.log(label, "startup, retry and device titles passed");
+    await page.close();
+    return;
+  }
   if (process.argv.includes("--updates")) {
     await page.goto("http://desktop.test/index.html?mode=updates#/settings?tab=about");
     await find(".about-hero").waitFor();
@@ -457,7 +483,7 @@ for (const engine of [chromium, webkit]) {
       await check(browser, "zh-CN", "light");
       continue;
     }
-    if (!process.argv.includes("--updates")) await checkCanvas(browser);
+    if (!process.argv.includes("--updates") && !process.argv.includes("--i18n")) await checkCanvas(browser);
     for (const locale of ["zh-CN", "en"]) {
       await Promise.all(["light", "dark"].map(theme => check(browser, locale, theme)));
     }

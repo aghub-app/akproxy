@@ -6,12 +6,13 @@ import { DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { UsageBars, type UsageOptions } from "@/features/usage";
 import { api, type AccountUsage } from "@/lib/desktop";
+import { planLabel, translatedLabel, type TranslationKey } from "@/lib/i18n";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
 import { subscriptions, usesKey, type SubscriptionID } from "@/lib/providers";
 import { usePresentation } from "@/presentation";
 import { ModelList } from "./model-list";
 
-const authKindLabels: Record<string, string> = {
+const authKindLabels: Record<string, TranslationKey> = {
   oauth: "浏览器登录",
   device: "设备码登录",
   "api-key": "API Key",
@@ -94,12 +95,12 @@ export function SubscriptionDetails({
               <div className="min-w-0">
                 <dt className="caption soft">{t("服务")}</dt>
                 <dd className="mt-0.5 wrap-anywhere">
-                  {service.label}{plan ? ` · ${t(plan)}` : ""}
+                  {service.label}{plan ? ` · ${planLabel(plan, t)}` : ""}
                 </dd>
               </div>
               <div className="min-w-0">
                 <dt className="caption soft">{t("接入方式")}</dt>
-                <dd className="mt-0.5">{t(authKindLabels[authKind] ?? authKind)}</dd>
+                <dd className="mt-0.5">{translatedLabel(authKindLabels, authKind, t)}</dd>
               </div>
               <div className="min-w-0">
                 <dt className="caption soft">{t("状态")}</dt>

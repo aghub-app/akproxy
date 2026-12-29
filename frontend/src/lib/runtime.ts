@@ -1,4 +1,5 @@
 import { Browser, Clipboard } from "@wailsio/runtime";
+import { currentLocale, translate } from "./i18n";
 
 // The mode is fixed for the lifetime of this renderer, before routes mount.
 export let isServer = false;
@@ -9,7 +10,7 @@ export function setRuntimeMode(mode: string) {
 
 export async function openExternalURL(url: string): Promise<void> {
   if (isServer) {
-    if (!["https:", "http:"].includes(new URL(url).protocol)) throw new Error("Unsupported link");
+    if (!["https:", "http:"].includes(new URL(url).protocol)) throw new Error(translate("不支持此链接", currentLocale()));
     window.open(url, "_blank", "noopener,noreferrer");
     return;
   }
@@ -45,7 +46,7 @@ export async function copyText(text: string): Promise<void> {
   try {
     field.focus({ preventScroll: true });
     field.select();
-    if (!document.execCommand("copy")) throw new Error("Copy failed");
+    if (!document.execCommand("copy")) throw new Error(translate("复制失败", currentLocale()));
   } finally {
     field.remove();
     if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });

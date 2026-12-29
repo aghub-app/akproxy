@@ -2,7 +2,7 @@ import { Copy } from "kubai-icons-react/duotone";
 import { Check, ChevronDownIcon } from "kubai-icons-react/line";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { formatAppError, resolveRawErrorDetail } from "@/lib/errors";
-import { currentLocale, translate, type Locale } from "@/lib/i18n";
+import { currentLocale, translator, type Locale } from "@/lib/i18n";
 import { copyText } from "@/lib/runtime";
 import { useUIMotion } from "@/lib/ui-motion";
 import { playUiSound } from "@/lib/ui-sounds";
@@ -32,7 +32,7 @@ export function ErrorDetailPanel({
   className,
 }: ErrorDetailPanelProps) {
   const resolvedLocale = locale ?? currentLocale();
-  const t = (source: string) => translate(source, resolvedLocale);
+  const t = translator(resolvedLocale);
   const { reduced } = useUIMotion(0.16);
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
@@ -109,7 +109,7 @@ export function ErrorDetailToggle({
   className,
 }: ErrorDetailToggleProps) {
   const resolvedLocale = locale ?? currentLocale();
-  const t = (source: string) => translate(source, resolvedLocale);
+  const t = translator(resolvedLocale);
   const { reduced } = useUIMotion(0.16);
 
   return (

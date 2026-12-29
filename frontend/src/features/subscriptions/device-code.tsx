@@ -12,7 +12,8 @@ import {
   DialogPopup,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { deviceLoginConfig, siteLabels } from "@/features/subscription-config";
+import { siteLabels } from "@/features/subscription-config";
+import { translatedLabel } from "@/lib/i18n";
 import { notifyAppError } from "@/lib/error-toast";
 import { usePresentation } from "@/presentation";
 import type { LoginSession } from "./use-login-session";
@@ -23,7 +24,6 @@ export function DeviceCode({ session }: { session: LoginSession }) {
   const { deviceCode, deviceCopied, closeDeviceDialog, copyCode } = session;
   const service = subscriptions.find((entry) => entry.id === deviceCode?.serviceId);
   const back = isServer && !deviceCode?.reauthorize;
-  const activeDeviceCfg = deviceCode ? deviceLoginConfig.get(deviceCode.serviceId) : undefined;
   return (
     <Dialog
       open={deviceCode !== null}
@@ -33,12 +33,10 @@ export function DeviceCode({ session }: { session: LoginSession }) {
     >
       <DialogPopup className={isServer ? "max-w-md" : undefined} closeProps={{ "aria-label": t("关闭") }}>
         <DialogHeader>
-          {isServer && service ? (
-            <DialogTitle className="flex items-center gap-2">
-              <service.icon size={24} />
-              {t(deviceCode?.reauthorize ? "重新授权 {name} 账号" : "授权 {name} 账号", { name: service.name })}
-            </DialogTitle>
-          ) : <DialogTitle>{t(activeDeviceCfg?.title ?? "")}</DialogTitle>}
+          <DialogTitle className={isServer ? "flex items-center gap-2" : undefined}>
+            {isServer && service && <service.icon size={24} />}
+            {service && t(deviceCode?.reauthorize ? "重新授权 {name} 账号" : "授权 {name} 账号", { name: service.name })}
+          </DialogTitle>
           <DialogDescription>
             {isServer && deviceCode?.reauthorize && t("请使用原账号登录。")}
             {deviceCopied === true
@@ -59,7 +57,7 @@ export function DeviceCode({ session }: { session: LoginSession }) {
                   void session.runLogin(site, service.id);
                 }}>
                 {service.sites.map((site) => (
-                  <SegmentedControlItem key={site} value={site}>{t(siteLabels[site] ?? site)}</SegmentedControlItem>
+                  <SegmentedControlItem key={site} value={site}>{translatedLabel(siteLabels, site, t)}</SegmentedControlItem>
                 ))}
               </SegmentedControl>
             </div>

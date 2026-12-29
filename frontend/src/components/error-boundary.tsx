@@ -5,11 +5,11 @@ import { ErrorMessage } from "@/components/error-message";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { formatAppError, parseAppError } from "@/lib/errors";
-import { currentLocale, translate } from "@/lib/i18n";
+import { currentLocale, translator } from "@/lib/i18n";
 
 function ErrorFallbackView({ error, onReset }: { error: unknown; onReset?: () => void }) {
   const locale = currentLocale();
-  const t = (source: string) => translate(source, locale);
+  const t = translator(locale);
   const parsed = parseAppError(error);
   const formatted = formatAppError(error, locale);
   const description = parsed && parsed.code !== "UNKNOWN"

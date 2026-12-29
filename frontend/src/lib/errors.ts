@@ -1,5 +1,5 @@
 import type { ErrorCode as WireErrorCode } from "../../bindings/akproxy/internal/desktop/models";
-import { currentLocale, localizeErrorMessage, translate, type Locale } from "./i18n.ts";
+import { currentLocale, localizeErrorMessage, translator, type Locale, type TranslateFn, type TranslationKey } from "./i18n.ts";
 
 export type ErrorCode = Exclude<`${WireErrorCode}`, "">;
 export type KnownErrorCode = Exclude<ErrorCode, "UNKNOWN">;
@@ -27,7 +27,6 @@ export type FormattedAppError = {
 };
 
 type ErrorParams = Record<string, string | undefined>;
-type TranslateFn = (source: string, values?: Record<string, string | number>) => string;
 type CodeFormatter = (params: ErrorParams, t: TranslateFn) => string;
 
 const knownFixes = new Set<ErrorFix>([
@@ -277,7 +276,7 @@ function rawMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
   if (typeof error === "string" && error) return error;
   if (isAppErrorObject(error) && error.message) return error.message;
-  return "操作失败";
+  return "操作失败" satisfies TranslationKey;
 }
 
 function asFix(fix: string | undefined): ErrorFix | undefined {
@@ -299,7 +298,7 @@ export function formatAppError(error: unknown, locale: Locale = currentLocale())
 
   const params = parsed.params ?? {};
   const fix = asFix(parsed.fix);
-  const t: TranslateFn = (source, values) => translate(source, locale, values);
+  const t = translator(locale);
   const formatter = Object.prototype.hasOwnProperty.call(codeFormatters, parsed.code)
     ? codeFormatters[parsed.code as KnownErrorCode]
     : undefined;

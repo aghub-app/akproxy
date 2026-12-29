@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { addSilentToast } from "@/components/ui/toast";
+import type { TranslationKey } from "@/lib/i18n";
 import { maskAccountLabel } from "@/lib/livestream";
 import { playUiSound } from "@/lib/ui-sounds";
 import { usePresentation } from "@/presentation";
@@ -17,7 +18,7 @@ const SEARCHABLE_MODEL_THRESHOLD = 6;
 const INITIAL_MODEL_LIMIT = 60;
 const MODEL_LIMIT_STEP = 120;
 
-const modalityLabels: Record<string, string> = {
+const modalityLabels: Record<string, TranslationKey> = {
   image: "视觉",
   audio: "音频",
   video: "视频",
@@ -83,10 +84,10 @@ export function ModelList(props: ModelListProps) {
       parts.push(t("推理"));
     }
     for (const mod of model.inputModalities ?? []) {
-      const label = modalityLabels[mod.toLowerCase()];
-      if (label && !parts.includes(t(label))) {
-        parts.push(t(label));
-      }
+      const kind = mod.toLowerCase();
+      if (!Object.hasOwn(modalityLabels, kind)) continue;
+      const label = t(modalityLabels[kind]);
+      if (!parts.includes(label)) parts.push(label);
     }
     return parts;
   }

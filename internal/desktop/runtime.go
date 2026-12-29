@@ -460,7 +460,7 @@ func waitUntilListening(ctx context.Context, listen Listen, ready <-chan struct{
 func mustStatus(r *Runtime) Status {
 	status, err := r.Status()
 	if err != nil {
-		return Status{Error: err.Error()}
+		return Status{Error: err.Error(), ErrorDetail: ClassifyError(err)}
 	}
 	return status
 }
