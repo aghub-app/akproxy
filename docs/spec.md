@@ -124,3 +124,9 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 - Documentation harness directories and agent workflow files were installed by `hnm init`.
 - 本地代理的产品契约和上述架构决定已经写入文档。
 - 窗口、配置读写和内嵌服务的代码已经按该契约实现。`go test ./internal/desktop/` 覆盖配置不变量；渲染层可以由 `pnpm --dir frontend run build` 构建。
+
+### 提供商与网关插件
+
+- 插件范围见 [Magpie 后端](prd/magpie-plugins.md)。安装、启用意图、实际可用性彼此独立。目录查询不执行插件。没有已启用插件时不加载引擎。缺库或不兼容不阻止代理服务启动。
+- 插件不改变已有订阅、来源或手写配置。停用或移除后新请求不再使用该插件，已取得的请求快照可完成。停用时跳过自动更新并保留选择。失败的升级不替换可用版本。
+- 客户端鉴权先于网关请求钩子。网关按保存顺序改写，状态只在本次请求的同一插件间共享，流式响应按事件传递。插件不可获得管理权限、环境凭据、客户端密钥或其他来源的登录数据。状态事件只携带非敏感标识与结果。
