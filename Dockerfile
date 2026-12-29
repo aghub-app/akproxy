@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim AS frontend
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS frontend
 WORKDIR /src/frontend
 RUN npm install -g pnpm@12.16.1
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
@@ -7,18 +7,20 @@ COPY frontend/ ./
 COPY taste/akproxy/ /src/taste/akproxy/
 RUN pnpm run build
 
-FROM golang:1.26.10-alpine AS server
+FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine AS server
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY *.go ./
 COPY internal/ internal/
 COPY --from=frontend /src/frontend/dist/ frontend/dist/
+ARG TARGETOS=linux
+ARG TARGETARCH
 ARG VERSION=dev
 ARG REVISION
 # With CGO off, gtk3 excludes Wails 3.2's optional Linux WebKit dlopen probe.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -mod=readonly -trimpath -tags server,gtk3 \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=readonly -trimpath -tags server,gtk3 \
     -ldflags="-s -w -X main.version=${VERSION} -X main.buildRevision=${REVISION}" -o /akproxy .
 
 FROM alpine:3.23

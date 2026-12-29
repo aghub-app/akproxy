@@ -44,6 +44,7 @@ CI 将这组材料及 Apple 官方 Developer ID 中间证书导入一次性钥�
    - `akproxy-windows-amd64.zip`、`akproxy-linux-amd64.tar.gz`：供 Wails 更新器使用，只含单个桌面可执行文件。应用内更新不会替换旁边的 CLI，需要同步 CLI 时下载完整安装包。
    - `SHA256SUMS`：以上六个文件的 SHA-256 校验值。
 5. 检查签名、公证、资产和校验文件，下载并做真实升级验收，再手动发布。两个通道都忽略草稿和不高于当前版本的 Release。仅预览通道接收 RC，正式版发布后可从同版本 RC 升级。
+6. 点击「Publish release」公开 Release 后，`docker-release` 工作流（`.github/workflows/docker-release.yml`）自动构建并推送 `linux/amd64` + `linux/arm64` 多架构镜像至 `ghcr.io/aghub-app/akproxy`：正式版写入 `X.Y.Z`、`vX.Y.Z`、`X.Y` 与 `latest`；RC 预览版仅写入 `X.Y.Z-rc.N`、`vX.Y.Z-rc.N` 与 `rc`（不移动 `latest`）。使用仓库默认 `GITHUB_TOKEN`（`packages: write`），无需额外 Secret。
 
 macOS 应用应复制到可写安装目录，不要直接从只读 DMG 运行更新。Windows/Linux 当前不做本机原生验收；Windows 未接入 Authenticode。开发版 `dev` 不执行更新。
 

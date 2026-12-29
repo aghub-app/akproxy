@@ -1,5 +1,6 @@
 services:
   akproxy:
+    image: ghcr.io/aghub-app/akproxy:${AKPROXY_IMAGE_TAG:-latest}
     build: .
     restart: unless-stopped
     environment:

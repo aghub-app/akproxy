@@ -59,12 +59,13 @@ See [Development](#development) below.
 
 ## Docker self-hosting
 
-Run from the repository root. Save the generated password securely and reuse it when updating.
+Prebuilt multi-arch images (`linux/amd64` and `linux/arm64`) are published to `ghcr.io/aghub-app/akproxy` whenever a GitHub Release is published (`latest` for stable releases, `AKPROXY_IMAGE_TAG=rc` for release candidates). Run from the repository root and save the generated password securely for future updates:
 
 ```sh
 export AKPROXY_WEB_TOKEN="$(openssl rand -hex 32)"
 printf '%s\n' "$AKPROXY_WEB_TOKEN"
-docker compose up -d --build
+docker compose pull && docker compose up -d
+# Or build locally from source: docker compose up -d --build
 curl http://127.0.0.1:8080/health
 ```
 

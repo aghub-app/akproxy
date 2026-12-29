@@ -101,7 +101,7 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 - 关于页仅在 `dev` 版本旁显示该二进制的短提交 hash；缺失时显示不可用，不从运行时仓库推断。正式版本不显示 hash。
 - 主窗口右下角浮窗不阻断操作。就绪后可「重启更新」或「稍后」，收起不丢弃暂存包。更新说明按需展开。手动检查无更新只给短提示，后台检查失败只记入关于页。主动检查、下载、校验、准备安装或重启失败均可在浮窗重试，并在存在结构化错误码（如 `GITHUB_RATE_LIMIT`）时展示具体原因及快捷恢复入口；检查更新在本机已登录 `gh` CLI 时自动附带仅限 GitHub API 主机的授权并在 REST API 限流时自动降级至网页/Atom 源且保持严格 SHA-256 校验。重试下载须重新获取校验信息，手动下载的确认只对原版本有效。用户确认重启后安装，本次重启不自动恢复代理，后续普通启动恢复默认自启。
 - 更新不得改变配置和账号。两通道的 SHA-256 校验信息缺失或不匹配时禁止安装。
-- 正式版及 RC 标签构建生成草稿 Release，RC 标记为预发布，维护者手动发布后才向客户端提供更新。
+- 正式版及 RC 标签构建生成草稿 Release，RC 标记为预发布，维护者手动发布后才向客户端提供更新；公开 Release 时同步构建并推送 `linux/amd64` 与 `linux/arm64` Docker 镜像至 GHCR（`ghcr.io/aghub-app/akproxy`），正式版更新 `latest`，RC 仅更新 `rc`。
 - macOS 使用 akproxy 独立的证书、私钥和公证凭据。产品及架构见 `docs/prd/app-updates.md`、`docs/prd/about.md`、`docs/adr/wails-updater.md`、`docs/adr/update-prefs.md`。
 - macOS 首次安装的 DMG 打开后是拖放窗口：背景为固定品牌图，箭头左侧是 `akproxy.app`，右侧是指向本机「应用程序」文件夹的替身。说明文字不随界面语言变化。见 `docs/prd/dmg-install.md` 和 `docs/adr/dmg-drag-install.md`。
 

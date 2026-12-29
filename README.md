@@ -59,12 +59,13 @@ macOS 发布流程会对包签名并公证。自己在本地构建的是 ad-hoc 
 
 ## Docker 自部署
 
-在仓库根目录执行以下命令。请把首次生成的管理口令存入密码管理器，后续更新时复用。
+预构建多架构镜像（`linux/amd64` / `linux/arm64`）随公开 Release 发布至 `ghcr.io/aghub-app/akproxy`（正式版用 `latest`，预览版用 `AKPROXY_IMAGE_TAG=rc`）。在仓库根目录执行以下命令，请把首次生成的管理口令存入密码管理器，后续更新时复用：
 
 ```sh
 export AKPROXY_WEB_TOKEN="$(openssl rand -hex 32)"
 printf '%s\n' "$AKPROXY_WEB_TOKEN"
-docker compose up -d --build
+docker compose pull && docker compose up -d
+# 若需从本地源码构建，改为：docker compose up -d --build
 curl http://127.0.0.1:8080/health
 ```
 
