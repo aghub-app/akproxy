@@ -46,7 +46,7 @@ export AK_TEST_PACKAGES="$lab/plugins/packages"
 go test -v -count=1 ./internal/plugins -run TestCommunity
 ```
 
-TestCommunity 用原版包做受限初始化和 config 检查，用仓库的 cases.json 校验网关各阶段输出。初始化成功不代表能登录、刷新或完成实际推理。参考 Magpie 80b2e789c065c686a5526a3b380f54eae0a954a1 的公开行为独立实现。社区包与 Magpie 均为 MIT，测试按需读取外部检出，未将源码打入应用。
+TestCommunity 用原版包做受限初始化和 config 检查，用仓库的 cases.json 校验网关各阶段输出。TestCommunityCompanions 补测没有 cases.json 的 required-array、AgentCompass 和 Company Guard。清单的 middleware 还包括只提供 magpie.hooks 通知、页面或 strategies 的包，这些功能不在改写范围内。初始化成功不代表能登录、刷新或完成实际推理。参考 Magpie 80b2e789c065c686a5526a3b380f54eae0a954a1 的公开行为独立实现。社区包与 Magpie 均为 MIT，测试按需读取外部检出，未将源码打入应用。
 
 ## 接入已运行的 CPA
 

@@ -59,7 +59,7 @@
       const id=h.auth.provider
       providers.set(id,{id, auth:h.auth, hook:h.provider, config:cfg.provider[id] ?? {}})
     }
-    if (!providers.size) throw Error()
+    if (!providers.size && !(a.companion && fns.length)) throw Error()
     provider = providers.get(a.provider)
     credential = a.credential
     return Array.from(providers.values(),p=>({id:p.id,name:p.config.name ?? p.id,

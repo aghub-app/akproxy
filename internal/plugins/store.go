@@ -139,7 +139,7 @@ func (s *Service) compile(parent context.Context, e entry) (*instance, error) {
 			return err
 		}
 		defer r.close()
-		return r.call(ctx, object{"op": "init", "gateway": gw, "options": e.Options}, out)
+		return r.call(ctx, object{"op": "init", "gateway": gw, "companion": !gw && v.gateway != "", "options": e.Options}, out)
 	}
 	if gw := first(p.Magpie.Middleware, p.Magpie.Gateway); gw != "" {
 		v.gateway, err = e.Files.bundle(gw)
@@ -149,7 +149,7 @@ func (s *Service) compile(parent context.Context, e entry) (*instance, error) {
 		if err = probe(v.gateway, true, &v.hooks); err != nil {
 			return nil, err
 		}
-		if p.Main == "" && p.Exports == nil {
+		if !p.hasCompanion() {
 			return v, nil
 		}
 	}
@@ -165,6 +165,9 @@ func (s *Service) compile(parent context.Context, e entry) (*instance, error) {
 			continue
 		}
 		if len(info) == 0 {
+			if v.gateway != "" {
+				return v, nil
+			}
 			continue
 		}
 		for _, a := range info {

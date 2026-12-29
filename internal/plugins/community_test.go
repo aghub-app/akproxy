@@ -139,3 +139,23 @@ func same(x, want, fallback json.RawMessage) bool {
 	var a, b any
 	return json.Unmarshal(x, &a) == nil && json.Unmarshal(want, &b) == nil && reflect.DeepEqual(a, b)
 }
+
+// These packages have rewrite entries but no cases.json. A page server must
+// stay off, and a conditional provider may expose no account by default.
+func TestCommunityCompanions(t *testing.T) {
+	needEngine(t)
+	root := os.Getenv("AK_TEST_PACKAGES")
+	if root == "" {
+		t.Skip("set AK_TEST_PACKAGES")
+	}
+	for _, dir := range []string{"required-array", "agentcompass", "company-guard"} {
+		t.Run(dir, func(t *testing.T) {
+			s, err := New(t.Context(), t.TempDir(), nil, nil)
+			check(t, err)
+			check(t, s.InstallLocal(t.Context(), filepath.Join(root, dir), Grant{Trusted: true}))
+			if !s.Snapshot().HasGateways() || len(s.Snapshot().Providers()) != 0 {
+				t.Fatal("wrong plugin category")
+			}
+		})
+	}
+}
