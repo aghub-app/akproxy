@@ -1,3 +1,4 @@
+import { setRuntimeMode } from "./runtime";
 import * as app from "../../bindings/akproxy/app";
 import type {
   AppPrefs, ClientKeyEntry, ProviderTemplate, ServiceSettings as WireServiceSettings,
@@ -86,7 +87,15 @@ export const api = {
   addCatalogSource: (page: string, apiKey: string) => app.AddCatalogSource(page, apiKey),
   refreshAPISource: (id: string) => app.RefreshAPISource(id),
   deleteAPISource: (id: string) => app.DeleteAPISource(id),
-  buildInfo: () => app.BuildInfo(),
+  buildInfo: async () => {
+    const info = await app.BuildInfo();
+    setRuntimeMode(info.mode);
+    return info;
+  },
+  beginRemoteLogin: app.BeginRemoteLogin,
+  remoteLoginStatus: app.RemoteLoginStatus,
+  submitRemoteCallback: app.SubmitRemoteCallback,
+  cancelRemoteLogin: app.CancelRemoteLogin,
   checkUpdates: () => app.CheckUpdates(),
   applyUpdate: () => app.ApplyUpdate(),
   updatePrefStatus: () => app.UpdatePrefStatus(),

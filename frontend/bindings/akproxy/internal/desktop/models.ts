@@ -139,6 +139,8 @@ export enum ErrorCode {
     ErrCodeServiceNotRunning = "SERVICE_NOT_RUNNING",
     ErrCodeServiceAlreadyUp = "SERVICE_ALREADY_RUNNING",
     ErrCodeServiceStartTimeout = "SERVICE_START_TIMEOUT",
+    ErrCodeInvalidCallback = "INVALID_CALLBACK",
+    ErrCodeLoginExpired = "LOGIN_EXPIRED",
     ErrCodeLoginInProgress = "LOGIN_IN_PROGRESS",
     ErrCodeLoginCancelled = "LOGIN_CANCELLED",
     ErrCodeNotFound = "NOT_FOUND",
@@ -169,6 +171,17 @@ export interface ProviderTemplate {
     "doc"?: string;
     "keyPlaceholder": string;
     "modelCount": number;
+}
+
+/**
+ * RemoteLoginStatus is only returned through authenticated bindings. It never
+ * contains the device secret, PKCE verifier, callback code or account tokens.
+ */
+export interface RemoteLoginStatus {
+    "phase": string;
+    "url"?: string;
+    "code"?: string;
+    "redirect"?: string;
 }
 
 /**

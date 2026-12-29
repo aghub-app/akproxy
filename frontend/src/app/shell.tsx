@@ -1,3 +1,4 @@
+import { isServer } from "@/lib/runtime";
 import { DirectoryContext, useDirectory, useDirectoryState } from "./directory";
 import { Cube, Play, Plug, RotateCw, Settings, Stop, UserRound } from "kubai-icons-react/duotone";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -113,7 +114,7 @@ function MainWindow() {
     [navigate],
   );
   useEffect(() => {
-    if (cliInstallToastShown) {
+    if (isServer || cliInstallToastShown) {
       return;
     }
     cliInstallToastShown = true;

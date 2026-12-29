@@ -57,6 +57,25 @@ The macOS release workflow signs and notarizes packages. A build you make yourse
 
 See [Development](#development) below.
 
+## Docker self-hosting
+
+Run from the repository root. Save the generated password securely and reuse it when updating.
+
+```sh
+export AKPROXY_WEB_TOKEN="$(openssl rand -hex 32)"
+printf '%s\n' "$AKPROXY_WEB_TOKEN"
+docker compose up -d --build
+curl http://127.0.0.1:8080/health
+```
+
+Open the [management UI](http://127.0.0.1:8080) with any username and that password. Add a subscription or API source. Copy the **client key** from Connect → API for the proxy at `http://127.0.0.1:8317/v1`. Device codes and authorization links appear in your browser. When prompted, paste the full localhost redirect URL even if the final page fails to load. Keep codes and links private.
+
+Compose publishes both ports on host loopback. For a VPS, run `ssh -N -L 8080:127.0.0.1:8080 -L 8317:127.0.0.1:8317 user@vps` on your computer. A reverse proxy should enforce HTTPS and authentication across the whole site, preserve Host and forward WebSocket upgrades. Built-in Basic auth does not cover `/wails/events`. Use `AKPROXY_WEB_ORIGINS` for additional trusted origins, e.g. `https://admin.example.org`, separated by commas. Keep backend ports private.
+
+Back up the named volume mounted at `/data`. It contains sensitive files under `/data/akproxy`. Bind mounts must be writable by UID/GID 10001. The image initializes the proxy with `AKPROXY_HOST=0.0.0.0` on first use. Saved settings take precedence thereafter. Keep port mappings in sync with the proxy settings.
+
+To run without Docker, use `wails3 task build:server` or `wails3 task run:server`. The management UI defaults to `localhost:8080`, configurable with `WAILS_SERVER_HOST` and `WAILS_SERVER_PORT`. Non-loopback listeners require a password. Only consider `AKPROXY_WEB_NO_AUTH=1` behind a fully authenticated, isolated reverse proxy.
+
 ## Usage
 
 ### Point a coding tool at it

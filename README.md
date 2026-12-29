@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/aghub-app/akproxy/releases">下载</a> · <a href="#安装">安装</a> · <a href="README.en.md">English</a>
+  <a href="https://github.com/aghub-app/akproxy/releases">下载</a> · <a href="#安装">安装</a> · <a href="#docker-自部署">Docker</a> · <a href="README.en.md">English</a>
 </p>
 
 <p align="center">
@@ -56,6 +56,24 @@ macOS 发布流程会对包签名并公证。自己在本地构建的是 ad-hoc 
 ### 从源码构建
 
 见下面的[开发](#开发)。
+
+## Docker 自部署
+
+在仓库根目录执行以下命令。请把首次生成的管理口令存入密码管理器，后续更新时复用。
+
+```sh
+export AKPROXY_WEB_TOKEN="$(openssl rand -hex 32)"
+printf '%s\n' "$AKPROXY_WEB_TOKEN"
+docker compose up -d --build
+curl http://127.0.0.1:8080/health
+```
+
+- 打开 [管理页](http://127.0.0.1:8080)，用户名任意，密码用上面的管理口令。添加订阅或 API 来源后，到「接入 → API」复制代理地址和**客户端密钥**。默认代理地址为 `http://127.0.0.1:8317/v1`，与管理页分开鉴权。
+- Compose 只向宿主机回环发布两个端口。在 VPS 上部署时，可在个人电脑运行 `ssh -N -L 8080:127.0.0.1:8080 -L 8317:127.0.0.1:8317 user@vps`。使用域名时须以 HTTPS 反代整个管理站点，保留 Host、转发 WebSocket 升级并覆盖整站鉴权。Wails 的 `/wails/events` 不受内置 Basic 保护。可设置 `AKPROXY_WEB_ORIGINS=https://admin.example.org`，多个来源用逗号分隔。不要将后端端口直接暴露在公网。
+- 验证码在当前网页显示。在新标签页完成授权，若弹窗要求粘贴回调，复制最后跳转到本机的完整地址，即使该页面无法访问也可继续。不要把链接或验证码发给他人。Kimi 选择账号所在的站点。若无法确认是同一账号，原文件会保留，可另行添加。
+- 命名卷挂载在 `/data`，配置和凭据位于 `/data/akproxy`。备份时保护好整个卷，勿用 `docker compose down -v`。改用宿主目录时须让 UID/GID 10001 可写。镜像首次按 `AKPROXY_HOST=0.0.0.0` 初始化代理，之后优先使用保存的监听设置。修改代理端口时同时调整映射和客户端地址。
+
+也可用 `wails3 task build:server` 构建或 `wails3 task run:server` 直接启动。独立程序管理面默认 `localhost:8080`，通过 `WAILS_SERVER_HOST`、`WAILS_SERVER_PORT` 修改。监听非回环必须配置口令，只有在已由可信反代完整鉴权并隔离后端时才考虑 `AKPROXY_WEB_NO_AUTH=1`。详见[架构与安全边界](docs/adr/wails-server-mode.md)。
 
 ## 使用
 

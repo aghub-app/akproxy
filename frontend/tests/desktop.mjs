@@ -116,6 +116,12 @@ async function check(browser, locale, colorScheme) {
     return route.fulfill({contentType: types[file.fileName.split(".").pop()], body: Buffer.from(body)});
   });
   const find = selector => page.locator(selector);
+  if (process.argv.includes("--server")) {
+    const { checkServer } = await import("./server.mjs");
+    await checkServer(page);
+    await page.close();
+    return;
+  }
   if (process.argv.includes("--updates")) {
     await page.goto("http://desktop.test/index.html?mode=updates#/settings?tab=about");
     await find(".about-hero").waitFor();
@@ -388,6 +394,10 @@ async function check(browser, locale, colorScheme) {
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch();
   try {
+    if (process.argv.includes("--server")) {
+      await check(browser, "zh-CN", "light");
+      continue;
+    }
     if (!process.argv.includes("--updates")) await checkCanvas(browser);
     for (const locale of ["zh-CN", "en"]) {
       await Promise.all(["light", "dark"].map(theme => check(browser, locale, theme)));

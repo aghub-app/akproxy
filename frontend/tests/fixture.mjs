@@ -1,9 +1,11 @@
 // Only imported through the in-memory test build. No Wails bridge or external traffic.
 const mode = new URLSearchParams(location.search).get("mode");
+const server = mode === "server";
 const empty = mode === "empty";
 const dense = ["dense", "private", "all"].includes(mode);
 const names = ["codex", "grok", "claude", "gemini", "kimi", "devin", "meta", "copilot"];
 function count(name) {
+  if (server) return name === "claude" ? 1 : 0;
   if (empty) return 0;
   if (mode === "all") return 1;
   if (name === "codex") return dense ? 12 : 1;
@@ -11,7 +13,7 @@ function count(name) {
 }
 const groups = Object.fromEntries(names.map(name => [name,
   Array.from({length: count(name)}, (_, i) => ({
-    id: name + i, provider: name, needsReauthorization: dense && i === 1,
+    id: name + i, provider: name, needsReauthorization: server || (dense && i === 1),
     label: (dense && !i ? "design-platform-international-preview-team" : "studio" + (i || "")) + "@example.test",
   })),
 ]));
@@ -37,7 +39,7 @@ if (dense) {
 }
 const clientKeys = ["demo-local-000000000000000000000000000001", "demo-other-000000000000000000000000000002"];
 const running = !empty && mode !== "stopped";
-const status = {running, action: running ? "stop" : "start", address: "http://127.0.0.1:8317", error: "", restartRequired: false};
+const status = {running, allInterfaces: server, action: running ? "stop" : "start", address: "http://127.0.0.1:8317", error: "", restartRequired: false};
 const prefs = {
   usageEnabled: true, usagePercentMode: "left", usageResetMode: "exact", usageShowExtra: true, usageShowResets: true,
   autoCheck: true, autoUpdate: true, updateChannel: mode === "updates" ? "rc" : "stable", checkIntervalHours: 24, theme: "system", language: "system",
@@ -94,7 +96,7 @@ export const SaveUpdatePrefs = async next => {
   dispatchEvent(new CustomEvent("updates:prefs"));
   return UpdatePrefStatus();
 };
-export const BuildInfo = async () => ({version: "1.0.0", revision: ""});
+export const BuildInfo = async () => ({version: "1.0.0", revision: "", mode: server ? "server" : "desktop"});
 export const CLIStatus = async () => ({enabled: true, error: ""});
 export const SetPresentation = async () => {};
 export const ServiceSettings = async () => ({
@@ -118,3 +120,30 @@ export {
   blocked as Restart, blocked as SaveService,
   blocked as Start, blocked as Stop,
 };
+
+// The server fixture exposes only prompts and progress through the four RPCs.
+let serial = 0;
+export async function BeginRemoteLogin(site, reauthorize) {
+  if (!server || window.login) blocked();
+  const id = String(++serial);
+  const device = ["meta", "copilot", "kimi", "kimi-ai", "grok", "codex"].includes(site);
+  window.login = { id, site, reauthorize, phase: device ? "device" : "callback" };
+  return id;
+}
+export async function RemoteLoginStatus(id) {
+  if (window.login?.id !== id) return {phase: "expired"};
+  const {phase, site} = window.login;
+  if (phase === "device") return {phase, code: site + "-1234", url: "https://example.test/device"};
+  if (phase === "callback") return {phase, url: "https://example.test/auth/" + id, redirect: "http://localhost:9999/cb"};
+  window.login = null;
+  return {phase};
+}
+export async function CancelRemoteLogin(id) {
+  if (window.login?.id === id) window.login = null;
+}
+export async function SubmitRemoteCallback(id, address) {
+  if (id !== window.login?.id) return "LOGIN_EXPIRED";
+  if (address !== "http://localhost:9999/cb?code=fixture") return "INVALID_CALLBACK";
+  window.login.phase = "complete";
+  return "";
+}

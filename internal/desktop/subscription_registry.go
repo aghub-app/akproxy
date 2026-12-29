@@ -49,6 +49,7 @@ type subscription struct {
 	id, name, kind, event, catalogID string
 	sites, providers                 []string
 	device                           Device
+	remote                           remoteProvider
 	keyPlan                          KeyPlan
 	accountMeter                     AccountMeter
 	keyMeter                         KeyMeter
@@ -155,6 +156,7 @@ func NewRegistry(adapters ...Adapter) (*Registry, error) {
 func (service *subscription) configure(adapter Adapter) ([]BrowserRoute, error) {
 	browser, _ := adapter.(Browser)
 	service.device, _ = adapter.(Device)
+	service.remote, _ = adapter.(remoteProvider)
 	service.keyPlan, _ = adapter.(KeyPlan)
 	service.accountMeter, _ = adapter.(AccountMeter)
 	service.keyMeter, _ = adapter.(KeyMeter)

@@ -1,6 +1,6 @@
 import { ExternalLink } from "kubai-icons-react/duotone";
 import { ArrowLeft, ArrowRight } from "kubai-icons-react/line";
-import { Browser } from "@wailsio/runtime";
+import { openExternalURL } from "@/lib/runtime";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useDirectory } from "@/app/directory";
@@ -91,7 +91,7 @@ export function AddSubscription({ session }: { session: LoginSession }) {
 
   return (
     <Dialog
-      open={addOpen && deviceCode === null}
+      open={addOpen && !deviceCode && !session.callback}
       onOpenChange={(open) => { if (!open) closeAddDialog(); }}
     >
       <DialogPopup
@@ -163,7 +163,7 @@ export function AddSubscription({ session }: { session: LoginSession }) {
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      void Browser.OpenURL(selectedKeyGuide.consoleURL).catch((error: unknown) =>
+                      void openExternalURL(selectedKeyGuide.consoleURL).catch((error: unknown) =>
                         notifyAppError(error, { client, locale }),
                       );
                     }}

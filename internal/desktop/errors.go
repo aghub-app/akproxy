@@ -35,6 +35,8 @@ const (
 	ErrCodeServiceNotRunning   ErrorCode = "SERVICE_NOT_RUNNING"
 	ErrCodeServiceAlreadyUp    ErrorCode = "SERVICE_ALREADY_RUNNING"
 	ErrCodeServiceStartTimeout ErrorCode = "SERVICE_START_TIMEOUT"
+	ErrCodeInvalidCallback     ErrorCode = "INVALID_CALLBACK"
+	ErrCodeLoginExpired        ErrorCode = "LOGIN_EXPIRED"
 	ErrCodeLoginInProgress     ErrorCode = "LOGIN_IN_PROGRESS"
 	ErrCodeLoginCancelled      ErrorCode = "LOGIN_CANCELLED"
 	ErrCodeNotFound            ErrorCode = "NOT_FOUND"

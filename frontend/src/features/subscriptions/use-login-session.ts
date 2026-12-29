@@ -1,4 +1,6 @@
-import { Clipboard, Events } from "@wailsio/runtime";
+import { useRemoteLogin } from "./use-remote-login";
+import { Events } from "@wailsio/runtime";
+import { copyText, isServer } from "@/lib/runtime";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -15,10 +17,12 @@ export function useLoginSession() {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
   const statusQuery = useQuery({ queryKey: ["status"], queryFn: api.status });
+  const remote = useRemoteLogin();
+  const generation = useRef(0);
   const [addOpen, setAddOpen] = useState(false);
   const [selectedServiceId, setSelectedServiceId] = useState<SubscriptionID | null>(null);
   const [signingIn, setSigningIn] = useState(false);
-  const [deviceCode, setDeviceCode] = useState<{ serviceId: SubscriptionID; code: string; url: string } | null>(null);
+  const [deviceCode, setDeviceCode] = useState<{ serviceId: SubscriptionID; loginId?: string; reauthorize?: boolean; code: string; url: string } | null>(null);
   const [deviceCopied, setDeviceCopied] = useState<boolean | null>(null);
   const deviceLoginServiceRef = useRef<SubscriptionID | null>(null);
   const loginActive = signingIn || statusQuery.data?.loginActive === true;
@@ -42,11 +46,12 @@ export function useLoginSession() {
   }, [params, setParams]);
 
   useEffect(() => () => {
+    generation.current++;
     if (deviceLoginServiceRef.current) void api.cancelLogin();
   }, []);
 
   function copyCode(code: string, automatic: boolean) {
-    void Clipboard.SetText(code).then(
+    void copyText(code).then(
       () => {
         setDeviceCopied(true);
         playUiSound("copy");
@@ -60,6 +65,7 @@ export function useLoginSession() {
   }
 
   useEffect(() => {
+    if (isServer) return;
     const offs = Array.from(deviceLoginConfig, ([serviceId, cfg]) => {
       return Events.On(cfg.event, (event) => {
         if (deviceLoginServiceRef.current !== serviceId) return;
@@ -73,12 +79,20 @@ export function useLoginSession() {
   }, [t]);
 
   async function runLogin(loginId: string, serviceId: SubscriptionID, reauthorize = false) {
-    if (deviceLoginConfig.has(serviceId)) {
+    const current = ++generation.current;
+    if (!isServer && deviceLoginConfig.has(serviceId)) {
       deviceLoginServiceRef.current = serviceId;
     }
     setSigningIn(true);
     try {
-      if (reauthorize) await api.reauthorizeAccount(loginId);
+      if (isServer) {
+        const complete = await remote.start(loginId, serviceId, reauthorize, (code, url) => {
+          setDeviceCode({ serviceId, code, url, loginId, reauthorize });
+          setDeviceCopied(null);
+          copyCode(code, true);
+        });
+        if (!complete || current !== generation.current) return;
+      } else if (reauthorize) await api.reauthorizeAccount(loginId);
       else await api.login(loginId);
       setDeviceCode(null);
       closeAddDialog();
@@ -93,30 +107,52 @@ export function useLoginSession() {
       void client.invalidateQueries({ queryKey: ["account-usage", serviceId] });
       toastManager.add({ title: t(reauthorize ? "重新授权完成" : "登录完成"), type: "success" });
     } catch (error) {
+      if (current !== generation.current) return;
       setDeviceCode(null);
       setSelectedServiceId(null);
       notifyAppError(error, { client, locale });
     } finally {
-      deviceLoginServiceRef.current = null;
-      setSigningIn(false);
+      if (current === generation.current) {
+        deviceLoginServiceRef.current = null;
+        setSigningIn(false);
+        if (isServer) void client.invalidateQueries({ queryKey: ["status"] });
+      }
     }
   }
 
-  function cancelLogin() {
+  async function cancelLogin() {
+    if (isServer) {
+      generation.current++;
+      setDeviceCode(null);
+      setSigningIn(false);
+      try {
+        await remote.cancel();
+      } catch (error) {
+        notifyAppError(error, { client, locale });
+      } finally {
+        void client.invalidateQueries({ queryKey: ["status"] });
+      }
+      return;
+    }
     deviceLoginServiceRef.current = null;
     void api.cancelLogin().catch((error: unknown) => notifyAppError(error, { client, locale }));
+  }
+
+  function backToPicker() {
+    setSelectedServiceId(null);
+    void cancelLogin();
   }
 
   function closeDeviceDialog() {
     setDeviceCode(null);
     closeAddDialog();
-    cancelLogin();
+    void cancelLogin();
   }
 
   return {
     addOpen, openAddDialog, closeAddDialog, selectedServiceId, setSelectedServiceId,
     loginActive, signingIn, runLogin, cancelLogin,
-    deviceCode, deviceCopied, copyCode, closeDeviceDialog,
+    callback: remote.callback, backToPicker, deviceCode, deviceCopied, copyCode, closeDeviceDialog,
   };
 }
 

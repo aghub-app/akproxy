@@ -36,6 +36,7 @@ type Runtime struct {
 
 	loginMu     sync.Mutex
 	loginCancel context.CancelFunc
+	remote      *remoteSession
 
 	effectivePath string // guarded by editMu
 	catalog       *ModelsCatalog
@@ -48,11 +49,15 @@ type Runtime struct {
 
 // NewRuntime prepares app-owned directories and the initial config.
 func NewRuntime(emit func(event string, data any)) (*Runtime, error) {
+	return newRuntime(emit, "127.0.0.1")
+}
+
+func newRuntime(emit Emit, initialHost string) (*Runtime, error) {
 	paths, err := Resolve()
 	if err != nil {
 		return nil, err
 	}
-	if err := Ensure(paths); err != nil {
+	if err := ensureWithHost(paths, initialHost); err != nil {
 		return nil, err
 	}
 	if emit == nil {

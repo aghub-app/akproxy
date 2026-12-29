@@ -6,6 +6,7 @@
 import * as desktop$0 from "./internal/desktop/models.js";
 
 export interface BuildInfo {
+    "mode": string;
     "version": string;
     "revision": string;
 }

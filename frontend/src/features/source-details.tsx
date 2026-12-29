@@ -1,6 +1,6 @@
 import { ExternalLink } from "kubai-icons-react/duotone";
 import { useQuery } from "@tanstack/react-query";
-import { Browser } from "@wailsio/runtime";
+import { openExternalURL } from "@/lib/runtime";
 import { useMemo } from "react";
 import { RefreshButton } from "@/components/refresh-button";
 import { Button } from "@/components/ui/button";
@@ -84,7 +84,7 @@ export function SourceDetails({
             {doc && (
               <Button
                 variant="link" size="sm" className="text-muted-foreground"
-                onClick={() => void Browser.OpenURL(doc).catch((error: unknown) =>
+                onClick={() => void openExternalURL(doc).catch((error: unknown) =>
                   toastManager.add({ title: errorText(error, locale), type: "error" }),
                 )}
               >

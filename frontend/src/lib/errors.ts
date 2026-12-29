@@ -168,6 +168,12 @@ export function formatAppError(error: unknown, locale: Locale = currentLocale())
     case "LOGIN_IN_PROGRESS":
       title = t("已有登录正在进行，请先完成或取消");
       break;
+    case "INVALID_CALLBACK":
+      title = t("请粘贴本次授权完成后的完整本机跳转地址");
+      break;
+    case "LOGIN_EXPIRED":
+      title = t("本次授权链接已超时失效。");
+      break;
     case "LOGIN_CANCELLED":
       title = t("已取消登录");
       break;

@@ -1,0 +1,13 @@
+**
+!*.go
+!go.mod
+!go.sum
+!internal/
+!frontend/
+!taste/akproxy/
+**/node_modules
+**/dist
+**/.env*
+**/.eta
+**/.git
+build/bin

@@ -34,10 +34,7 @@ type metaDeviceCode struct {
 	Interval                int    `json:"interval"`
 }
 
-type MetaLoginCode struct {
-	Code string `json:"code"`
-	URL  string `json:"url"`
-}
+type MetaLoginCode = DeviceLoginCode
 
 type metaAuthenticator struct {
 	emit      func(string, any)

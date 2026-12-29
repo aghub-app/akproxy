@@ -33,7 +33,9 @@ func Resolve() (Paths, error) {
 }
 
 // Ensure creates the data directories and the first config file.
-func Ensure(p Paths) error {
+func Ensure(p Paths) error { return ensureWithHost(p, "127.0.0.1") }
+
+func ensureWithHost(p Paths, host string) error {
 	if err := os.MkdirAll(p.Auth, 0o700); err != nil {
 		return fmt.Errorf("创建账号目录失败: %w", err)
 	}
@@ -46,7 +48,7 @@ func Ensure(p Paths) error {
 	if err != nil {
 		return err
 	}
-	body := defaultConfig(p.Auth, key)
+	body := initialConfig(p.Auth, key, host)
 	if err := os.WriteFile(p.Config, []byte(body), 0o600); err != nil {
 		return fmt.Errorf("写入初始配置失败: %w", err)
 	}
@@ -63,8 +65,12 @@ func newClientKey() (string, error) {
 }
 
 func defaultConfig(authDir, clientKey string) string {
+	return initialConfig(authDir, clientKey, "127.0.0.1")
+}
+
+func initialConfig(authDir, clientKey, host string) string {
 	return fmt.Sprintf(`# akproxy 自己的配置。账号目录由应用固定，不要改到别处。
-host: "127.0.0.1"
+host: %q
 port: 8317
 auth-dir: %q
 api-keys:
@@ -79,5 +85,5 @@ remote-management:
   secret-key: ""
   disable-control-panel: true
 ws-auth: true
-`, authDir, clientKey)
+`, host, authDir, clientKey)
 }

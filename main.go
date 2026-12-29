@@ -1,7 +1,9 @@
+//go:build !server
+
 package main
 
 import (
-	"embed"
+	_ "embed"
 	"log"
 
 	"akproxy/internal/desktop"
@@ -9,8 +11,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-//go:embed all:frontend/dist
-var assets embed.FS
+const buildMode = "desktop"
 
 //go:embed build/appicon.png
 var appIcon []byte

@@ -1,3 +1,4 @@
+import { isServer } from "@/lib/runtime";
 import { createHashRouter, Navigate } from "react-router";
 import { RouteErrorFallback } from "@/components/error-boundary";
 import { APISourcesPanel } from "@/features/api-sources";
@@ -11,7 +12,7 @@ import { AppLayout } from "@/app/shell";
 export const router = createHashRouter([
   {
     path: "/tray",
-    element: <TrayPopover />,
+    element: <TrayRoute />,
     errorElement: <RouteErrorFallback />,
   },
   {
@@ -34,3 +35,7 @@ export const router = createHashRouter([
     ],
   },
 ]);
+
+function TrayRoute() {
+  return isServer ? <Navigate to="/" replace /> : <TrayPopover />;
+}

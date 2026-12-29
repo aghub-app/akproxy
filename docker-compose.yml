@@ -1,0 +1,15 @@
+services:
+  akproxy:
+    build: .
+    restart: unless-stopped
+    environment:
+      AKPROXY_WEB_TOKEN: ${AKPROXY_WEB_TOKEN:?Set a strong management password}
+      AKPROXY_WEB_ORIGINS: ${AKPROXY_WEB_ORIGINS:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8317:8317"
+    volumes:
+      - data:/data
+
+volumes:
+  data:

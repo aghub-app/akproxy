@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node tests/taste.mjs && tsc --noEmit && vite build",
+    "test:server": "node tests/desktop.mjs --server",
     "test:taste": "node tests/taste.mjs && node tests/desktop.mjs",
     "preview": "vite preview"
   },

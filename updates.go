@@ -1,9 +1,10 @@
+//go:build !server
+
 package main
 
 import (
 	"context"
 	"errors"
-	"runtime"
 	"time"
 
 	"akproxy/internal/desktop"
@@ -12,42 +13,10 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
-// Release builds inject the tag. Development builds never replace themselves.
-var version = "dev"
-
-// Development build metadata is injected by the build task.
-var buildRevision string
-
-type BuildInfo struct {
-	Version  string `json:"version"`
-	Revision string `json:"revision"`
-}
-
 // Build-time override for the local end-to-end fixture; production uses GitHub.
 var updateAPIBase string
 
 var scheduler *updateScheduler
-
-func prefsRoot() string {
-	paths, err := desktop.Resolve()
-	if err != nil {
-		return ""
-	}
-	return paths.Root
-}
-
-func platformLabel() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "macOS " + runtime.GOARCH
-	case "windows":
-		return "Windows " + runtime.GOARCH
-	case "linux":
-		return "Linux " + runtime.GOARCH
-	default:
-		return runtime.GOOS + " " + runtime.GOARCH
-	}
-}
 
 type installedUpdater struct {
 	*updater.Updater
@@ -94,14 +63,6 @@ func configureUpdates(app *application.App) error {
 		app.Updater.StopPeriodicCheck()
 	})
 	return nil
-}
-
-func (a *App) BuildInfo() BuildInfo {
-	info := BuildInfo{Version: version}
-	if version == "dev" {
-		info.Revision = buildRevision
-	}
-	return info
 }
 
 // UpdatePrefStatus returns the 关于 tab's preferences and last check result.
