@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,7 +17,12 @@ const CodexKeyEnv = "AKPROXY_CLI_KEY"
 
 const codexBaseInstructions = "You are a coding agent running in the Codex CLI. Help the user with software engineering tasks concisely and accurately."
 
-var piUserDir = defaultPiUserDir
+var (
+	piUserDir     = defaultPiUserDir
+	piSymlink     = os.Symlink
+	piDirJunction = createDirJunction
+	piHardLink    = os.Link
+)
 
 // Launch is the process that would be started for one CLI.
 type Launch struct {
@@ -89,12 +95,16 @@ func BuildLaunch(name, baseURL, apiKey, model string, models, extra []string) (L
 			Env:  map[string]string{"OPENCODE_CONFIG_CONTENT": content},
 		}, nil
 	case "pi":
-		dir, err := writePiConfig(baseURL+"/v1", model, catalog)
+		dir, sessionDir, err := writePiConfig(baseURL+"/v1", model, catalog)
 		if err != nil {
 			return Launch{}, err
 		}
+		argv := []string{"pi"}
+		if sessionDir != "" && !hasPiSessionFlag(extra) && !isPiSubcommand(extra) {
+			argv = append(argv, "--session-dir", sessionDir)
+		}
 		return Launch{
-			Argv: append([]string{"pi"}, extra...),
+			Argv: append(argv, extra...),
 			Env: map[string]string{
 				CodexKeyEnv:           apiKey,
 				"PI_CODING_AGENT_DIR": dir,
@@ -316,14 +326,15 @@ func defaultPiUserDir() string {
 	return filepath.Join(home, ".pi", "agent")
 }
 
-func writePiConfig(baseURL, model string, models []string) (string, error) {
+func writePiConfig(baseURL, model string, models []string) (string, string, error) {
 	dir, err := os.MkdirTemp("", "akproxy-pi-")
 	if err != nil {
-		return "", fmt.Errorf("无法准备 Pi 配置: %w", err)
+		return "", "", fmt.Errorf("无法准备 Pi 配置: %w", err)
 	}
 	settings := map[string]any{}
+	var sessionDir string
 	if userDir := piUserDir(); userDir != "" {
-		inheritPiUserDir(userDir, dir, settings)
+		sessionDir = inheritPiUserDir(userDir, dir, settings)
 	}
 	settings["defaultProvider"] = "akproxy"
 	settings["defaultModel"] = model
@@ -347,38 +358,149 @@ func writePiConfig(baseURL, model string, models []string) (string, error) {
 	}
 	if err := writeJSON(filepath.Join(dir, "models.json"), doc, "无法准备 Pi 配置"); err != nil {
 		os.RemoveAll(dir)
-		return "", err
+		return "", "", err
 	}
 	if err := writeJSON(filepath.Join(dir, "settings.json"), settings, "无法准备 Pi 配置"); err != nil {
 		os.RemoveAll(dir)
-		return "", err
+		return "", "", err
 	}
-	return dir, nil
+	return dir, sessionDir, nil
 }
 
-func inheritPiUserDir(userDir, tempDir string, settings map[string]any) {
+func inheritPiUserDir(userDir, tempDir string, settings map[string]any) string {
+	var externalSessionDir string
 	entries, err := os.ReadDir(userDir)
 	if err != nil {
-		return
+		return ""
 	}
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == "models.json" || name == "settings.json" {
 			continue
 		}
-		_ = os.Symlink(filepath.Join(userDir, name), filepath.Join(tempDir, name))
+		src := filepath.Join(userDir, name)
+		dst := filepath.Join(tempDir, name)
+		if err := piSymlink(src, dst); err == nil {
+			continue
+		}
+		info, statErr := os.Stat(src)
+		if statErr != nil {
+			continue
+		}
+		if info.IsDir() {
+			if err := piDirJunction(src, dst); err == nil {
+				continue
+			}
+			// Never copy sessions into tempDir — startProcess removes tempDir on exit,
+			// which would delete the user's new conversation history. Point Pi directly
+			// at the real sessions directory via --session-dir instead.
+			if name == "sessions" {
+				externalSessionDir = src
+				continue
+			}
+			_ = copyPiEntry(src, dst, map[string]bool{})
+			continue
+		}
+		if err := piHardLink(src, dst); err == nil {
+			continue
+		}
+		_ = copyPiFile(src, dst)
 	}
 	body, err := os.ReadFile(filepath.Join(userDir, "settings.json"))
 	if err != nil {
-		return
+		return externalSessionDir
 	}
 	var existing map[string]any
 	if json.Unmarshal(body, &existing) != nil {
-		return
+		return externalSessionDir
 	}
 	for k, v := range existing {
 		settings[k] = v
 	}
+	return externalSessionDir
+}
+
+func hasPiSessionFlag(args []string) bool {
+	return hasModelFlag(args, "--session-dir", "--no-session")
+}
+
+func isPiSubcommand(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "install", "remove", "uninstall", "update", "list", "config", "auth", "mcp":
+		return true
+	default:
+		return false
+	}
+}
+
+func copyPiEntry(src, dst string, visiting map[string]bool) error {
+	linfo, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	target := src
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(src)
+		if err != nil {
+			// Skip broken symlinks cleanly instead of aborting the tree copy.
+			return nil
+		}
+		target = resolved
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return copyPiFile(target, dst)
+	}
+	realDir := target
+	if resolved, err := filepath.EvalSymlinks(target); err == nil {
+		realDir = resolved
+	}
+	if abs, err := filepath.Abs(realDir); err == nil {
+		realDir = abs
+	}
+	if visiting[realDir] {
+		// Guard against symlink cycles.
+		return nil
+	}
+	visiting[realDir] = true
+	defer delete(visiting, realDir)
+
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := copyPiEntry(filepath.Join(target, entry.Name()), filepath.Join(dst, entry.Name()), visiting); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyPiFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 func writeJSON(path string, value any, errPrefix string) error {

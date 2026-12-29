@@ -44,4 +44,4 @@
 2. 安装失败时出现错误 toast。
 3. `akproxy model` 在服务可用时用 gum filter 列出并支持模糊搜索模型。确认后 `cli.json` 只有所选 `model.id`，并在终端打出这个 id。取消、连接失败或没有模型时不改已有选择。
 4. `akproxy claude`、`codex`、`opencode`、`pi` 无需 `cli.json` 即可启动：实时拉取模型列表并注入各工具原生模型选择器，未保存默认模型时按工具智能选首项，已保存且仍在列表时优先用 `cli.json`，额外参数原样放在后面。代理不可达、模型为空或找不到程序时失败。
-5. Claude 通过临时 `--settings` 注入 `modelPicker` 全量模型（`replaceBuiltInOptions: true`）与本机代理环境；Codex 通过临时 `-c model_catalog_json=...` 叠加全量目录和 `-c` provider（密钥不进参数，不复制也不改动 `~/.codex`）；OpenCode 通过 `OPENCODE_CONFIG_CONTENT` 注入全量 `models`；Pi 通过临时 `PI_CODING_AGENT_DIR` 写入全量 `models.json` 并软链继承 `~/.pi/agent` 已有扩展/会话/非模型设置，退出自动清理且不改动用户原文件。
+5. Claude 通过临时 `--settings` 注入 `modelPicker` 全量模型（`replaceBuiltInOptions: true`）与本机代理环境；Codex 通过临时 `-c model_catalog_json=...` 叠加全量目录和 `-c` provider（密钥不进参数，不复制也不改动 `~/.codex`）；OpenCode 通过 `OPENCODE_CONFIG_CONTENT` 注入全量 `models`；Pi 通过临时 `PI_CODING_AGENT_DIR` 写入全量 `models.json` 并继承 `~/.pi/agent` 已有扩展/会话/非模型设置（优先软链，Windows 免开发者模式时目录建 NTFS Junction、文件优先硬链，极端无法链接时用 `--session-dir` 保住会话、其余内容防环复制），退出自动清理且不改动用户原文件。
