@@ -163,6 +163,18 @@ func (a *App) AddCustomSource(apiKey, baseURL string) (desktop.APISource, error)
 	})
 }
 
+// ScanLocalProviders discovers importable API providers from Magpie and CC-Switch.
+func (a *App) ScanLocalProviders() (desktop.LocalImportScanResult, error) {
+	return withRuntime(a, (*desktop.Runtime).ScanLocalProviders)
+}
+
+// ImportLocalProviders probes and adds the selected providers from the latest local scan.
+func (a *App) ImportLocalProviders(ids []string) (desktop.LocalImportBatchResult, error) {
+	return withRuntime(a, func(r *desktop.Runtime) (desktop.LocalImportBatchResult, error) {
+		return r.ImportLocalProviders(ids)
+	})
+}
+
 // AddCatalogSource validates an API key and registers a models.dev catalog upstream.
 func (a *App) AddCatalogSource(page, apiKey string) (desktop.APISource, error) {
 	return withRuntime(a, func(r *desktop.Runtime) (desktop.APISource, error) {

@@ -11,6 +11,7 @@ import { groupSources } from "./navigation";
 
 export type {
   Account, AccountUsage, APISource, APISourceModel, AppPrefs, ClientKeyEntry,
+  LocalImportBatchResult, LocalImportCandidate, LocalImportItemResult, LocalImportScanResult,
   ProviderTemplate, SubscriptionUsageEntry, UsageWindow,
 } from "../../bindings/akproxy/internal/desktop/models";
 export { UpdateState, type BuildInfo, type UpdatePrefsStatus } from "../../bindings/akproxy/models";
@@ -84,6 +85,8 @@ export const api = {
   addTemplateSource: (templateId: string, apiKey: string) =>
     app.AddTemplateSource(templateId, apiKey),
   addCustomSource: (apiKey: string, baseUrl: string) => app.AddCustomSource(apiKey, baseUrl),
+  scanLocalProviders: () => app.ScanLocalProviders(),
+  importLocalProviders: (ids: string[]) => app.ImportLocalProviders(ids),
   addCatalogSource: (page: string, apiKey: string) => app.AddCatalogSource(page, apiKey),
   refreshAPISource: (id: string) => app.RefreshAPISource(id),
   deleteAPISource: (id: string) => app.DeleteAPISource(id),

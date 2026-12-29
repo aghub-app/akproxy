@@ -143,6 +143,13 @@ export function HomeModels(): $CancellablePromise<string[] | null> {
 }
 
 /**
+ * ImportLocalProviders probes and adds the selected providers from the latest local scan.
+ */
+export function ImportLocalProviders(ids: string[] | null): $CancellablePromise<desktop$0.LocalImportBatchResult> {
+    return $Call.ByID(2622732207, ids);
+}
+
+/**
  * Login opens the system browser for one upstream.
  */
 export function Login(provider: string): $CancellablePromise<void> {
@@ -207,6 +214,13 @@ export function SaveService($in: desktop$0.ServiceSettings): $CancellablePromise
  */
 export function SaveUpdatePrefs($in: desktop$0.AppPrefs): $CancellablePromise<$models.UpdatePrefsStatus> {
     return $Call.ByID(2750775117, $in);
+}
+
+/**
+ * ScanLocalProviders discovers importable API providers from Magpie and CC-Switch.
+ */
+export function ScanLocalProviders(): $CancellablePromise<desktop$0.LocalImportScanResult> {
+    return $Call.ByID(3250188475);
 }
 
 /**

@@ -215,6 +215,53 @@ export interface HomeSnapshot {
 }
 
 /**
+ * LocalImportBatchResult summarizes one batch import run.
+ */
+export interface LocalImportBatchResult {
+    "items": LocalImportItemResult[] | null;
+    "imported": number;
+    "skipped": number;
+    "failed": number;
+}
+
+/**
+ * LocalImportCandidate is a frontend-safe preview of a provider discovered from
+ * a local tool (Magpie or CC-Switch). Plaintext API keys are never exposed.
+ */
+export interface LocalImportCandidate {
+    "id": string;
+    "origin": string;
+    "originLabel": string;
+    "appType"?: string;
+    "name": string;
+    "baseUrl": string;
+    "keyMask": string;
+    "protocolHint"?: string;
+    "alreadyAdded": boolean;
+    "disabled"?: boolean;
+}
+
+/**
+ * LocalImportItemResult records the outcome for one selected candidate.
+ */
+export interface LocalImportItemResult {
+    "id": string;
+    "name": string;
+    "status": string;
+    "error"?: string;
+    "source"?: APISource | null;
+}
+
+/**
+ * LocalImportScanResult reports providers found in supported local tools.
+ */
+export interface LocalImportScanResult {
+    "candidates": LocalImportCandidate[] | null;
+    "sources": string[] | null;
+    "warnings"?: string[] | null;
+}
+
+/**
  * ProviderTemplate is the frontend-safe summary of a proxyable models.dev provider template.
  */
 export interface ProviderTemplate {

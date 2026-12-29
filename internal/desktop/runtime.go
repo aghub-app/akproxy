@@ -43,6 +43,10 @@ type Runtime struct {
 	httpClient    *http.Client
 	detectAgents  func() []string
 
+	localImportMu    sync.Mutex
+	localImportCache map[string]localImportSecret
+	localImportPaths func() localImportLocations
+
 	emit func(event string, data any)
 }
 
