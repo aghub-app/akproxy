@@ -592,6 +592,15 @@ const english: Record<string, string> = {
   "无法安装 akproxy 命令": "Could not install the akproxy command",
   "无法创建命令目录": "Could not create the command directory",
   "无法替换已有的 akproxy 命令": "Could not replace the existing akproxy command",
+  "未探测到可用模型": "No available models were detected",
+  "解析 API 上游列表失败，来源端点无效": "Could not parse API sources: invalid source endpoint",
+  "解析 API 上游列表失败，来源记录无效": "Could not parse API sources: invalid source record",
+  "解析 API 上游列表失败，文件损坏或版本不支持": "Could not parse API sources: file corrupted or unsupported version",
+  "API 上游端点无效": "Invalid API source endpoint",
+  "序列化模型缓存失败": "Could not serialize the model cache",
+  "models.dev 地址无效": "Invalid models.dev address",
+  "models.dev 响应过大": "models.dev response is too large",
+  "models.dev 响应中缺少可用目录数据": "models.dev response is missing usable catalog data",
 };
 
 export function translate(source: string, locale: Locale, values?: Record<string, string | number>): string {

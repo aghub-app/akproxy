@@ -43,3 +43,15 @@ test("service, config, and CLI installation errors are localized", () => {
   assert.equal(localizeErrorMessage("无法创建命令目录: mkdir failed", "en"), "Could not create the command directory: mkdir failed");
   assert.equal(localizeErrorMessage("无法替换已有的 akproxy 命令: rename failed", "en"), "Could not replace the existing akproxy command: rename failed");
 });
+
+test("model detection and API source parsing errors are localized", () => {
+  assert.equal(localizeErrorMessage("未探测到可用模型", "en"), "No available models were detected");
+  assert.equal(localizeErrorMessage("解析 API 上游列表失败，来源端点无效", "en"), "Could not parse API sources: invalid source endpoint");
+  assert.equal(localizeErrorMessage("解析 API 上游列表失败，来源记录无效", "en"), "Could not parse API sources: invalid source record");
+  assert.equal(localizeErrorMessage("解析 API 上游列表失败，文件损坏或版本不支持", "en"), "Could not parse API sources: file corrupted or unsupported version");
+  assert.equal(localizeErrorMessage("API 上游端点无效", "en"), "Invalid API source endpoint");
+  assert.equal(localizeErrorMessage("序列化模型缓存失败: io error", "en"), "Could not serialize the model cache: io error");
+  assert.equal(localizeErrorMessage("models.dev 地址无效: parse error", "en"), "Invalid models.dev address: parse error");
+  assert.equal(localizeErrorMessage("models.dev 响应过大", "en"), "models.dev response is too large");
+  assert.equal(localizeErrorMessage("models.dev 响应中缺少可用目录数据", "en"), "models.dev response is missing usable catalog data");
+});
