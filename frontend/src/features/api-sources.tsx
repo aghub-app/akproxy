@@ -1,4 +1,4 @@
-import { Cube, Search, SquarePen, Trash } from "kubai-icons-react/duotone";
+import { Cube, Download, Search, SquarePen, Trash } from "kubai-icons-react/duotone";
 import { Plus } from "kubai-icons-react/line";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FC, useRef, useState } from "react";
@@ -21,10 +21,12 @@ import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empt
 import { PageHeader, ReadStatus } from "@/components/page";
 import { SourceDetails } from "@/features/source-details";
 import { matchesSource } from "@/lib/navigation";
-import { api, errorText, type APISource } from "@/lib/desktop";
+import { api, errorText, type APISource, type LocalImportBatchResult } from "@/lib/desktop";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
+import { isServer } from "@/lib/runtime";
 import { usePresentation } from "@/presentation";
 import { useRefreshModels } from "./card-actions";
+import { useLocalImport } from "./sources/local-import";
 import { useManualForm } from "./sources/manual-form";
 import { SourceCard } from "./sources/source-card";
 import { useTemplatePicker } from "./sources/template-picker";
@@ -55,9 +57,37 @@ export const APISourcesPanel: FC = () => {
     });
   }
 
-  // Keep both drafts in the page when the list changes between empty and populated.
+  async function onImported(batch: LocalImportBatchResult) {
+    if (batch.imported > 0) {
+      const first = (batch.items ?? []).find((item) => item.status === "imported" && item.source)?.source;
+      if (first) {
+        addedId.current = first.id;
+      }
+      setSearch("");
+      await client.refetchQueries({ queryKey: ["api-sources"] });
+      await client.invalidateQueries({ queryKey: ["home"] });
+      await client.invalidateQueries({ queryKey: ["status"] });
+      if (batch.failed > 0) {
+        toastManager.add({
+          title: t("已导入 {imported} 个供应商，{failed} 个失败", {
+            imported: batch.imported,
+            failed: batch.failed,
+          }),
+          type: "warning",
+        });
+      } else {
+        toastManager.add({
+          title: t("已导入 {count} 个供应商", { count: batch.imported }),
+          type: "success",
+        });
+      }
+    }
+  }
+
+  // Keep all drafts in the page when the list changes between empty and populated.
   const manual = useManualForm(onCreated);
   const picker = useTemplatePicker(rows, onCreated, manual.open);
+  const localImport = useLocalImport(livestream, onImported);
 
   const removeSource = useMutation({
     mutationFn: (id: string) => api.deleteAPISource(id),
@@ -79,6 +109,12 @@ export const APISourcesPanel: FC = () => {
         <SquarePen size={15} trigger="auto" />
         {t("手动添加")}
       </Button>
+      {!isServer && (
+        <Button variant={rows?.length ? "ghost" : "outline"} onClick={localImport.open}>
+          <Download size={15} trigger="auto" />
+          {t("从本地导入")}
+        </Button>
+      )}
     </>
   );
 
@@ -100,6 +136,7 @@ export const APISourcesPanel: FC = () => {
         </Empty>
         {picker.dialog}
         {manual.dialog}
+        {!isServer && localImport.dialog}
       </>
     );
   }
@@ -193,6 +230,7 @@ export const APISourcesPanel: FC = () => {
       </Dialog>
       {picker.dialog}
       {manual.dialog}
+      {!isServer && localImport.dialog}
       <AlertDialog
         open={pendingDelete !== null}
         onOpenChange={(open) => {

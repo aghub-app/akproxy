@@ -316,8 +316,15 @@ func (r *Runtime) planSource(rec *apiSourceRecord, refresh bool) error {
 		}
 		rec.Label = templateDisplayName(catalog)
 	default:
-		probe, err = ProbeCustomEndpoint(ctx, r.probeHTTPClient(), rec.APIKey, rec.BaseURL)
-		rec.Label = hostLabel(probe.BaseURL)
+		hintAnthropic := !refresh && rec.Protocol == protocolAnthropic
+		if hintAnthropic {
+			probe, _, err = probeEndpointInternal(ctx, r.probeHTTPClient(), rec.APIKey, rec.BaseURL, true)
+		} else {
+			probe, err = ProbeCustomEndpoint(ctx, r.probeHTTPClient(), rec.APIKey, rec.BaseURL)
+		}
+		if strings.TrimSpace(rec.Label) == "" {
+			rec.Label = hostLabel(probe.BaseURL)
+		}
 	}
 	if err != nil {
 		return err

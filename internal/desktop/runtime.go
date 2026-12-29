@@ -37,11 +37,20 @@ type Runtime struct {
 	loginCancel context.CancelFunc
 	remote      *remoteSession
 
+	importMu            sync.Mutex
+	importCache         map[string]stagedLocalSubscription
+	magpieDir           string
+	localSubImportPaths func() localSubscriptionImportLocations
+
 	effectivePath string // guarded by editMu
 	catalog       *ModelsCatalog
 	modelsSync    *modelsDevSync
 	httpClient    *http.Client
 	detectAgents  func() []string
+
+	localImportMu    sync.Mutex
+	localImportCache map[string]localImportSecret
+	localImportPaths func() localImportLocations
 
 	emit func(event string, data any)
 }

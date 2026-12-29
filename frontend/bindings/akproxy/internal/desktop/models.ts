@@ -215,6 +215,101 @@ export interface HomeSnapshot {
 }
 
 /**
+ * LocalImportBatchResult summarizes one batch import run.
+ */
+export interface LocalImportBatchResult {
+    "items": LocalImportItemResult[] | null;
+    "imported": number;
+    "skipped": number;
+    "failed": number;
+}
+
+/**
+ * LocalImportCandidate is a frontend-safe preview of a provider discovered from
+ * a local tool. Plaintext API keys are never exposed.
+ */
+export interface LocalImportCandidate {
+    "id": string;
+    "origin": string;
+    "originLabel": string;
+    "appType"?: string;
+    "name": string;
+    "baseUrl": string;
+    "keyMask": string;
+    "protocolHint"?: string;
+    "alreadyAdded": boolean;
+    "disabled"?: boolean;
+}
+
+/**
+ * LocalImportItemResult records the outcome for one selected candidate.
+ */
+export interface LocalImportItemResult {
+    "id": string;
+    "name": string;
+    "status": string;
+    "error"?: string;
+    "source"?: APISource | null;
+}
+
+/**
+ * LocalImportOrigin summarizes one detected local tool that has at least one
+ * discovered candidate. Tools not present on the machine or with zero
+ * candidates are omitted.
+ */
+export interface LocalImportOrigin {
+    "id": string;
+    "label": string;
+    "count": number;
+    "importableCount": number;
+}
+
+/**
+ * LocalImportScanResult reports providers found in detected local tools.
+ */
+export interface LocalImportScanResult {
+    "origins": LocalImportOrigin[] | null;
+    "candidates": LocalImportCandidate[] | null;
+    "sources": string[] | null;
+    "warnings"?: string[] | null;
+}
+
+/**
+ * LocalSubscriptionCandidate is a secret-free summary of one locally discovered
+ * OAuth subscription account that can be imported into akproxy.
+ */
+export interface LocalSubscriptionCandidate {
+    "id": string;
+    "serviceId": string;
+    "provider": string;
+    "source": string;
+    "sourceLabel": string;
+    "label": string;
+    "plan": string;
+    "alreadyAdded": boolean;
+}
+
+/**
+ * LocalSubscriptionImportResult reports which selected candidates were imported or skipped.
+ */
+export interface LocalSubscriptionImportResult {
+    "imported": Account[] | null;
+    "skipped": string[] | null;
+}
+
+/**
+ * LocalSubscriptionScanResult reports detected local tools with importable OAuth
+ * subscriptions along with all secret-free subscription candidates.
+ * Only tools actually detected on this machine with >= 1 valid candidate appear in Origins.
+ */
+export interface LocalSubscriptionScanResult {
+    "found": boolean;
+    "origins": LocalImportOrigin[] | null;
+    "candidates": LocalSubscriptionCandidate[] | null;
+    "warnings"?: string[] | null;
+}
+
+/**
  * ProviderTemplate is the frontend-safe summary of a proxyable models.dev provider template.
  */
 export interface ProviderTemplate {

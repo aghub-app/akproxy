@@ -128,6 +128,18 @@ func (a *App) DeleteAccount(id string) error {
 	})
 }
 
+// ScanLocalSubscriptions scans detected local tools for importable OAuth subscriptions.
+func (a *App) ScanLocalSubscriptions() (desktop.LocalSubscriptionScanResult, error) {
+	return withRuntime(a, (*desktop.Runtime).ScanLocalSubscriptions)
+}
+
+// ImportLocalSubscriptions writes selected local subscriptions into akproxy's auth directory.
+func (a *App) ImportLocalSubscriptions(ids []string) (desktop.LocalSubscriptionImportResult, error) {
+	return withRuntime(a, func(r *desktop.Runtime) (desktop.LocalSubscriptionImportResult, error) {
+		return r.ImportLocalSubscriptions(ids)
+	})
+}
+
 // APISources lists masked upstream records for one page or "all".
 func (a *App) APISources(page string) ([]desktop.APISource, error) {
 	return withRuntime(a, func(r *desktop.Runtime) ([]desktop.APISource, error) {
@@ -160,6 +172,18 @@ func (a *App) AddTemplateSource(templateID, apiKey string) (desktop.APISource, e
 func (a *App) AddCustomSource(apiKey, baseURL string) (desktop.APISource, error) {
 	return withRuntime(a, func(r *desktop.Runtime) (desktop.APISource, error) {
 		return r.AddCustomSource(apiKey, baseURL)
+	})
+}
+
+// ScanLocalProviders discovers importable API providers from detected local tools.
+func (a *App) ScanLocalProviders() (desktop.LocalImportScanResult, error) {
+	return withRuntime(a, (*desktop.Runtime).ScanLocalProviders)
+}
+
+// ImportLocalProviders probes and adds the selected providers from the latest local scan.
+func (a *App) ImportLocalProviders(ids []string) (desktop.LocalImportBatchResult, error) {
+	return withRuntime(a, func(r *desktop.Runtime) (desktop.LocalImportBatchResult, error) {
+		return r.ImportLocalProviders(ids)
 	})
 }
 

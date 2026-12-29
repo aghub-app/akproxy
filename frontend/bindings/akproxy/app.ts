@@ -143,6 +143,20 @@ export function HomeModels(): $CancellablePromise<string[] | null> {
 }
 
 /**
+ * ImportLocalProviders probes and adds the selected providers from the latest local scan.
+ */
+export function ImportLocalProviders(ids: string[] | null): $CancellablePromise<desktop$0.LocalImportBatchResult> {
+    return $Call.ByID(2622732207, ids);
+}
+
+/**
+ * ImportLocalSubscriptions writes selected local subscriptions into akproxy's auth directory.
+ */
+export function ImportLocalSubscriptions(ids: string[] | null): $CancellablePromise<desktop$0.LocalSubscriptionImportResult> {
+    return $Call.ByID(311981995, ids);
+}
+
+/**
  * Login opens the system browser for one upstream.
  */
 export function Login(provider: string): $CancellablePromise<void> {
@@ -207,6 +221,20 @@ export function SaveService($in: desktop$0.ServiceSettings): $CancellablePromise
  */
 export function SaveUpdatePrefs($in: desktop$0.AppPrefs): $CancellablePromise<$models.UpdatePrefsStatus> {
     return $Call.ByID(2750775117, $in);
+}
+
+/**
+ * ScanLocalProviders discovers importable API providers from detected local tools.
+ */
+export function ScanLocalProviders(): $CancellablePromise<desktop$0.LocalImportScanResult> {
+    return $Call.ByID(3250188475);
+}
+
+/**
+ * ScanLocalSubscriptions scans detected local tools for importable OAuth subscriptions.
+ */
+export function ScanLocalSubscriptions(): $CancellablePromise<desktop$0.LocalSubscriptionScanResult> {
+    return $Call.ByID(3917956183);
 }
 
 /**
