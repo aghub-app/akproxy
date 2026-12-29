@@ -1,6 +1,6 @@
 import { ExternalLink, Search } from "kubai-icons-react/duotone";
 import { ArrowLeft, ArrowRight, Check, XIcon } from "kubai-icons-react/line";
-import { Browser } from "@wailsio/runtime";
+import { openExternalURL } from "@/lib/runtime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FC, type FormEvent, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -409,7 +409,7 @@ export function useTemplatePicker(
                       size="sm"
                       variant="outline"
                       onClick={() => {
-                        void Browser.OpenURL(selectedTemplate.doc!).catch((error: unknown) =>
+                        void openExternalURL(selectedTemplate.doc!).catch((error: unknown) =>
                           notifyAppError(error, { client, locale }),
                         );
                       }}

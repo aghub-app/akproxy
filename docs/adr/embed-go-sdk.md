@@ -30,6 +30,6 @@
 
 ## 验证
 
-- 服务启动、停止和登录都走进程内 SDK，不产生第二个代理进程。
+- 代理始终由进程内 SDK 启动、热重载和停止。桌面登录也在进程内完成。Server 仅对 Grok 和 Codex 的设备授权用同一程序的短生命周期子进程隔离 SDK 输出，凭据由主进程校验和保存，详见 [Wails Server Mode](wails-server-mode.md)。
 - 构建使用 v8 模块。
 - 用本地模拟上游经过内嵌 xAI 执行器验证 Grok CLI 版本不低于 `1.0.13`、User-Agent 版本一致，以及 chat completions 返回助手文本。

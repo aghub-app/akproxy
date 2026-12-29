@@ -1,7 +1,9 @@
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { ToastProvider } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { isServer } from "@/lib/runtime";
+import { ReadStatus } from "@/components/page";
 import { api, type Status } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
 import { playInteractionSound } from "@/lib/ui-sounds";
@@ -48,6 +50,10 @@ export function Providers({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const offStatus = Events.On("server:status", (event) => {
+      if (isServer || !event.data) {
+        for (const key of ["status", "home", "accounts"]) void client.invalidateQueries({ queryKey: [key] });
+        return;
+      }
       const next = event.data as Status;
       const previous = client.getQueryData<Status>(["status"]);
       client.setQueryData(["status"], next);
@@ -87,13 +93,21 @@ export function Providers({ children }: { children: ReactNode }) {
 
   return (
     <QueryClientProvider client={client}>
-      <PresentationProvider>
-        <TooltipProvider delay={450} closeDelay={0} timeout={400}>
-          <ToastProvider position="bottom-center">
-            {children}
-          </ToastProvider>
-        </TooltipProvider>
-      </PresentationProvider>
+      <RuntimeGate>
+        <PresentationProvider>
+          <TooltipProvider delay={450} closeDelay={0} timeout={400}>
+            <ToastProvider position="bottom-center">
+              {children}
+            </ToastProvider>
+          </TooltipProvider>
+        </PresentationProvider>
+      </RuntimeGate>
     </QueryClientProvider>
   );
+}
+
+function RuntimeGate({ children }: { children: ReactNode }) {
+  const build = useQuery({ queryKey: ["build-info"], queryFn: api.buildInfo, staleTime: Infinity });
+  if (!build.data && build.isError) return <ReadStatus retry={() => void build.refetch()}>无法读取运行模式</ReadStatus>;
+  return build.data ? children : null;
 }

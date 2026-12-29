@@ -24,12 +24,20 @@ func (r *Runtime) Login(provider string) error {
 
 // ReauthorizeAccount updates only the selected saved login.
 func (r *Runtime) ReauthorizeAccount(id string) error {
+	route, target, err := r.reauthorization(id)
+	if err != nil {
+		return err
+	}
+	return r.login(route, target)
+}
+
+func (r *Runtime) reauthorization(id string) (loginRoute, *reauthTarget, error) {
 	if !filepath.IsLocal(id) || strings.TrimSpace(id) == "" {
-		return fmt.Errorf("账号无效")
+		return loginRoute{}, nil, fmt.Errorf("账号无效")
 	}
 	records, err := r.accountRecords()
 	if err != nil {
-		return err
+		return loginRoute{}, nil, err
 	}
 	for _, record := range records {
 		if record == nil || record.ID != id {
@@ -37,11 +45,11 @@ func (r *Runtime) ReauthorizeAccount(id string) error {
 		}
 		route, ok := r.subscriptions().providers[record.Provider]
 		if !ok {
-			return fmt.Errorf("这个上游不能用浏览器登录")
+			return loginRoute{}, nil, fmt.Errorf("这个上游不能用浏览器登录")
 		}
-		return r.login(route, &reauthTarget{ID: id, Provider: route.Provider})
+		return route, &reauthTarget{ID: id, Provider: route.Provider}, nil
 	}
-	return fmt.Errorf("账号不存在")
+	return loginRoute{}, nil, fmt.Errorf("账号不存在")
 }
 
 func (r *Runtime) login(route loginRoute, target *reauthTarget) error {
@@ -104,6 +112,10 @@ func (r *Runtime) login(route loginRoute, target *reauthTarget) error {
 // loginWithSDK runs the SDK login. Some authenticators ignore context
 // cancellation, so the caller must not hold the login slot while it blocks.
 func (r *Runtime) loginWithSDK(ctx context.Context, route loginRoute, target *reauthTarget) (*coreauth.Auth, error) {
+	return r.authenticate(ctx, route, target, nil)
+}
+
+func (r *Runtime) authenticate(ctx context.Context, route loginRoute, target *reauthTarget, session *remoteSession) (*coreauth.Auth, error) {
 	cfg, err := loadConfig(r.paths.Config)
 	if err != nil {
 		return nil, err
@@ -127,13 +139,21 @@ func (r *Runtime) loginWithSDK(ctx context.Context, route loginRoute, target *re
 	if device := route.service.device; device != nil {
 		client := outboundClient(30*time.Second, proxy.ProxyFunc())
 		defer client.CloseIdleConnections()
-		authenticator = device.DeviceAuth(r.emit, client)
+		emit := r.emit
+		if session != nil {
+			emit = session.receiveDeviceCode
+		}
+		authenticator = device.DeviceAuth(emit, client)
+	} else if session != nil {
+		authenticator = remoteAuthenticator{Authenticator: route.Authenticator, provider: route.service.remote, session: session}
+	}
+	if route.service.device != nil || session != nil {
 		store = cancelCheckStore{Store: store}
 	}
 	if target != nil {
 		store = sameAccountStore{Store: store, target: *target, authDir: r.paths.Auth}
 	}
-	record, _, err := auth.NewManager(store, authenticator).Login(ctx, route.Provider, cfg, &auth.LoginOptions{})
+	record, _, err := auth.NewManager(store, authenticator).Login(ctx, route.Provider, cfg, &auth.LoginOptions{NoBrowser: session != nil})
 	return record, err
 }
 

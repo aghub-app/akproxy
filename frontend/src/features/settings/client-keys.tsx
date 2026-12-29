@@ -1,4 +1,4 @@
-import { Clipboard } from "@wailsio/runtime";
+import { copyText } from "@/lib/runtime";
 import { type FC, type FormEvent, useRef, useState } from "react";
 import { ClientKeyDisplay } from "@/components/client-key-display";
 import { MoreHorizontal, SquarePen, Trash } from "kubai-icons-react/duotone";
@@ -227,7 +227,7 @@ export const ClientKeysTable: FC<{
                         variant="ghost"
                         data-sound="none"
                         onClick={() => {
-                          void Clipboard.SetText(entry.key).then(
+                          void copyText(entry.key).then(
                             () => {
                               playUiSound("copy");
                               addSilentToast({ title: t("已复制 API key"), type: "success" });

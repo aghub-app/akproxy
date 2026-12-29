@@ -46,3 +46,17 @@ tasks:
   dev:
     cmds:
       - wails3 dev -config build/config.yml -port 9245
+
+  build:server:
+    env:
+      CGO_ENABLED: '0'
+    cmds:
+      - pnpm --dir frontend install --frozen-lockfile
+      - pnpm --dir frontend run build
+      # Exclude Wails' Linux WebKit dlopen probe for static builds.
+      - go build -mod=readonly -tags server,gtk3 -ldflags '-s -w -X main.version={{.VERSION}} -X main.buildRevision={{.GIT_REVISION}}' -o 'build/bin/akproxy-server{{if eq OS "windows"}}.exe{{end}}' .
+
+  run:server:
+    deps: [build:server]
+    cmds:
+      - 'build/bin/akproxy-server{{if eq OS "windows"}}.exe{{end}}'

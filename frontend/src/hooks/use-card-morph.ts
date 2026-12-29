@@ -4,6 +4,7 @@ import { useMediaQuery } from "@/hooks/use-media-query";
 import { playUiSound } from "@/lib/ui-sounds";
 
 type ViewTransitionLike = {
+  ready?: Promise<void>;
   finished: Promise<void>;
   skipTransition?: () => void;
 };
@@ -11,6 +12,11 @@ type ViewTransitionLike = {
 type DocumentWithVT = Document & {
   startViewTransition?: (update: () => void | Promise<void>) => ViewTransitionLike;
 };
+
+// Navigating away before the first frame rejects ready with AbortError.
+function handleSkippedTransition(error: unknown) {
+  if (!(error instanceof DOMException && error.name === "AbortError")) throw error;
+}
 
 function clearCardMarkers() {
   for (const el of document.querySelectorAll<HTMLElement>("[data-vt-card-active]")) {
@@ -111,6 +117,7 @@ export function useCardMorph<T>(getKey: (value: T) => string) {
         });
       }
     });
+    void vt.ready?.catch(handleSkippedTransition);
     transitionRef.current = vt;
     void vt.finished.finally(() => {
       if (transitionRef.current === vt) {
@@ -147,6 +154,7 @@ export function useCardMorph<T>(getKey: (value: T) => string) {
       });
       applyCardMarkers(key);
     });
+    void vt.ready?.catch(handleSkippedTransition);
     transitionRef.current = vt;
     void vt.finished.finally(() => {
       if (transitionRef.current === vt) {

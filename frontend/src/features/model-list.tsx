@@ -1,5 +1,5 @@
 import { Search } from "kubai-icons-react/duotone";
-import { Clipboard } from "@wailsio/runtime";
+import { copyText } from "@/lib/runtime";
 import { useId, useMemo, useState } from "react";
 import { ReadStatus } from "@/components/page";
 import { Button } from "@/components/ui/button";
@@ -91,7 +91,7 @@ export function ModelList(props: ModelListProps) {
   }
 
   function copyModelId(modelId: string) {
-    void Clipboard.SetText(modelId).then(
+    void copyText(modelId).then(
       () => {
         playUiSound("copy");
         addSilentToast({ title: t("已复制模型 ID"), type: "success" });

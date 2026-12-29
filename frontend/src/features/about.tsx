@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitBranch } from "kubai-icons-react/duotone";
-import { Browser } from "@wailsio/runtime";
+import { openExternalURL, isServer } from "@/lib/runtime";
 import type { FC, MouseEvent } from "react";
 import { ReadStatus } from "@/components/page";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { usePresentation } from "@/presentation";
 
 function openExternalLink(event: MouseEvent<HTMLAnchorElement>) {
   event.preventDefault();
-  void Browser.OpenURL(event.currentTarget.href).catch((error: unknown) => notifyAppError(error));
+  void openExternalURL(event.currentTarget.href).catch((error: unknown) => notifyAppError(error));
 }
 
 export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
@@ -74,8 +74,8 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
                 </span>
               ) : null}
             </div>
-            <span className="caption soft">{current.platform}</span>
-            {downloading ? (
+            <span className="caption soft">{isServer && "Server · "}{current.platform}</span>
+            {isServer ? null : downloading ? (
               <span className="caption soft">{t("正在更新到 v{version}", { version: current.latestVersion })}</span>
             ) : current.latestVersion ? (
               <button
@@ -92,7 +92,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
             ) : null}
           </div>
         </div>
-        {current.readyVersion ? (
+        {isServer ? null : current.readyVersion ? (
           <Button size="sm" loading={updates.pending === "restart"} disabled={save.isPending} onClick={() => updates.run("restart")}>
             {t("重启以更新到 v{version}", { version: current.readyVersion })}
           </Button>
@@ -109,7 +109,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
           </Button>
         )}
       </div>
-      <div className="settings-section">
+      {!isServer && <div className="settings-section">
         <Field className="setting-row">
           <div className="setting-row-copy">
             <FieldLabel>{t("自动更新")}</FieldLabel>
@@ -156,7 +156,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
             </SegmentedControl>
           </div>
         </Field>
-      </div>
+      </div>}
       <div className="about-footer caption soft">
         <span className="flex items-center gap-1.5 font-medium">
           <GitBranch size={15} trigger="auto" />

@@ -28,6 +28,8 @@ import { cn } from "@/lib/utils";
 import { usePresentation } from "@/presentation";
 import { useRefreshModels } from "./card-actions";
 import { AddSubscription } from "./subscriptions/add-subscription";
+import { CallbackDialog } from "./subscriptions/callback-dialog";
+import { isServer } from "@/lib/runtime";
 import { DeviceCode } from "./subscriptions/device-code";
 import { SubscriptionCard } from "./subscriptions/subscription-card";
 import { useLoginSession } from "./subscriptions/use-login-session";
@@ -187,6 +189,7 @@ export function SubscriptionIndex() {
             <Plus size={15} trigger="auto" />
             {t("添加订阅")}
           </Button>
+          {isServer && loginActive && <Button variant="outline" onClick={cancelLogin}>{t("取消登录")}</Button>}
         </div>
       </Empty>
     );
@@ -315,6 +318,7 @@ export function SubscriptionIndex() {
       </Dialog>
       <AddSubscription session={session} />
       <DeviceCode session={session} />
+      {session.callback && <CallbackDialog key={session.callback.id} login={session.callback} session={session} />}
       {deleteDialog}
     </>
   );

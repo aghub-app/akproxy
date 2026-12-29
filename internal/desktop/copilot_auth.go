@@ -15,10 +15,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
-type CopilotLoginCode struct {
-	Code string `json:"code"`
-	URL  string `json:"url"`
-}
+type CopilotLoginCode = DeviceLoginCode
 
 type copilotAuthenticator struct {
 	emit     func(string, any)

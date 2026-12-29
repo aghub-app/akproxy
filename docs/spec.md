@@ -2,7 +2,7 @@
 
 ## Product scope
 
-akproxy 是本机上的一个窗口。它保管自己的一份 CLIProxyAPI 配置，用表单编辑这份配置，并启动、停止或重启内嵌的 HTTP 服务。应用里没有原始配置编辑器。产品要求见 `docs/prd/local-proxy.md`。
+akproxy 提供本机桌面窗口和单用户自部署的 Server 模式。它保管自己的一份 CLIProxyAPI 配置，用表单编辑这份配置，并启动、停止或重启内嵌的 HTTP 服务。应用里没有原始配置编辑器。产品要求见 `docs/prd/local-proxy.md`。
 
 Out of scope until explicitly specified: anything not yet accepted in a PRD.
 
@@ -22,6 +22,12 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 - **界面语言**: 应用自有文案的简体中文或英语呈现，不改变配置值及上游返回内容。
 
 ## Observable contracts
+
+### 自部署
+
+- 构建信息的 mode 为 `desktop` 或 `server`。下文的本机窗口、托盘、CLI 安装、Agent 检测、桌面登录与更新约定仅适用于桌面；Server 的「接入」首次默认 API，终端只作命令参考，「关于」显示 Server 和版本，外链在用户浏览器新标签页打开。通用偏好和代理数据规则共用。
+- 管理面默认 localhost:8080，可用 WAILS_SERVER_HOST 和 WAILS_SERVER_PORT 修改，AKPROXY_WEB_ORIGINS 追加逗号分隔的可信来源。非回环监听必须设置 AKPROXY_WEB_TOKEN 或显式 AKPROXY_WEB_NO_AUTH=1。配置口令后始终要求页面和管理调用使用 HTTP Basic 密码，用户名任意。/health 匿名返回 `{"status":"ok"}`。事件广播不含凭据、授权链接或验证码。代理单独使用客户端密钥，容器首次按 AKPROXY_HOST 初始化监听，数据位于 /data 下。
+- Server 的订阅登录在用户浏览器完成。两家 Key 订阅不变，Meta、Copilot、Grok、Kimi 两站及 Codex 使用设备码，Codex 取码不可用时和 Claude、Gemini、Devin 一样粘贴完整本机回调。误贴可修正，失效可重新生成，取消和过期释放登录槽，重新授权仅可更新原站点的原账号。见 `docs/prd/docker-server-mode.md` 和 `docs/adr/wails-server-mode.md`。
 
 ### 订阅标识与顺序
 
