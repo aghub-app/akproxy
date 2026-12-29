@@ -1,4 +1,4 @@
-import { Trash, UserRound } from "kubai-icons-react/duotone";
+import { Download, Trash, UserRound } from "kubai-icons-react/duotone";
 import { Plus } from "kubai-icons-react/line";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
@@ -29,6 +29,7 @@ import { usePresentation } from "@/presentation";
 import { useRefreshModels } from "./card-actions";
 import { AddSubscription } from "./subscriptions/add-subscription";
 import { DeviceCode } from "./subscriptions/device-code";
+import { ImportLocalSubscriptions } from "./subscriptions/import-local";
 import { SubscriptionCard } from "./subscriptions/subscription-card";
 import { useLoginSession } from "./subscriptions/use-login-session";
 import { useSubscriptionItems, type SubscriptionItem } from "./subscriptions/use-subscription-items";
@@ -41,6 +42,7 @@ export function SubscriptionIndex() {
   const { loginActive, cancelLogin, openAddDialog, runLogin } = session;
   const items = useSubscriptionItems();
   const [pendingDelete, setPendingDelete] = useState<SubscriptionItem | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const details = useCardMorph<{ page: SubscriptionID; id: string }>((payload) => `${payload.page}:${payload.id}`);
   const seenIdsRef = useRef<Set<string> | null>(null);
   const enteringIdsRef = useRef(new Set<string>());
@@ -187,6 +189,10 @@ export function SubscriptionIndex() {
             <Plus size={15} trigger="auto" />
             {t("添加订阅")}
           </Button>
+          <Button variant="outline" onClick={() => setImportOpen(true)}>
+            <Download size={15} trigger="auto" />
+            {t("导入本地订阅")}
+          </Button>
         </div>
       </Empty>
     );
@@ -197,6 +203,10 @@ export function SubscriptionIndex() {
           <Button onClick={openAddDialog}>
             <Plus size={15} trigger="auto" />
             {t("添加订阅")}
+          </Button>
+          <Button variant="outline" onClick={() => setImportOpen(true)}>
+            <Download size={15} trigger="auto" />
+            {t("导入本地订阅")}
           </Button>
           {loginActive ? (
             <Button variant="outline" onClick={cancelLogin}>
@@ -314,6 +324,7 @@ export function SubscriptionIndex() {
         })() : null}
       </Dialog>
       <AddSubscription session={session} />
+      <ImportLocalSubscriptions open={importOpen} onOpenChange={setImportOpen} />
       <DeviceCode session={session} />
       {deleteDialog}
     </>

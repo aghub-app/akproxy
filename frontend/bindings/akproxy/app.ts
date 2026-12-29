@@ -132,6 +132,13 @@ export function HomeModels(): $CancellablePromise<string[] | null> {
 }
 
 /**
+ * ImportLocalSubscriptions writes selected local subscriptions into akproxy's auth directory.
+ */
+export function ImportLocalSubscriptions(ids: string[] | null): $CancellablePromise<desktop$0.LocalSubscriptionImportResult> {
+    return $Call.ByID(311981995, ids);
+}
+
+/**
  * Login opens the system browser for one upstream.
  */
 export function Login(provider: string): $CancellablePromise<void> {
@@ -192,6 +199,13 @@ export function SaveService($in: desktop$0.ServiceSettings): $CancellablePromise
  */
 export function SaveUpdatePrefs($in: desktop$0.AppPrefs): $CancellablePromise<$models.UpdatePrefsStatus> {
     return $Call.ByID(2750775117, $in);
+}
+
+/**
+ * ScanLocalSubscriptions scans local Magpie logins for importable OAuth subscriptions.
+ */
+export function ScanLocalSubscriptions(): $CancellablePromise<desktop$0.LocalSubscriptionScanResult> {
+    return $Call.ByID(3917956183);
 }
 
 /**
