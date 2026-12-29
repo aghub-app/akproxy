@@ -94,13 +94,13 @@ func (p manifest) meta(list Metadata) Metadata {
 	}
 	sums := map[string]string{}
 	for k, v := range m.Summary {
-		if s, _ := v.(string); clean(k, 12) != "" && clean(s, 300) != "" {
-			sums[k] = clean(s, 300)
+		if s, _ := v.(string); clean(k, 12) != "" && clean(s, 1200) != "" {
+			sums[k] = clean(s, 1200)
 		}
 	}
 	for k, v := range list.Summary {
-		if clean(k, 12) != "" && clean(v, 300) != "" {
-			sums[k] = clean(v, 300)
+		if clean(k, 12) != "" && clean(v, 1200) != "" {
+			sums[k] = clean(v, 1200)
 		}
 	}
 	kind := "provider"

@@ -1,3 +1,4 @@
+import {PluginsPage} from "@/features/plugins/page";
 import { isServer } from "@/lib/runtime";
 import { createHashRouter, Navigate } from "react-router";
 import { RouteErrorFallback } from "@/components/error-boundary";
@@ -29,6 +30,7 @@ export const router = createHashRouter([
         path: id,
         element: <Navigate to="/subscriptions" replace />,
       })),
+      { path: "plugins", element: <PluginsRoute /> },
       { path: "custom", element: <APISourcesPanel /> },
       { path: "openai", element: <Navigate to="/custom" replace /> },
       { path: "yaml", element: <Navigate to="/settings" replace /> },
@@ -39,3 +41,5 @@ export const router = createHashRouter([
 function TrayRoute() {
   return isServer ? <Navigate to="/" replace /> : <TrayPopover />;
 }
+
+function PluginsRoute(){return isServer ? <Navigate to="/" replace/> : <PluginsPage/>}

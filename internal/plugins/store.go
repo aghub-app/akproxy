@@ -69,6 +69,7 @@ type Service struct {
 	disk             state
 	loaded           map[string]*instance
 	current          atomic.Pointer[Snapshot]
+	dist             distCache
 	catalogMu        sync.Mutex
 	catalog, details map[string]Metadata
 }
@@ -353,9 +354,9 @@ func (s *Service) InstallLocal(ctx context.Context, dir string, g Grant) error {
 	if err != nil {
 		return err
 	}
-	return s.install(ctx, f, src, g, false, nil)
+	return s.install(ctx, f, src, g, false, nil, false)
 }
-func (s *Service) install(ctx context.Context, f files, src string, g Grant, pin bool, previous *entry) error {
+func (s *Service) install(ctx context.Context, f files, src string, g Grant, pin bool, previous *entry, fresh bool) error {
 	p, err := f.manifest()
 	if err != nil {
 		return err
@@ -369,6 +370,15 @@ func (s *Service) install(ctx context.Context, f files, src string, g Grant, pin
 		action = "update"
 	}
 	return s.change(ctx, p.Name, action, func(d *state, e *entry) error {
+		if fresh {
+			if e.Source != "" && !e.Removed {
+				return Conflict
+			}
+			if meta.Kind != "provider" && len(g.Hosts) > 0 && meta.Kind != "dual" {
+				return Denied
+			}
+			e.Off, e.Auto = false, false
+		}
 		sameCode := maps.Equal(e.Files, f)
 		if e.Removed && len(e.Models) > 0 {
 			sameCode = bytes.Equal(e.RemovedDigest, packageDigest(f))

@@ -171,6 +171,13 @@ async function check(browser, locale, colorScheme) {
     return route.fulfill({contentType: types[file.fileName.split(".").pop()], body: Buffer.from(body)});
   });
   const find = selector => page.locator(selector);
+  if (process.argv.includes("--plugins")) {
+    const { checkPlugins } = await import("./plugins.mjs");
+    try { await checkPlugins(page, locale, colorScheme); }
+    catch (error) {console.error(label, await page.locator("body").innerText());throw error;}
+    finally { await page.close(); }
+    return;
+  }
   if (process.argv.includes("--server")) {
     const { checkServer } = await import("./server.mjs");
     await checkServer(page);
@@ -483,7 +490,7 @@ for (const engine of [chromium, webkit]) {
       await check(browser, "zh-CN", "light");
       continue;
     }
-    if (!process.argv.includes("--updates") && !process.argv.includes("--i18n")) await checkCanvas(browser);
+    if (!process.argv.includes("--plugins") && !process.argv.includes("--updates") && !process.argv.includes("--i18n")) await checkCanvas(browser);
     for (const locale of ["zh-CN", "en"]) {
       await Promise.all(["light", "dark"].map(theme => check(browser, locale, theme)));
     }

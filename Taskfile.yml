@@ -12,6 +12,16 @@ vars:
     sh: git rev-parse --verify HEAD 2>/dev/null || true
 
 tasks:
+  plugin-engine:
+    desc: Build the native desktop plugin runtime for this platform
+    cmds:
+      - cargo +1.100.0 build --release --locked --manifest-path engine/Cargo.toml
+      - mkdir -p build/bin
+      - cmd: cp engine/target/release/akplugins.dll build/bin/
+        platforms: [windows]
+      - cmd: cp engine/target/release/libakplugins.so build/bin/
+        platforms: [linux]
+
   bindings:
     cmds:
       - wails3 generate bindings -ts -i

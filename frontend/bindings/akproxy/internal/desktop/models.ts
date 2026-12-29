@@ -200,6 +200,7 @@ export enum ErrorCode {
     ErrCodeConfigRead = "CONFIG_READ_FAILED",
     ErrCodeConfigWrite = "CONFIG_WRITE_FAILED",
     ErrCodeCLIInstallFailed = "CLI_INSTALL_FAILED",
+    ErrCodePlugin = "PLUGIN_ERROR",
     ErrCodeUnknown = "UNKNOWN",
 };
 
@@ -207,8 +208,8 @@ export enum ErrorCode {
  * HomeSnapshot contains client-facing setup data, never upstream secrets.
  */
 export interface HomeSnapshot {
-    "publicUrl"?: string;
     "cliCommand": string;
+    "publicUrl"?: string;
     "hasCredentials": boolean;
     "clientKeys": string[] | null;
     "clientKeyEntries": ClientKeyEntry[] | null;

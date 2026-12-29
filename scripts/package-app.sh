@@ -15,6 +15,15 @@ cp build/bin/akproxy "$app/Contents/MacOS/$name"
 cp build/bin/akproxy-cli "$app/Contents/MacOS/akproxy-cli"
 cp build/bin/iconfile.icns "$app/Contents/Resources/iconfile.icns"
 cp build/darwin/Info.plist "$app/Contents/Info.plist"
+# Use only the matching local build for development. A universal release
+# requires a separate signed universal engine.
+if [[ "${1:-dev}" == dev && -f engine/target/release/libakplugins.dylib ]]; then
+  mkdir -p "$app/Contents/Frameworks"
+  cp engine/target/release/libakplugins.dylib "$app/Contents/Frameworks/"
+  codesign --force --sign - "$app/Contents/Frameworks/libakplugins.dylib"
+else
+  rm -f "$app/Contents/Frameworks/libakplugins.dylib"
+fi
 if [[ "${1:-dev}" == dev ]]; then
   plist="$app/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.wails.akproxy.dev" "$plist"

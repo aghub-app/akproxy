@@ -16,7 +16,7 @@ export function Providers({ children }: { children: ReactNode }) {
     const queryClient = new QueryClient({
       queryCache: new QueryCache({
         onError: (error, query) => {
-          if (!reported.has(query)) {
+          if (!query.meta?.suppressErrorToast && !reported.has(query)) {
             reported.add(query);
             notifyAppError(error, { client: queryClient });
           }
@@ -65,6 +65,12 @@ export function Providers({ children }: { children: ReactNode }) {
         notifyAppError(next.errorDetail ?? next.error, { client });
       }
     });
+    const offPlugins = Events.On("plugins:status", () => {
+      if (!isServer) {
+        void client.invalidateQueries({queryKey:["plugins"]});
+        void client.invalidateQueries({queryKey:["home"]});
+      }
+    });
     const offLogin = Events.On("login:done", () => {
       void api.subscriptionAccounts()
         .then((groups) => {
@@ -85,6 +91,7 @@ export function Providers({ children }: { children: ReactNode }) {
     const offUpdatePrefs = Events.On("updates:prefs", refreshUpdates);
     return () => {
       offStatus();
+      offPlugins();
       offLogin();
       offUpdateChecked();
       offUpdatePrefs();

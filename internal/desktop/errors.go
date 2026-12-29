@@ -85,6 +85,7 @@ const (
 	ErrCodeConfigRead            ErrorCode = "CONFIG_READ_FAILED"
 	ErrCodeConfigWrite           ErrorCode = "CONFIG_WRITE_FAILED"
 	ErrCodeCLIInstallFailed      ErrorCode = "CLI_INSTALL_FAILED"
+	ErrCodePlugin                ErrorCode = "PLUGIN_ERROR"
 	ErrCodeUnknown               ErrorCode = "UNKNOWN"
 )
 

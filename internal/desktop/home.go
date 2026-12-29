@@ -78,6 +78,11 @@ func (r *Runtime) Home() (HomeSnapshot, error) {
 			break
 		}
 	}
+	if !out.HasCredentials {
+		if service, err := r.Plugins(); err == nil {
+			out.HasCredentials = service.Snapshot().HasLogin()
+		}
+	}
 	return out, nil
 }
 

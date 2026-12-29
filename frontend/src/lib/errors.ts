@@ -127,6 +127,22 @@ const codeFormatters: Record<KnownErrorCode, CodeFormatter> = {
   LOGIN_EXPIRED: (_params, t) => t("本次授权链接已超时失效。"),
   LOGIN_IN_PROGRESS: (_params, t) => t("已有登录正在进行，请先完成或取消"),
   LOGIN_CANCELLED: (_params, t) => t("已取消登录"),
+  PLUGIN_ERROR: (params,t) => {
+    switch(params.reason) {
+      case "plugin_engine_missing": return t("缺少插件运行库，请安装包含运行库的桌面版");
+      case "plugin_engine_abi": return t("插件运行库版本不匹配，请重新安装应用");
+      case "plugin_storage":return t("无法保存插件，请检查目录权限");
+      case "plugin_invalid":return t("插件格式或配置无效");
+      case "plugin_not_published": return t("插件尚未发布此版本，请稍后刷新目录");
+      case "plugin_download_failed": return t("无法下载插件，请检查网络或代理后重试");
+      case "plugin_verification_failed": return t("插件包校验失败，已停止安装");
+      case "plugin_unavailable":return t("服务暂不可用，请检查插件状态后重试");
+      case "plugin_denied":return t("请检查插件来源和允许访问的域名");
+      case "plugin_timeout":return t("插件请求超时，请重试");
+      case "plugin_conflict":return t("插件状态已变化，请重新打开后再试");
+      default:return t("插件操作失败，请检查网络或配置后重试");
+    }
+  },
   LOGIN_FAILED: (params, t) => {
     if (params.reason === "no_account") return t("上游没有返回账号");
     if (params.provider) {

@@ -21,15 +21,18 @@ type Code string
 func (c Code) Error() string { return string(c) }
 
 const (
-	Missing     Code = "plugin_engine_missing"
-	ABI         Code = "plugin_engine_abi"
-	Invalid     Code = "plugin_invalid"
-	Denied      Code = "plugin_denied"
-	Failed      Code = "plugin_failed"
-	Storage     Code = "plugin_storage"
-	Conflict    Code = "plugin_conflict"
-	Unavailable Code = "plugin_unavailable"
-	Timeout     Code = "plugin_timeout"
+	Missing            Code = "plugin_engine_missing"
+	ABI                Code = "plugin_engine_abi"
+	Invalid            Code = "plugin_invalid"
+	Denied             Code = "plugin_denied"
+	Failed             Code = "plugin_failed"
+	Storage            Code = "plugin_storage"
+	Conflict           Code = "plugin_conflict"
+	Unavailable        Code = "plugin_unavailable"
+	NotPublished       Code = "plugin_not_published"
+	DownloadFailed     Code = "plugin_download_failed"
+	VerificationFailed Code = "plugin_verification_failed"
+	Timeout            Code = "plugin_timeout"
 )
 
 func code(err error) Code {

@@ -1,9 +1,12 @@
 import { ExternalLink } from "kubai-icons-react/duotone";
-import { ArrowLeft, ArrowRight } from "kubai-icons-react/line";
+import { ArrowLeft } from "kubai-icons-react/line";
 import { openExternalURL } from "@/lib/runtime";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
-import { useDirectory } from "@/app/directory";
+import { type FormEvent, useState, useEffect } from "react";
+import {useSearchParams} from "react-router";
+import {ServicePicker} from "../plugins/picker";
+import {ProviderFlow} from "../plugins/account";
+import {providerChoices,usePlugins,type Choice} from "@/lib/plugins";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -28,7 +31,27 @@ import type { LoginSession } from "./use-login-session";
 export function AddSubscription({ session }: { session: LoginSession }) {
   const { t, locale } = usePresentation();
   const client = useQueryClient();
-  const { services } = useDirectory();
+  const [choice,pick]=useState<Choice|null>(null);
+  const [query,setQuery]=useState("");
+  const [more,setMore]=useState(false);
+  const [params]=useSearchParams();
+  const [target,setTarget]=useState(()=>params.get("add")==="1"?params.get("plugin"):null);
+  const {entries}=usePlugins();
+  useEffect(()=>{
+    if (!session.addOpen) {
+      setMore(false);
+      setQuery("");
+      pick(null);
+      return;
+    }
+    if (!target || !entries.length) return;
+    const item=entries.find(x=>x.package===target&&x.loaded);
+    if(item){
+      const options=providerChoices([item]).filter(c=>c.service?.active&&!c.service.account);
+      if(options.length)pick(options.length===1?options[0]:{item});
+    }
+    setTarget(null);
+  },[target,session.addOpen,entries]);
   const { addOpen, selectedServiceId, setSelectedServiceId, loginActive, signingIn, deviceCode, runLogin } = session;
   const [loginSite, setLoginSite] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -70,6 +93,10 @@ export function AddSubscription({ session }: { session: LoginSession }) {
   function closeAddDialog() {
     if (signingIn) session.cancelLogin();
     if (!addCatalogKey.isPending) {
+      setTarget(null);
+      pick(null);
+      setMore(false);
+      setQuery("");
       session.closeAddDialog();
       setApiKey("");
       setKeyError("");
@@ -96,52 +123,17 @@ export function AddSubscription({ session }: { session: LoginSession }) {
       onOpenChange={(open) => { if (!open) closeAddDialog(); }}
     >
       <DialogPopup
-        className={selectedService === null ? "max-w-xl" : undefined}
+        className={choice?"max-w-md":selectedService === null ? "max-w-xl" : undefined}
         closeProps={{ "aria-label": t("关闭") }}
       >
-        {selectedService === null ? (
-          <>
-            <DialogHeader className="pb-4">
-              <DialogTitle>{t("添加订阅")}</DialogTitle>
-              <DialogDescription>{t("选择要接入的订阅服务。")}</DialogDescription>
-            </DialogHeader>
-            <div className="dialog-body">
-              <div className="picker-grid">
-                {services.map(({ id, icon: Icon, label, summary, sites }) => {
-                  const count = summary?.count ?? 0;
-                  const immediateLogin = sites.length === 1;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      disabled={immediateLogin && loginActive}
-                      className="picker-service-item"
-                      onClick={() => {
-                        setSelectedServiceId(id);
-                        setLoginSite(sites[0] ?? "");
-                        setApiKey("");
-                        setKeyError("");
-                        if (immediateLogin) {
-                          void runLogin(sites[0], id);
-                        }
-                      }}
-                    >
-                      <span aria-hidden className="picker-icon-tile">
-                        <Icon size={20} />
-                      </span>
-                      <span className="field-label min-w-0 flex-1 truncate">{label}</span>
-                      {count > 0 ? (
-                        <span className="caption soft shrink-0 tabular-nums">
-                          {t("已接入 {count} 个", { count })}
-                        </span>
-                      ) : null}
-                      <ArrowRight size={14} trigger="none" className="picker-item-arrow" />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </>
+        {choice?<ProviderFlow choice={choice} back={()=>pick(null)} close={closeAddDialog}/>:selectedService === null ? (
+          <ServicePicker active={addOpen} loginActive={loginActive} pick={pick} query={query} setQuery={setQuery} more={more} setMore={setMore} select={({id,sites})=>{
+            setSelectedServiceId(id);
+            setLoginSite(sites[0]??"");
+            setApiKey("");
+            setKeyError("");
+            if(sites.length===1)void runLogin(sites[0],id);
+          }}/>
         ) : selectedKeyGuide ? (
           <form onSubmit={handleKeySubmit}>
             <DialogHeader>
