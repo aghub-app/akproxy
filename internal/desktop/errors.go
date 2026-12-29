@@ -193,14 +193,14 @@ func ClassifyError(err error) *AppError {
 		return WrapAppError(ErrCodeInvalidPort, raw, FixOpenSettingsService, nil, err)
 	case strings.Contains(raw, "自定义监听地址") || strings.Contains(raw, "服务地址无效"):
 		return WrapAppError(ErrCodeInvalidListenHost, raw, FixOpenSettingsService, nil, err)
+	case strings.Contains(raw, "未探测到可用模型"):
+		return WrapAppError(ErrCodeNoModelsDetected, raw, "", nil, err)
 	case strings.Contains(raw, "Base URL"):
 		return WrapAppError(ErrCodeInvalidBaseURL, raw, "", nil, err)
 	case strings.Contains(raw, "API Key 不能为空") || strings.Contains(raw, "缺少可用 API Key"):
 		return WrapAppError(ErrCodeEmptyAPIKey, raw, "", nil, err)
 	case strings.Contains(raw, "API Key 无效") || strings.Contains(raw, "无权限") || hasHTTPStatus(raw, "401", "403"):
 		return WrapAppError(ErrCodeAuthInvalid, raw, "", nil, err)
-	case strings.Contains(raw, "未探测到可用模型"):
-		return WrapAppError(ErrCodeNoModelsDetected, raw, "", nil, err)
 	case strings.Contains(raw, "已添加"):
 		return WrapAppError(ErrCodeDuplicateSource, raw, "", nil, err)
 	case strings.Contains(raw, "服务尚未启动") || strings.Contains(raw, "服务没有在运行"):

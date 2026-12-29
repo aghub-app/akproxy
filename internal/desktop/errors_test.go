@@ -46,6 +46,16 @@ func TestClassifyAndMarshalAppError(t *testing.T) {
 		t.Fatalf("auth = %#v", authErr)
 	}
 
+	noModels := ClassifyError(errors.New("未探测到可用模型，请检查 Base URL 与 API Key"))
+	if noModels.Code != ErrCodeNoModelsDetected {
+		t.Fatalf("no models = %#v", noModels)
+	}
+
+	invalidBase := ClassifyError(errors.New("Base URL 格式无效"))
+	if invalidBase.Code != ErrCodeInvalidBaseURL {
+		t.Fatalf("invalid base url = %#v", invalidBase)
+	}
+
 	noKeys := ClassifyError(errors.New("没有客户端密钥"))
 	if noKeys.Code != ErrCodeNoClientKeys || noKeys.Fix != FixOpenSettingsKeys {
 		t.Fatalf("no keys = %#v", noKeys)
