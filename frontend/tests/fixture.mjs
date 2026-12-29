@@ -1,5 +1,6 @@
 // Only imported through the in-memory test build. No Wails bridge or external traffic.
-const mode = new URLSearchParams(location.search).get("mode");
+const params = new URLSearchParams(location.search);
+const mode = params.get("mode");
 const server = mode === "server";
 const empty = mode === "empty";
 const dense = ["dense", "private", "all"].includes(mode);
@@ -39,7 +40,7 @@ if (dense) {
 }
 const clientKeys = ["demo-local-000000000000000000000000000001", "demo-other-000000000000000000000000000002"];
 const running = !empty && mode !== "stopped";
-const status = {running, allInterfaces: server, action: running ? "stop" : "start", address: "http://127.0.0.1:8317", error: "", restartRequired: false};
+const status = {running, allInterfaces: server && !params.has("bound"), action: running ? "stop" : "start", address: "http://127.0.0.1:8317", error: "", restartRequired: false};
 const prefs = {
   usageEnabled: true, usagePercentMode: "left", usageResetMode: "exact", usageShowExtra: true, usageShowResets: true,
   autoCheck: true, autoUpdate: true, updateChannel: mode === "updates" ? "rc" : "stable", checkIntervalHours: 24, theme: "system", language: "system",
@@ -47,7 +48,7 @@ const prefs = {
 };
 
 export const Status = async () => status;
-export const Home = async () => ({status, clientKeys, hasCredentials: !empty});
+export const Home = async () => ({status, clientKeys, hasCredentials: !empty, publicUrl: params.get("publicUrl") ?? undefined});
 export const HomeModels = async () => ["demo-chat", "demo-reason"];
 export const SubscriptionAccounts = () => Object.assign(Promise.resolve(groups), {cancel() {}});
 export const SubscriptionAccountDetail = async (page, id) => ({

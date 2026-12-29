@@ -19,7 +19,8 @@ import (
 
 // Runtime owns the saved config and the embedded proxy process.
 type Runtime struct {
-	paths Paths
+	paths     Paths
+	publicURL string // Advertised server root only. Internal callers use the bound address.
 
 	controlMu      sync.Mutex
 	editMu         sync.Mutex
@@ -192,7 +193,7 @@ func (r *Runtime) start() error {
 		WithConfigPath(effectivePath).
 		WithHooks(cliproxy.Hooks{OnConfigApplied: func(*cliproxy.Service, *config.Config) { applied() }}).
 		WithCoreAuthManager(manager).
-		WithServerOptions(sdkapi.WithRouterConfigurator(registerOpenAPIRoutes)).
+		WithServerOptions(sdkapi.WithRouterConfigurator(r.registerOpenAPIRoutes)).
 		Build()
 	if err != nil {
 		r.closeProjectionLocked(watcher, effectivePath)

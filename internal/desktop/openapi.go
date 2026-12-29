@@ -10,11 +10,11 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
-func registerOpenAPIRoutes(engine *gin.Engine, _ *handlers.BaseAPIHandler, _ *config.Config) {
+func (r *Runtime) registerOpenAPIRoutes(engine *gin.Engine, _ *handlers.BaseAPIHandler, _ *config.Config) {
 	if engine == nil {
 		return
 	}
-	engine.GET("/openapi.json", serveOpenAPISpec)
+	engine.GET("/openapi.json", r.serveOpenAPISpec)
 	engine.GET("/docs", serveOpenAPIDocs)
 }
 
@@ -279,9 +279,13 @@ func buildOpenAPISpec(origin string) map[string]any {
 	}
 }
 
-func serveOpenAPISpec(c *gin.Context) {
+func (r *Runtime) serveOpenAPISpec(c *gin.Context) {
+	origin := r.publicURL
+	if origin == "" {
+		origin = requestOrigin(c)
+	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, buildOpenAPISpec(requestOrigin(c)))
+	c.JSON(http.StatusOK, buildOpenAPISpec(origin))
 }
 
 const openAPIDocsHTML = `<!doctype html>
@@ -298,24 +302,24 @@ const openAPIDocsHTML = `<!doctype html>
   </style>
 </head>
 <body>
-  <script id="api-reference" data-url="/openapi.json"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference" onerror="showFallback()"></script>
   <div id="fallback">
     <h1>akproxy Local API</h1>
-    <p>OpenAPI 3.1 schema: <a href="/openapi.json">/openapi.json</a></p>
+    <p>OpenAPI 3.1 schema: <a href="./openapi.json">openapi.json</a></p>
     <pre id="spec-json">Loading...</pre>
   </div>
   <script>
     function showFallback() {
       var box = document.getElementById('fallback');
       box.style.display = 'block';
-      fetch('/openapi.json').then(function(r) { return r.json(); }).then(function(data) {
+      fetch('./openapi.json').then(function(r) { return r.json(); }).then(function(data) {
         document.getElementById('spec-json').textContent = JSON.stringify(data, null, 2);
       }).catch(function(err) {
         document.getElementById('spec-json').textContent = String(err);
       });
     }
   </script>
+  <script id="api-reference" data-url="./openapi.json"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference" onerror="showFallback()"></script>
 </body>
 </html>`
 

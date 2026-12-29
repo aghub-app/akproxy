@@ -85,8 +85,10 @@ func TestHomeSetupAndBoundModels(t *testing.T) {
 	}
 	n, _ := strconv.Atoi(port)
 	r.running, r.bound = true, Listen{Host: host, Port: n}
+	// Only advertised client URLs change. The authenticated model lookup stays local.
+	r.publicURL = "https://api.example.test/relay"
 	home, err = r.Home()
-	if err != nil || home.Status.Address != server.URL || !home.Status.RestartRequired {
+	if err != nil || home.PublicURL != r.publicURL || home.Status.Address != server.URL || !home.Status.RestartRequired {
 		t.Fatalf("must use old binding: %+v %v", home, err)
 	}
 	models, err := r.HomeModels()
