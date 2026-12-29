@@ -269,3 +269,70 @@ func TestConcurrentRenewal(t *testing.T) {
 		t.Fatalf("want one login + one refresh, got %d", n)
 	}
 }
+
+func TestPassiveMetadataAndRestore(t *testing.T) {
+	// No engine is required to inspect, list or reopen a disabled package.
+	before := nextID.Load()
+	ctx := t.Context()
+	dir := t.TempDir()
+	s, err := New(ctx, dir, nil, nil)
+	check(t, err)
+	path := fixture(t, t.TempDir(), "passive")
+	check(t, os.WriteFile(filepath.Join(path, "p.js"), []byte("throw Error()"), 0600))
+	meta, err := s.InspectLocal(path)
+	check(t, err)
+	if meta.Package != "passive" || meta.Kind != "dual" {
+		t.Fatal(meta)
+	}
+	f, err := local(path)
+	check(t, err)
+	s.disk.Entries = []entry{{Meta: meta, Source: path, Files: f, Off: true}}
+	check(t, s.write("state.json", s.disk))
+	s, err = New(ctx, dir, nil, nil)
+	check(t, err)
+	if s.Snapshot().Active() || s.List()[0].Loaded || nextID.Load() != before {
+		t.Fatal("passive VM use")
+	}
+	s.disk.Entries[0].Off = false
+	check(t, s.write("state.json", s.disk))
+	s, err = New(ctx, dir, nil, nil)
+	check(t, err)
+	result := s.List()[0]
+	if !result.Enabled || result.Loaded || result.Error == "" || s.Snapshot().Active() {
+		t.Fatal("load failure changed intent")
+	}
+	if os.Getenv("AK_TEST_ENGINE") == "" && result.Error != Missing {
+		t.Fatal(result.Error)
+	}
+}
+
+func TestGatewayTimeoutAndOrder(t *testing.T) {
+	needEngine(t)
+	var failed atomic.Int32
+	s, err := New(t.Context(), t.TempDir(), nil, func(e Event) {
+		if e.Action == "onEvent" && e.Error == Timeout {
+			failed.Add(1)
+		}
+	})
+	check(t, err)
+	for k, js := range []string{
+		`export function onEvent(){return new Promise(()=>{})}; export function onResponse(){return {ran:true}}`,
+		`export function onResponse(b){return {...b,k:(b.k||"")+"b"}}`,
+		`export function onResponse(b){return {...b,k:(b.k||"")+"c"}}`,
+	} {
+		path := filepath.Join(t.TempDir(), string(rune('a'+k))+".gateway.js")
+		check(t, os.WriteFile(path, []byte(js), 0600))
+		check(t, s.InstallLocal(t.Context(), path, Grant{Trusted: true}))
+	}
+	check(t, s.Move(t.Context(), "c.gateway.js", 0))
+	r := s.Snapshot().Begin(nil)
+	defer r.Close()
+	for range 2 {
+		if raw := r.Event(t.Context(), []byte(`{"x": 1}`), "", 200); string(raw.Data) != `{"x": 1}` {
+			t.Fatal("changed timed out frame")
+		}
+	}
+	if failed.Load() != 1 || string(r.Response(t.Context(), []byte("{}"), 200)) != `{"k":"cb"}` {
+		t.Fatal("timeout or order")
+	}
+}

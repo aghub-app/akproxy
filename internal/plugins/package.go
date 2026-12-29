@@ -70,9 +70,20 @@ type manifest struct {
 		Name, Icon, Gateway, Middleware string
 		Summary                         map[string]any
 		Options                         json.RawMessage
-		Providers                       any
+		Providers, Page                 any
 	}
 	Dist struct{ Tarball, Integrity string }
+}
+
+// A middleware package can ship a local page server as its only main.
+// Page services are outside the approved plugin categories.
+func (p manifest) hasCompanion() bool {
+	if p.Main == "" && p.Exports == nil {
+		return false
+	}
+	page, _ := p.Magpie.Page.(map[string]any)
+	exports, _ := p.Exports.(map[string]any)
+	return page["service"] == nil || exports["./server"] != nil || p.Magpie.Providers != nil
 }
 
 func (p manifest) meta(list Metadata) Metadata {
@@ -95,7 +106,7 @@ func (p manifest) meta(list Metadata) Metadata {
 	kind := "provider"
 	if first(m.Middleware, m.Gateway) != "" {
 		kind = "middleware"
-		if p.Main != "" || p.Exports != nil {
+		if p.hasCompanion() {
 			kind = "dual"
 		}
 	}

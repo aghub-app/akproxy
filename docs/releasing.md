@@ -6,6 +6,7 @@
 
 - 前端和官网分别按各自锁文件安装并构建。前端运行 Node 单元测试、Taste、类型检查和 Vite 构建。Go 作业复用该次构建的 `frontend/dist`，Windows 另在原生检出目录运行 Taste，检查离线画布与样式的换行和字体。
 - macOS、Windows 和 Linux 分别运行 `go vet ./...`、`go test -race -count=1 ./...`，并编译桌面程序和 CLI。单个平台失败时其余平台继续。原生测试和编译不覆盖安装包升级或图形界面验收。
+- 插件检查在同一组原生平台编译锁定的 Rust 动态库，执行 Go 绑定契约、固定版本的社区样本和本地 CPA 测试。构建和手动分发方法见 [插件后端](plugins.md)。
 - Linux 另跑 Server 竞态测试、无 CGO 的 `server,gtk3` 构建和 Docker 镜像构建。使用仓库固定版本的 Wails 运行 `wails3 task bindings`，新增、修改或删除的绑定都必须随代码提交。Go 模块文件也须保持原样。本地复现 Go 命令时设置 `GOFLAGS=-mod=readonly`，避免将设计工具子模块当作 Go 依赖。
 
 ## akproxy 独立签名材料
