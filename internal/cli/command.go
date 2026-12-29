@@ -25,7 +25,7 @@ func Execute(stdout io.Writer, paths desktop.Paths, args []string) error {
 
 func newRoot(stdout io.Writer, paths desktop.Paths) *cobra.Command {
 	root := &cobra.Command{
-		Use:               "akproxy",
+		Use:               desktop.AppName(),
 		Short:             "把本机代理接到终端",
 		SilenceUsage:      true,
 		SilenceErrors:     true,

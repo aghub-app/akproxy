@@ -7,6 +7,7 @@ env:
 vars:
   BIN: 'build/bin/akproxy{{if eq OS "windows"}}.exe{{end}}'
   VERSION: '{{.VERSION | default "dev"}}'
+  DESKTOP_NAME: '{{if and (eq OS "darwin") (eq .VERSION "dev")}}akproxy-dev{{else}}akproxy{{end}}'
   GIT_REVISION:
     sh: git rev-parse --verify HEAD 2>/dev/null || true
 
@@ -28,20 +29,20 @@ tasks:
       CGO_CFLAGS: '{{if eq OS "darwin"}}-mmacosx-version-min=12.0{{else}}{{.CGO_CFLAGS}}{{end}}'
       CGO_LDFLAGS: '{{if eq OS "darwin"}}-mmacosx-version-min=12.0{{else}}{{.CGO_LDFLAGS}}{{end}}'
     cmds:
-      - go build -tags '{{if eq .DEV "true"}}dev{{else}}production{{end}}' -ldflags '{{if ne .DEV "true"}}-s -w {{end}}-X main.version={{.VERSION}}{{if eq .VERSION "dev"}} -X main.buildRevision={{.GIT_REVISION}}{{end}} {{if eq OS "windows"}}-H windowsgui{{end}}' -o '{{.BIN}}' .
-      - go build -ldflags '-X akproxy/internal/cli.Version={{.VERSION}}' -o 'build/bin/akproxy-cli{{if eq OS "windows"}}.exe{{end}}' ./cmd/akproxy
+      - go build -tags '{{if eq .DEV "true"}}dev{{else}}production{{end}}' -ldflags '{{if ne .DEV "true"}}-s -w {{end}}-X akproxy/internal/desktop.appDirName={{.DESKTOP_NAME}} -X main.version={{.VERSION}}{{if eq .VERSION "dev"}} -X main.buildRevision={{.GIT_REVISION}}{{end}} {{if eq OS "windows"}}-H windowsgui{{end}}' -o '{{.BIN}}' .
+      - go build -ldflags '-X akproxy/internal/desktop.appDirName={{.DESKTOP_NAME}} -X akproxy/internal/cli.Version={{.VERSION}}' -o 'build/bin/akproxy-cli{{if eq OS "windows"}}.exe{{end}}' ./cmd/akproxy
       - cmd: bash scripts/package-app.sh '{{.VERSION}}'
         platforms: [darwin]
 
   package:
     deps: [build]
     cmds:
-      - cmd: bash scripts/package-dmg.sh build/bin/akproxy.dmg
+      - cmd: bash scripts/package-dmg.sh build/bin/akproxy.dmg {{.DESKTOP_NAME}}
         platforms: [darwin]
 
   run:
     cmds:
-      - '{{if eq OS "darwin"}}build/bin/akproxy.app/Contents/MacOS/akproxy{{else}}{{.BIN}}{{end}}'
+      - '{{if eq OS "darwin"}}build/bin/{{.DESKTOP_NAME}}.app/Contents/MacOS/{{.DESKTOP_NAME}}{{else}}{{.BIN}}{{end}}'
 
   dev:
     cmds:

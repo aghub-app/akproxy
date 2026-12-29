@@ -15,6 +15,7 @@ import (
 
 // HomeSnapshot contains client-facing setup data, never upstream secrets.
 type HomeSnapshot struct {
+	CLICommand       string           `json:"cliCommand"`
 	PublicURL        string           `json:"publicUrl,omitempty"`
 	HasCredentials   bool             `json:"hasCredentials"`
 	ClientKeys       []string         `json:"clientKeys"`
@@ -56,6 +57,7 @@ func (r *Runtime) Home() (HomeSnapshot, error) {
 		detectAgents = DetectInstalledAgents
 	}
 	out := HomeSnapshot{
+		CLICommand:       AppName(),
 		PublicURL:        r.publicURL,
 		Status:           status,
 		HasCredentials:   managed || hasUpstreamKey(cfg),

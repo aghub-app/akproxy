@@ -28,7 +28,8 @@ Before any commit, review staged, unstaged, and untracked changes against `docs/
 
 # Commands
 
-- `wails3 task dev` — run the desktop shell with the Vite renderer.
+- `wails3 task dev` — run the desktop shell with the Vite renderer. On macOS use `AKPROXY_PORT=18317 wails3 task dev` unless a different port was requested. Check existing dev processes and ports 9245/18317 first. Reuse a running dev instance. Never stop the installed release to free a port.
+- For macOS development launch or inspect the exact path `$PWD/build/bin/akproxy-dev.app` (bundle ID `com.wails.akproxy.dev`). Never resolve it by the name `akproxy`, which can launch the installed release. Verify the PID's executable path before interacting with a running app.
 - `wails3 task build` — build the renderer and desktop app (macOS `.app` included).
 - `wails3 task package` — build and package the macOS DMG.
 - `go test ./internal/desktop/` — run config and listen-button tests.

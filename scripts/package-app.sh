@@ -2,16 +2,26 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-app="build/bin/akproxy.app"
+name=akproxy
+if [[ "${1:-dev}" == dev ]]; then
+  name=akproxy-dev
+fi
+app="build/bin/$name.app"
 test -f build/bin/akproxy
 test -f build/bin/akproxy-cli
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 wails3 generate icons -input build/appicon.png -macfilename build/bin/iconfile.icns -windowsfilename build/bin/icon.ico
-cp build/bin/akproxy "$app/Contents/MacOS/akproxy"
+cp build/bin/akproxy "$app/Contents/MacOS/$name"
 cp build/bin/akproxy-cli "$app/Contents/MacOS/akproxy-cli"
 cp build/bin/iconfile.icns "$app/Contents/Resources/iconfile.icns"
 cp build/darwin/Info.plist "$app/Contents/Info.plist"
-if [[ "${1:-dev}" != dev ]]; then
+if [[ "${1:-dev}" == dev ]]; then
+  plist="$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.wails.akproxy.dev" "$plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $name" "$plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleName $name" "$plist"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $name" "$plist"
+else
   # The executable and CLI keep the full SemVer. Apple uses a numeric
   # marketing version and a separate build number for each release run.
   short_version="${1%-rc.*}"
