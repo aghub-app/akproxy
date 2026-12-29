@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -161,7 +162,9 @@ func TestLoginMetadataAndChatHeaders(t *testing.T) {
 			zone, custom = "west", "yes"
 		}
 		h := req.Header
+		var body struct{ Model string }
 		if req.URL.String() != "https://example.org/v1/chat/completions" ||
+			json.NewDecoder(req.Body).Decode(&body) != nil || body.Model != "wire-test" ||
 			h.Get("X-Zone") != zone || h.Get("Authorization") != "Bearer fake-"+want ||
 			h.Get("X-Example") != "review/test" || h.Get("X-Owner") != want || h.Get("X-Custom") != custom ||
 			h.Get("Proxy-Authorization") != "" || req.Host != "example.org" {
@@ -280,5 +283,91 @@ func TestCommunityZenSession(t *testing.T) {
 	check(t, body.Close())
 	if !called {
 		t.Fatal("no Zen fetch")
+	}
+}
+
+// A fresh Service has no access to the old VM. Only the saved route may
+// supply the model ID and URL, and only for the login which discovered it.
+func TestModelRouteRestore(t *testing.T) {
+	needEngine(t)
+	ctx := t.Context()
+	dir := t.TempDir()
+	path := filepath.Join(t.TempDir(), "restore.mjs")
+	check(t, os.WriteFile(path, []byte(`export default async()=>({
+		config(c){c.provider.demo={api:"https://example.org/default",options:{baseURL:"https://example.org/options"},
+			models:{item:{id:"static",provider:{api:"https://example.org/static"}}}}},
+		auth:{provider:"demo",methods:[{type:"api"}]},
+		provider:{models:async(p,{auth})=>({
+			item:auth.key==="first"?{api:{id:"dynamic",url:"https://example.org/live",extra:"do-not-cache"}}:{}
+		})}
+	})`), 0600))
+	type target struct{ key, model, path string }
+	var got target
+	client := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+		var body struct{ Model string }
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		got = target{req.Header.Get("Authorization"), body.Model, req.URL.Path}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})}
+	s, err := New(ctx, dir, client, nil)
+	check(t, err)
+	check(t, s.InstallLocal(ctx, path, Grant{Trusted: true, Hosts: []string{"example.org"}}))
+	p := func() Provider { return requireProvider(t, s, "demo") }
+	login := func(key string) {
+		t.Helper()
+		_, _, err := p().Login(ctx, 0, key, nil)
+		check(t, err)
+	}
+	send := func(key, model, path string) {
+		t.Helper()
+		got = target{}
+		body, err := p().Execute(ctx, []byte(`{"model":"item","messages":[]}`))
+		check(t, err)
+		check(t, body.Close())
+		if got != (target{"Bearer " + key, model, path + "/chat/completions"}) {
+			t.Error("wrong login, wire model or address")
+		}
+	}
+	login("first")
+	before := p().CredentialID()
+	keys, err := p().Discover(ctx)
+	check(t, err)
+	keys[0] = "unrelated"
+	if p().Models[0] != "item" {
+		t.Fatal("caller mutated discovery snapshot")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	check(t, err)
+	if strings.Contains(string(raw), `"extra":"do-not-cache"`) {
+		t.Fatal("unexpected model metadata saved")
+	}
+	s, err = New(ctx, dir, client, nil)
+	check(t, err)
+	if p().CredentialID() != before {
+		t.Fatal("restart lost login identity")
+	}
+	send("first", "dynamic", "/live")
+	login("second")
+	if p().CredentialID() == before {
+		t.Fatal("login reused identity")
+	}
+	send("second", "static", "/static")
+	_, err = p().Discover(ctx)
+	check(t, err)
+	// A dynamic model without an API override uses the key and provider
+	// defaults, not the static alias which happened to use the same key.
+	send("second", "item", "/options")
+	check(t, s.Configure(ctx, "restore.mjs", object{"region": "other"}))
+	send("second", "static", "/static")
+}
+
+func TestLegacyDiscovery(t *testing.T) {
+	var e entry
+	check(t, json.Unmarshal([]byte(`{"Models":{"demo":["first","second"]}}`), &e))
+	d := e.Models["demo"]
+	if !slices.Equal(d.Keys, []string{"first", "second"}) || d.APIs != nil || e.Logins["demo"] != 0 {
+		t.Fatal("legacy model list or login generation changed")
 	}
 }

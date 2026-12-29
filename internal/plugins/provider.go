@@ -3,6 +3,9 @@ package plugins
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"maps"
@@ -22,15 +25,51 @@ type ProviderInfo struct {
 	SignedIn, Usage, Refresh, OAuth bool
 	RefreshLead                     int64
 }
+
+// Keep the ordered public keys and private routing data in one snapshot.
+// Only the API fields needed by the Chat adapter cross the VM boundary.
+type discovery struct {
+	Keys []string
+	APIs map[string]modelAPI `json:",omitempty"`
+}
+
+type modelAPI struct {
+	ID  string `json:"id,omitempty"`
+	URL string `json:"url,omitempty"`
+	NPM string `json:"npm,omitempty"`
+}
+
+func (d *discovery) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '[' {
+		// Older state files cached just the keys.
+		*d = discovery{}
+		return json.Unmarshal(b, &d.Keys)
+	}
+	type plain discovery
+	return json.Unmarshal(b, (*plain)(d))
+}
+
 type Provider struct {
 	ProviderInfo
-	Package    string
-	s          *Service
-	v          *instance
-	credential json.RawMessage
-	renewal    *renewal
-	due        int64
-	login      uint64
+	Package      string
+	s            *Service
+	v            *instance
+	credential   json.RawMessage
+	renewal      *renewal
+	due          int64
+	login        uint64
+	credentialID string
+	apis         map[string]modelAPI
+}
+
+// CredentialID identifies a login across refreshes and restarts. The ID is
+// scoped to this installation and never depends on a token or API key.
+func (p Provider) CredentialID() string { return p.credentialID }
+
+func loginRef(salt []byte, pkg, id string, generation uint64) string {
+	mac := hmac.New(sha256.New, salt)
+	mac.Write([]byte(encode([]any{"login", pkg, id, generation})))
+	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
 func (p Provider) open(ctx context.Context) (*session, error) {
@@ -45,19 +84,19 @@ func (p Provider) open(ctx context.Context) (*session, error) {
 	return s, nil
 }
 func (e *entry) invalidateLogin(id string) {
-	e.logins = maps.Clone(e.logins)
-	if e.logins == nil {
-		e.logins = make(map[string]uint64)
+	e.Logins = maps.Clone(e.Logins)
+	if e.Logins == nil {
+		e.Logins = make(map[string]uint64)
 	}
-	e.logins[id]++
+	e.Logins[id]++
 	e.Models = maps.Clone(e.Models)
 	delete(e.Models, id)
 }
 
-func (p Provider) save(ctx context.Context, r *session, models []string) error {
+func (p Provider) save(ctx context.Context, r *session, models *discovery) error {
 	return p.commit(ctx, r, models, false)
 }
-func (p Provider) commit(ctx context.Context, r *session, models []string, newLogin bool) error {
+func (p Provider) commit(ctx context.Context, r *session, models *discovery, newLogin bool) error {
 	if newLogin && r.changed == nil {
 		return Invalid
 	}
@@ -65,7 +104,7 @@ func (p Provider) commit(ctx context.Context, r *session, models []string, newLo
 		return nil
 	}
 	return p.s.change(ctx, p.Package, "credentials", func(_ *state, e *entry) error {
-		if p.s.loaded[p.Package] != p.v || e.logins[p.ID] != p.login || !bytes.Equal(p.credential, e.Credentials[p.ID]) {
+		if p.s.loaded[p.Package] != p.v || e.Logins[p.ID] != p.login || !bytes.Equal(p.credential, e.Credentials[p.ID]) {
 			return Conflict
 		}
 		if newLogin {
@@ -84,9 +123,9 @@ func (p Provider) commit(ctx context.Context, r *session, models []string, newLo
 		if models != nil {
 			e.Models = maps.Clone(e.Models)
 			if e.Models == nil {
-				e.Models = map[string][]string{}
+				e.Models = map[string]discovery{}
 			}
-			e.Models[p.ID] = slices.Clone(models)
+			e.Models[p.ID] = *models
 		}
 		return nil
 	})
@@ -146,14 +185,14 @@ func (p Provider) Discover(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	defer r.close()
-	var models []string
+	var models discovery
 	if err = r.call(ctx, object{"op": "models"}, &models); err != nil {
 		return nil, err
 	}
-	if err = p.save(ctx, r, models); err != nil {
+	if err = p.save(ctx, r, &models); err != nil {
 		return nil, err
 	}
-	return models, nil
+	return slices.Clone(models.Keys), nil
 }
 
 // A renewal belongs to an immutable credential, so only requests for that
@@ -288,7 +327,7 @@ func (p Provider) ExecuteWithInfo(ctx context.Context, body []byte, info Request
 		return nil, err
 	}
 	var response struct{ Status int }
-	err = r.call(ctx, object{"op": "execute", "data": json.RawMessage(body), "info": info}, &response)
+	err = r.call(ctx, object{"op": "execute", "data": json.RawMessage(body), "info": info, "apis": p.apis}, &response)
 	if err == nil {
 		err = p.save(ctx, r, nil)
 	}

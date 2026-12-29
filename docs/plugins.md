@@ -101,3 +101,10 @@ docker build --target plugins -t akproxy-local:plugins .
 - 无 authorize 时仅保存已声明的 API 问题答案，忽略与主密钥相同的值。需要另外输入 Cookie 的插件会在私有登录文件中保留该值。有 authorize 时仅自动保留 select 回答，插件返回的 metadata 优先。不要把登录输入当作公开选项。
 - 对已认证的请求按已知客户端产品名设置 ctx.agent 与 ctx.caller。未知客户端不传 caller，不按请求路径猜测 Codex。仅识别本地客户端类型，不信任转发链或自报来源。调用方标识可伪造，不能作为权限依据。
 - 每次执行只调用当前提供商的 chat.headers，给出 model、provider.info、provider.options、message、agent 和可得的 caller 与 sessionID。仅提取明确会话标识，最长 128 字符。未提供时用空串。不向插件复制入站头或代理密钥。普通与自定义 fetch 均在加载器之后应用该钩子的输出，宿主出站限制仍生效。和 Magpie 的全局钩子不同，其他包不能观察本次调用。
+- CPA 的插件凭据与 OAuth 的 onAccount 匿名引用按包、提供商和登录实例区分。每次成功登录都会换身份，即使密钥相同。续期、保存设置和常规同步沿用当前身份。旧请求的失败不会让新账号进入冷却。
+
+## Chat 模型与地址
+
+客户端按模型键选路。例如 `models: {test: {id: "wire-test", provider: {api: "https://example.org/v1"}}}` 会在列表和 chat.headers 的 model.id 中保留 test，向上游发送 wire-test。provider.models 返回的动态模型使用 api.id 和 api.url。没有别名时沿用模型键。旧版仅保存键的动态缓存需再执行一次 Discover 才能补齐动态映射。
+
+普通与流式请求在调用 fetch 前按顺序选择非空的 loader.baseURL、模型地址、提供商 options.baseURL 或 api，再接 /chat/completions。宿主只允许向授权的 HTTPS 主机联网。model-map 仍先改写选路键，再按其设置还原响应。重新登录、更换包内容、授权主机或选项后需重新发现动态映射。

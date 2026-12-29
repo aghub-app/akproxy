@@ -24,7 +24,7 @@ type pluginExecutor struct {
 func (e *pluginExecutor) Identifier() string { return e.id }
 func (e *pluginExecutor) Refresh(ctx context.Context, a *auth.Auth) (*auth.Auth, error) {
 	p, ok := e.backend.Snapshot().Provider(e.provider)
-	if !ok {
+	if !ok || a == nil || pluginRouteID(p) != e.id || a.ID != e.id {
 		return nil, plugins.Unavailable
 	}
 	if p.Refresh {
@@ -48,8 +48,8 @@ func (e *pluginExecutor) send(ctx context.Context, req executor.Request, opts ex
 	}
 	p, ok := snap.Provider(e.provider)
 	// CPA can still be reconciling an older route when login publishes.
-	// Do not send the old model using credentials from the new snapshot.
-	if !ok || !p.SignedIn || !providerModel(p.Models, req.Model) {
+	// Never execute against a different login, even for identical models.
+	if !ok || !p.SignedIn || pluginRouteID(p) != e.id || !providerModel(p.Models, req.Model) {
 		return nil, nil, plugins.Unavailable
 	}
 	b := tr.TranslateRequest(opts.SourceFormat, tr.FormatOpenAI, req.Model, req.Payload, stream)

@@ -106,15 +106,25 @@
     if (k==="onAccount") return {skip:value.skip===true}
     return {data:value}
   }
-  async function chatHeaders(a, info, options, headers) {
+  // Public model keys belong to routing and hooks. Only fetch uses api.id.
+  function modelInfo(info, key, api) {
+    const cfg = Object.hasOwn(info.models,key) ? info.models[key] : undefined
+    const route = api ?? {id:cfg?.id, npm:cfg?.provider?.npm, url:cfg?.provider?.api}
+    return {...cfg, id:key, providerID:info.id, name:cfg?.name ?? key,
+      api:{
+        id:route.id || key,
+        npm:route.npm || info.npm || "@ai-sdk/openai-compatible",
+        url:route.url || info.options.baseURL || info.api || ""
+      }}
+  }
+  function withModels(info, apis) {
+    const models = Object.keys(apis ?? info.models).map(key => [key,modelInfo(info,key,apis?.[key])])
+    return {...info,models:Object.fromEntries(models)}
+  }
+  async function chatHeaders(a, info, model, options, headers) {
     const fn = provider.headers
     if (typeof fn !== "function") return
-    const modelID = a.data.model, providerID = provider.id
-    const configured = info.models[modelID]
-    const model = {...configured, id:modelID, providerID, name:configured?.name ?? modelID,
-      api:{id:configured?.id ?? modelID, npm:configured?.provider?.npm ?? info.npm ?? "@ai-sdk/openai-compatible",
-        url:configured?.provider?.api ?? info.api ?? ""}}
-    info = {...info, models:{...info.models, [modelID]:model}}
+    const modelID = model.id, providerID = provider.id
     const sessionID = a.info?.sessionID ?? ""
     const input = {
       agent:"build", sessionID, model,
@@ -150,8 +160,14 @@
         return {}
       }
       case "models": {
-        const models=ph?.models ? await ph.models(info,{auth:credential,signal,refresh:true}) : info.models
-        return Object.keys(models??{})
+        if (!ph?.models) return {keys:Object.keys(info.models)}
+        const models=await ph.models(withModels(info),{auth:credential,signal,refresh:true})
+        const keys=Object.keys(models??{})
+        const apis=Object.fromEntries(keys.map(key=>{
+          const {id,url,npm}=models[key]?.api ?? {}
+          return [key,{id,url,npm}]
+        }))
+        return {keys,apis}
       }
       case "refresh": {
         const update=await auth.refresh(credential,id)
@@ -161,13 +177,19 @@
       }
       case "usage": return auth.usage(getAuth,info,{signal,asked:true})
       case "execute": {
-        const o=await auth.loader?.(getAuth,info)??{}
+        const resolved=withModels(info,a.apis)
+        const modelID=a.data.model
+        const model=Object.hasOwn(resolved.models,modelID) ? resolved.models[modelID] : modelInfo(info,modelID)
+        const {id:wireID,url}=model.api
+        const o=await auth.loader?.(getAuth,resolved)??{}
+        const base=o.baseURL || url
+        if (!base) throw Error()
         const headers=new Headers({...info.options.headers,...o.headers,"content-type":"application/json"})
         const key=o.apiKey??credential?.key
         if(key&&!headers.has("authorization")) headers.set("authorization","Bearer "+key)
-        await chatHeaders(a,info,o,headers)
-        const base=o.baseURL??info.options.baseURL??info.api
-        const r=await (o.fetch??fetch)(base.replace(/\/$/,"")+"/chat/completions",
+        await chatHeaders(a,resolved,model,o,headers)
+        a.data.model=wireID
+        const r=await (o.fetch??fetch)(base.replace(/\/+$/,"")+"/chat/completions",
           {method:"POST",headers,body:JSON.stringify(a.data),signal})
         if (!r.ok) return {status:r.status}
         reader=r.body.getReader()

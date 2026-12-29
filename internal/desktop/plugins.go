@@ -3,7 +3,6 @@ package desktop
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -68,6 +67,8 @@ func (r *pluginRoutes) remove(id string) {
 	delete(r.routes, id)
 }
 
+func pluginRouteID(p plugins.Provider) string { return "akplugin-" + p.CredentialID() }
+
 // Reconcile from the latest snapshot under one lock. No file or network I/O
 // is allowed in CPA's config-applied hook.
 func (r *pluginRoutes) sync() {
@@ -77,13 +78,20 @@ func (r *pluginRoutes) sync() {
 		return
 	}
 	registry := cliproxy.GlobalModelRegistry()
-	wanted := map[string]bool{}
+	wanted := map[string]plugins.Provider{}
 	for _, p := range r.backend.Snapshot().Providers() {
-		if !p.SignedIn || len(p.Models) == 0 {
-			continue
+		if p.SignedIn && len(p.Models) > 0 {
+			wanted[pluginRouteID(p)] = p
 		}
-		id := "akplugin-" + hex.EncodeToString([]byte(p.ID))
-		wanted[id] = true
+	}
+	// Retire the old credential first. CPA attributes late failures to the
+	// selected auth ID even when the provider and model names haven't changed.
+	for id := range r.routes {
+		if _, ok := wanted[id]; !ok {
+			r.remove(id)
+		}
+	}
+	for id, p := range wanted {
 		exec := r.routes[id]
 		if exec == nil {
 			if _, exists := r.manager.GetByID(id); exists {
@@ -117,11 +125,6 @@ func (r *pluginRoutes) sync() {
 		if !same {
 			registry.RegisterClient(id, id, models)
 			r.manager.RefreshSchedulerEntry(id)
-		}
-	}
-	for id := range r.routes {
-		if !wanted[id] {
-			r.remove(id)
 		}
 	}
 }
@@ -168,16 +171,17 @@ func (r *pluginRoutes) InterceptRequestAfterAuth(ctx context.Context, req plugin
 		return resp
 	}
 	key := a.Provider
-	if strings.HasPrefix(a.Provider, "akplugin-") && a.Attributes["runtime_only"] == "true" {
+	oauth := a.AuthKind() == auth.AuthKindOAuth
+	if id == a.Provider && strings.HasPrefix(id, "akplugin-") && a.Attributes["runtime_only"] == "true" {
 		key = a.Label
+		provider, found := p.snap.Provider(key)
+		if !found || pluginRouteID(provider) != id {
+			return pluginapi.RequestInterceptResponse{Terminate: true, TerminateScope: "credential", StatusCode: http.StatusServiceUnavailable}
+		}
+		oauth = provider.OAuth
 	}
 	target := plugins.Target{ID: key, Name: key, Model: req.Model}
 	account := ""
-	oauth := a.AuthKind() == auth.AuthKindOAuth
-	if strings.HasPrefix(a.Provider, "akplugin-") {
-		provider, found := p.snap.Provider(key)
-		oauth = found && provider.OAuth
-	}
 	if oauth {
 		account = a.ID
 		target.Account = key

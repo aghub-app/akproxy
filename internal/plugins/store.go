@@ -37,10 +37,9 @@ type entry struct {
 	Options                    json.RawMessage
 	Off, Removed, Auto, Pinned bool
 	Credentials                map[string]json.RawMessage
-	Models                     map[string][]string
-	RemovedDigest              []byte `json:",omitempty"`
-	// Only in-flight calls need this guard. No calls survive a restart.
-	logins map[string]uint64
+	Models                     map[string]discovery
+	RemovedDigest              []byte            `json:",omitempty"`
+	Logins                     map[string]uint64 `json:",omitempty"`
 }
 type state struct {
 	Version int
@@ -217,8 +216,9 @@ func (s *Service) publish() {
 					_ = json.Unmarshal(e.Credentials[id], &cred)
 					a.OAuth = cred.Type == "oauth"
 				}
-				if models, ok := e.Models[id]; ok {
-					a.Models = models
+				discovered, ok := e.Models[id]
+				if ok {
+					a.Models = discovered.Keys
 				}
 				st.ProvidersInfo = append(st.ProvidersInfo, a)
 				old, held := snap.providers[id]
@@ -226,7 +226,11 @@ func (s *Service) publish() {
 				if held && pref != name && (pref == old.Package || old.v.Meta.Community && !e.Meta.Community && !st.Local) {
 					continue
 				}
-				p := Provider{ProviderInfo: a, Package: name, v: v, s: s, credential: e.Credentials[id], login: e.logins[id]}
+				p := Provider{ProviderInfo: a, Package: name, v: v, s: s, credential: e.Credentials[id], login: e.Logins[id]}
+				p.apis = discovered.APIs
+				if a.SignedIn {
+					p.credentialID = loginRef(snap.salt, name, id, p.login)
+				}
 				if p.OAuth && p.Refresh && cred.Expires > 0 {
 					p.due = max(1, cred.Expires-a.RefreshLead)
 				}
