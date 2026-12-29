@@ -4,7 +4,7 @@
 
 ## 背景与决定
 
-两个版本的引擎同进程会争用 tsrs 地址。固定 Xmas.JS 79e5ef6dbfc5a3bf1026d6da66bbeffeae33237b 和 ekesti/scarf 0df459596fca9360a19f6bde7568116eb3fbd398，Rust cdylib 由 Scarf bridge 导出同步接口。Scarf Go 模块和 c0 要求 Go 1.27.3，沿用项目 Go 1.26.10 与 purego，只绑定实际使用的 Scarf 标量、字符串、协议、schema 和释放函数。按应用安装位置惰性加载一个镜像，进程内不卸载、不换库。每个实例固定线程，操作串行，异步启动、网络读取和超时由宿主逐步推进。新请求使用新快照，旧实例在请求结束后释放。
+两个版本的引擎同进程会争用 tsrs 地址。固定 Xmas.JS 79e5ef6dbfc5a3bf1026d6da66bbeffeae33237b 和 ekesti/scarf 0df459596fca9360a19f6bde7568116eb3fbd398，Rust cdylib 由 Scarf bridge 导出同步接口。Scarf Go 模块和 c0 要求 Go 1.27.3，项目统一升级至 Go 1.27.5，使用上游生成的 Go 绑定及加载校验，避免手工跟踪 ABI。按应用安装位置惰性加载一个镜像，进程内不卸载、不换库。每个实例固定线程，操作串行，异步启动、网络读取和超时由宿主逐步推进。新请求使用新快照，旧实例在请求结束后释放。
 
 ## 权限与失败边界
 

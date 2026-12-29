@@ -7,3 +7,4 @@ animation-plans/
 
 # Local Netlify folder
 .netlify
+/engine/target/

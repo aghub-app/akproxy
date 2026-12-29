@@ -7,7 +7,7 @@ COPY frontend/ ./
 COPY taste/akproxy/ /src/taste/akproxy/
 RUN pnpm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine AS server
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS server
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
