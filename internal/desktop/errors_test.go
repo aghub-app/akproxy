@@ -68,6 +68,14 @@ func TestClassifyAndMarshalAppError(t *testing.T) {
 	}
 }
 
+func TestStatusEventPreservesConfigReadError(t *testing.T) {
+	rt := &Runtime{paths: Paths{Config: filepath.Join(t.TempDir(), "missing.yaml")}}
+	status := mustStatus(rt)
+	if status.Error == "" || status.ErrorDetail == nil || status.ErrorDetail.Code != ErrCodeConfigRead {
+		t.Fatalf("status event lost structured config error: %+v", status)
+	}
+}
+
 func TestFindAvailablePortSkipsBusyPort(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

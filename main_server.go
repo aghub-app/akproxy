@@ -59,7 +59,7 @@ func serverOptions() (application.Options, error) {
 		}
 	}
 	opts := application.Options{
-		Name: "akproxy", Services: []application.Service{application.NewService(NewApp())},
+		Name: "akproxy", Services: []application.Service{appService(NewApp())},
 		Assets:       application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		Server:       application.ServerOptions{WebSocketOriginPatterns: origins},
 		MarshalError: desktop.MarshalAppError,

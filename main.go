@@ -27,7 +27,7 @@ func main() {
 	service := NewApp()
 	app := application.New(application.Options{
 		Name:         "akproxy",
-		Services:     []application.Service{application.NewService(service)},
+		Services:     []application.Service{appService(service)},
 		Assets:       application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		MarshalError: desktop.MarshalAppError,
 		Mac:          application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
