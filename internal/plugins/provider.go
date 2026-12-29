@@ -16,10 +16,11 @@ type Method struct {
 	Prompts     json.RawMessage
 }
 type ProviderInfo struct {
-	ID, Name                 string
-	Models                   []string
-	Methods                  []Method
-	SignedIn, Usage, Refresh bool
+	ID, Name                        string
+	Models                          []string
+	Methods                         []Method
+	SignedIn, Usage, Refresh, OAuth bool
+	RefreshLead                     int64
 }
 type Provider struct {
 	ProviderInfo
@@ -27,6 +28,8 @@ type Provider struct {
 	s          *Service
 	v          *instance
 	credential json.RawMessage
+	renewal    *renewal
+	due        int64
 }
 
 func (p Provider) open(ctx context.Context) (*session, error) {
@@ -116,6 +119,9 @@ func (p Provider) Login(parent context.Context, method int, key string, inputs m
 	return a, complete, nil
 }
 func (p Provider) Discover(ctx context.Context) ([]string, error) {
+	if err := p.renew(ctx, false); err != nil {
+		return nil, err
+	}
 	r, err := p.open(ctx)
 	if err != nil {
 		return nil, err
@@ -127,18 +133,72 @@ func (p Provider) Discover(ctx context.Context) ([]string, error) {
 	}
 	return models, p.save(ctx, r, models)
 }
-func (p Provider) RefreshAuth(ctx context.Context) error {
+
+// A renewal belongs to an immutable credential, so only requests for that
+// sign-in share a refresh. A later login cannot inherit its result.
+type renewal struct {
+	gate     chan struct{}
+	updated  json.RawMessage
+	retry    time.Time
+	failures int
+}
+
+func (p *Provider) renew(ctx context.Context, force bool) error {
+	if !force && (p.due == 0 || time.Now().UnixMilli() < p.due) {
+		return nil
+	}
+	if !p.Refresh || !p.SignedIn {
+		return Unavailable
+	}
+	slot := p.renewal
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case slot.gate <- struct{}{}:
+	}
+	defer func() { <-slot.gate }()
+	if slot.updated != nil {
+		p.credential = slot.updated
+		return nil
+	}
+	if !force && time.Now().Before(slot.retry) {
+		return nil
+	}
+	sub, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	next, err := p.refresh(sub)
+	if err == nil {
+		slot.updated = next
+		p.credential = next
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	slot.retry = time.Now().Add(min(30*time.Second<<min(slot.failures, 6), 30*time.Minute))
+	slot.failures++
+	if force {
+		return err
+	}
+	// A failed preemptive renewal leaves the old token for the loader.
+	return nil
+}
+func (p Provider) RefreshAuth(ctx context.Context) error { return p.renew(ctx, true) }
+func (p Provider) refresh(ctx context.Context) (json.RawMessage, error) {
 	r, err := p.open(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer r.close()
 	if err = r.call(ctx, object{"op": "refresh"}, nil); err != nil {
-		return err
+		return nil, err
 	}
-	return p.save(ctx, r, nil)
+	return r.changed, p.save(ctx, r, nil)
 }
 func (p Provider) ReadUsage(ctx context.Context) (json.RawMessage, error) {
+	if err := p.renew(ctx, false); err != nil {
+		return nil, err
+	}
 	r, err := p.open(ctx)
 	if err != nil {
 		return nil, err
@@ -182,6 +242,9 @@ type HTTPError int
 func (e HTTPError) Error() string   { return "plugin upstream request failed" }
 func (e HTTPError) StatusCode() int { return int(e) }
 func (p Provider) Execute(ctx context.Context, body []byte) (io.ReadCloser, error) {
+	if err := p.renew(ctx, false); err != nil {
+		return nil, err
+	}
 	r, err := p.open(ctx)
 	if err != nil {
 		return nil, err

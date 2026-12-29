@@ -119,6 +119,43 @@ jobs:
           go build -o "build/bin/akproxy-cli$ext" ./cmd/akproxy
       - run: git diff --exit-code -- go.mod go.sum
 
+  plugins:
+    name: Plugins (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *setup-go
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: magpie-community/plugins
+          ref: a142c6d869ade2ca801071a6218877923d0a448d
+          path: .community
+          persist-credentials: false
+      - name: Build the pinned native engine
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          cargo +1.100.0 build --release --locked --manifest-path engine/Cargo.toml
+      - name: Verify Scarf, community fixtures and CPA over loopback
+        run: |
+          case "$RUNNER_OS" in
+            macOS) lib=libakplugins.dylib ;;
+            Windows) lib=akplugins.dll ;;
+            Linux) lib=libakplugins.so ;;
+          esac
+          export AK_TEST_ENGINE="$GITHUB_WORKSPACE/engine/target/release/$lib"
+          export AK_TEST_PACKAGES="$GITHUB_WORKSPACE/.community/packages"
+          export SCARF_TEST_LIB="$AK_TEST_ENGINE"
+          go test -race -v -count=1 ./internal/plugins/...
+          go test -race -v -count=1 -run '^TestPlugin' ./internal/desktop
+
   server:
     name: Server
     needs: frontend

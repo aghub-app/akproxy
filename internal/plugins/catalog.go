@@ -5,12 +5,15 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
-	"golang.org/x/mod/semver"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"time"
+
+	"golang.org/x/mod/semver"
 )
 
 const communityURL = "https://raw.githubusercontent.com/magpie-community/plugins/main/registry.json"
@@ -64,7 +67,7 @@ func (s *Service) RefreshCatalog(ctx context.Context) error {
 		default:
 			continue
 		}
-		m.Name = first(clean(m.Name, 120), m.Package)
+		m.Name = clean(m.Name, 120)
 		m.Icon = icon(m.Icon)
 		for k, v := range m.Summary {
 			if clean(k, 12) == "" || clean(v, 300) == "" {
@@ -89,7 +92,26 @@ func (s *Service) Search(q string) []Metadata {
 	defer s.catalogMu.Unlock()
 	q = strings.ToLower(strings.TrimSpace(q))
 	var out []Metadata
-	for _, m := range s.catalog {
+	items := maps.Clone(s.catalog)
+	for name, m := range s.details {
+		if listing, ok := items[name]; ok {
+			m.Name = first(listing.Name, m.Name)
+			m.Icon = first(listing.Icon, m.Icon)
+			summary := maps.Clone(m.Summary)
+			if summary == nil {
+				summary = map[string]string{}
+			}
+			maps.Copy(summary, listing.Summary)
+			m.Summary = summary
+			if len(listing.Providers) > 0 {
+				m.Providers = listing.Providers
+			}
+			m.Community = listing.Community
+		}
+		items[name] = m
+	}
+	for _, m := range items {
+		m.Name = first(m.Name, m.Package)
 		if strings.Contains(strings.ToLower(strings.Join([]string{m.Name, m.Package, m.Description, m.Author, encode(m.Summary), strings.Join(m.Providers, " ")}, " ")), q) {
 			out = append(out, clone(m))
 		}
@@ -110,9 +132,13 @@ func (s *Service) Detail(ctx context.Context, name, version string) (Release, er
 	}
 	s.catalogMu.Lock()
 	listing := s.catalog[name]
+	cached, hasCache := s.details[name]
 	s.catalogMu.Unlock()
 	b, err := s.get(ctx, "https://registry.npmjs.org/"+url.PathEscape(name)+"/"+first(version, "latest"))
 	if err != nil {
+		if hasCache && (version == "" || cached.Version == version) {
+			return Release{Metadata: clone(cached)}, err
+		}
 		return Release{Metadata: clone(listing)}, err
 	}
 	var p manifest
@@ -123,10 +149,12 @@ func (s *Service) Detail(ctx context.Context, name, version string) (Release, er
 	s.catalogMu.Lock()
 	defer s.catalogMu.Unlock()
 	if version == "" {
-		s.catalog[name] = m
-		if err = s.write("catalog.json", s.catalog); err != nil {
+		next := maps.Clone(s.details)
+		next[name] = m
+		if err = s.write("details.json", next); err != nil {
 			return Release{}, err
 		}
+		s.details = next
 	}
 	return Release{clone(m), p.Dist.Integrity, p.Dist.Tarball}, nil
 }
@@ -189,4 +217,22 @@ func (s *Service) AutoUpdate(ctx context.Context) map[string]Code {
 		out[e.Meta.Package] = code(err)
 	}
 	return out
+}
+
+// WatchUpdates follows only packages whose future versions were approved.
+func (s *Service) WatchUpdates(ctx context.Context) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for name, c := range s.AutoUpdate(ctx) {
+				if c != "" {
+					s.emit(Event{name, "check", c})
+				}
+			}
+		}
+	}
 }

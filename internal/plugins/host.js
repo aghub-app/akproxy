@@ -64,6 +64,7 @@
     credential = a.credential
     return Array.from(providers.values(),p=>({id:p.id,name:p.config.name ?? p.id,
       models:Object.keys(p.config.models ?? {}),methods:(p.auth.methods??[]).map(({type,label,prompts})=>({type,label,prompts})),
+      refreshLead:Number.isFinite(p.auth.refreshLead)&&p.auth.refreshLead>=0?Math.min(86400000,Math.floor(p.auth.refreshLead)):300000,
       usage:typeof p.auth.usage==="function", refresh:typeof p.auth.refresh==="function"}))
   }
   async function hook(a) {
@@ -115,7 +116,12 @@
         const models=ph?.models ? await ph.models(info,{auth:credential,signal,refresh:true}) : info.models
         return Object.keys(models??{})
       }
-      case "refresh": save({...credential,...await auth.refresh(credential,id)}); return {}
+      case "refresh": {
+        const update=await auth.refresh(credential,id)
+        if (!update) throw Error()
+        save({...credential,...update})
+        return {}
+      }
       case "usage": return auth.usage(getAuth,info,{signal,asked:true})
       case "execute": {
         const o=await auth.loader?.(getAuth,info)??{}
