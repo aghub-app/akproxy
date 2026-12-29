@@ -108,3 +108,5 @@ docker build --target plugins -t akproxy-local:plugins .
 客户端按模型键选路。例如 `models: {test: {id: "wire-test", provider: {api: "https://example.org/v1"}}}` 会在列表和 chat.headers 的 model.id 中保留 test，向上游发送 wire-test。provider.models 返回的动态模型使用 api.id 和 api.url。没有别名时沿用模型键。旧版仅保存键的动态缓存需再执行一次 Discover 才能补齐动态映射。
 
 普通与流式请求在调用 fetch 前按顺序选择非空的 loader.baseURL、模型地址、提供商 options.baseURL 或 api，再接 /chat/completions。宿主只允许向授权的 HTTPS 主机联网。model-map 仍先改写选路键，再按其设置还原响应。重新登录、更换包内容、授权主机或选项后需重新发现动态映射。
+
+请求 `test(high)` 时，若插件声明了完整键 `test(high)`，直接使用它。否则按 `test` 选择模型、地址和 chat.headers 上下文，发送 `wire-test` 和 `reasoning_effort: "high"`，普通响应与流式事件保留请求名。支持 CPA 的 minimal、low、medium、high、xhigh、max、none、auto、-1 和非负整数预算。其他括号内容属于模型名，例如 `test(beta)` 必须有对应的完整键。

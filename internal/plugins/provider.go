@@ -308,6 +308,9 @@ func (e HTTPError) StatusCode() int { return int(e) }
 type RequestInfo struct {
 	Caller    *Caller `json:"caller,omitempty"`
 	SessionID string  `json:"sessionID,omitempty"`
+	// CPA selects the model independently of the translated JSON body.
+	ModelKey        string `json:"modelKey,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 }
 type Caller struct {
 	Agent string   `json:"agent"`

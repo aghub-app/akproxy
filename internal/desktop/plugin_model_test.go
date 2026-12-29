@@ -7,20 +7,48 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"akproxy/internal/plugins"
 )
+
+func TestPluginModelKey(t *testing.T) {
+	models := []string{"test", "test(low)", "test(beta)"}
+	for _, suffix := range []string{"minimal", "LOW", "medium", "high", "xhigh", "MAX", "auto", "none", "-1", "0", "08192"} {
+		if key, ok := providerModel(models, "test("+suffix+")"); !ok || key != "test" {
+			t.Errorf("unresolved CPA suffix %q: %q", suffix, key)
+		}
+	}
+	for _, model := range models {
+		if key, ok := providerModel(models, model); !ok || key != model {
+			t.Errorf("lost exact model %q: %q", model, key)
+		}
+	}
+	if key, ok := providerModel(models, "test(beta)(high)"); !ok || key != "test(beta)" {
+		t.Errorf("lost parenthesized base: %q", key)
+	}
+	for _, model := range []string{"test()", "test(beta2)", "test(high)x", "test(-2)", "test(1.2)", "test( high )", "test(high)(low)", "absent(high)", "test(99999999999999999999)"} {
+		if key, ok := providerModel(models, model); ok {
+			t.Errorf("routed unknown model %q to %q", model, key)
+		}
+	}
+}
 
 func TestPluginWireRouting(t *testing.T) {
 	ctx := t.Context()
 	type sent struct {
 		Model                 string
 		Stream                bool
+		Effort                string `json:"reasoning_effort"`
 		URL, Key, API, Custom string
 	}
 	requests := make(chan sent, 1)
+	var defaultCalls atomic.Int32
 	r, s, addr, root := identityProxy(t, func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "base.example.org" {
+			defaultCalls.Add(1)
+		}
 		var got sent
 		if err := json.NewDecoder(req.Body).Decode(&got); err != nil {
 			return nil, err
@@ -46,6 +74,8 @@ func TestPluginWireRouting(t *testing.T) {
 	sourceWrite(t, path, `export default async()=>({
 		config(c){c.provider.models={api:"https://base.example.org/v1",models:{
 			test:{id:"wire-test",provider:{api:"https://static.example.org/chat/"}},
+			"test(low)":{id:"wire-literal",provider:{api:"https://static.example.org/literal"}},
+			"test(beta)":{id:"wire-beta",provider:{api:"https://static.example.org/beta"}},
 			plain:{}, denied:{provider:{api:"https://unapproved.example.org/v1"}}
 		}}},
 		provider:{models:async (info,{auth})=>{
@@ -73,7 +103,7 @@ func TestPluginWireRouting(t *testing.T) {
 	})`)
 	pluginCheck(t, s.InstallLocal(ctx, path, plugins.Grant{Trusted: true, Hosts: []string{"base.example.org", "static.example.org", "live.example.org", "loader.example.org"}}))
 	pluginCheck(t, s.InstallLocal(ctx, filepath.Join(root, "model-map"), plugins.Grant{Trusted: true}))
-	pluginCheck(t, s.Configure(ctx, "@magpie-community/middleware-model-map", map[string]any{"mapping": map[string]string{"client-model": "test"}}))
+	pluginCheck(t, s.Configure(ctx, "@magpie-community/middleware-model-map", map[string]any{"mapping": map[string]string{"client-model": "test", "client-high": "test(high)"}}))
 	current := func() plugins.Provider {
 		p, ok := s.Snapshot().Provider("models")
 		if !ok {
@@ -92,20 +122,36 @@ func TestPluginWireRouting(t *testing.T) {
 		pluginCheck(t, err)
 		awaitSourceModels(t, addr, "client", []string{"test", "other"}, []string{"plain", "wire-live", "wire-other", "wire-test"})
 	}
-	post := func(model string, stream bool) (int, string) {
-		return identityPost(t, addr, "/v1/chat/completions", "generic/1", fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}],"stream":%t}`, model, stream))
+	const chat = "/v1/chat/completions"
+	post := func(path, model string, stream bool) (int, string) {
+		// Exercise suffix-only intent as well as its priority over a body value.
+		effort := `"reasoning_effort":"medium",`
+		if model == "test(high)" && !stream {
+			effort = ""
+		}
+		payload := fmt.Sprintf(`{"model":%q,%s"messages":[{"role":"user","content":"hi"}],"stream":%t}`, model, effort, stream)
+		switch path {
+		case "/v1/responses":
+			payload = fmt.Sprintf(`{"model":%q,"input":"hi","stream":%t}`, model, stream)
+		case "/v1/messages":
+			payload = fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}],"max_tokens":80,"stream":%t}`, model, stream)
+		}
+		return identityPost(t, addr, path, "generic/1", payload)
 	}
-	check := func(model, key, wire, base, custom string) {
+	verify := func(path, model string, want sent) {
 		t.Helper()
 		for _, stream := range []bool{false, true} {
-			code, b := post(model, stream)
-			if code != 200 || !strings.Contains(b, "ok") || stream && strings.Count(b, "[DONE]") != 1 {
-				t.Fatalf("%s stream=%v failed with %d %.360q", model, stream, code, b)
+			code, b := post(path, model, stream)
+			if code != 200 || !strings.Contains(b, "ok") || stream && path == chat && strings.Count(b, "[DONE]") != 1 {
+				t.Fatalf("%s %s stream=%v failed with %d %.360q", path, model, stream, code, b)
 			}
-			if model == "client-model" && (!strings.Contains(b, model) || strings.Contains(b, wire)) {
-				t.Fatal("gateway did not restore model name")
+			if strings.HasPrefix(model, "client-") || strings.HasSuffix(model, ")") {
+				hasModel := func(id string) bool { return strings.Contains(b, `"model":"`+id+`"`) }
+				if !hasModel(model) || hasModel(want.Model) || want.Key != model && hasModel(want.Key) {
+					t.Fatalf("%s missing client model %s stream=%v: %.500q", path, model, stream, b)
+				}
 			}
-			want := sent{Model: wire, Stream: stream, URL: "https://" + base + "/chat/completions", Key: key, API: wire, Custom: custom}
+			want.Stream = stream
 			select {
 			case got := <-requests:
 				if got != want {
@@ -116,22 +162,54 @@ func TestPluginWireRouting(t *testing.T) {
 			}
 		}
 	}
+	target := func(key, wire, base, custom, effort string) sent {
+		return sent{Model: wire, Effort: effort, URL: "https://" + base + "/chat/completions", Key: key, API: wire, Custom: custom}
+	}
+	check := func(model, key, wire, base, custom string) {
+		t.Helper()
+		verify(chat, model, target(key, wire, base, custom, "medium"))
+	}
+	// Both the default and model hosts are granted. The transport records
+	// every call, including any accidental fallback that also returns 200.
+	suffix := func(name, wire, base, custom string) {
+		t.Helper()
+		before := defaultCalls.Load()
+		for _, path := range []string{chat, "/v1/messages", "/v1/responses"} {
+			verify(path, "test(high)", target("test", wire, base, custom, "high"))
+		}
+		calls := defaultCalls.Load() - before
+		if calls != 0 {
+			t.Fatalf("%s: %d requests reached the default host", name, calls)
+		}
+		t.Logf("%s test(high) -> %s at %s, 3 protocols JSON + SSE, effort=high, default calls=%d", name, wire, base, calls)
+	}
 	denied := func(model string) {
 		t.Helper()
-		if code, _ := post(model, false); code < 400 || len(requests) != 0 {
-			t.Fatal("unapproved host reached transport", code)
+		if code, _ := post(chat, model, false); code < 400 || len(requests) != 0 {
+			t.Fatalf("%s: expected rejection without transport, status=%d calls=%d", model, code, len(requests))
 		}
 	}
 	login("plain")
 	awaitSourceModels(t, addr, "client", []string{"test", "plain"}, []string{"wire-test"})
 	check("test", "test", "wire-test", "static.example.org/chat", "")
+	suffix("static", "wire-test", "static.example.org/chat", "")
+	check("test(low)", "test(low)", "wire-literal", "static.example.org/literal", "")
+	check("test(beta)", "test(beta)", "wire-beta", "static.example.org/beta", "")
 	check("plain", "plain", "plain", "base.example.org/v1", "")
 	denied("denied")
 	discover()
 	check("client-model", "test", "wire-live", "live.example.org/list", "")
+	suffix("dynamic", "wire-live", "live.example.org/list", "")
+	verify(chat, "test(512)", target("test", "wire-live", "live.example.org/list", "", "minimal"))
+	verify(chat, "test(-1)", target("test", "wire-live", "live.example.org/list", "", "auto"))
+	verify(chat, "test(0)", target("test", "wire-live", "live.example.org/list", "", "none"))
+	denied("test(unknown)")
 	login("custom")
+	suffix("custom-static", "wire-test", "static.example.org/chat", "yes")
 	check("client-model", "test", "wire-test", "static.example.org/chat", "yes")
 	discover()
+	suffix("custom-dynamic", "wire-live", "live.example.org/list", "yes")
+	verify(chat, "client-high", target("test", "wire-live", "live.example.org/list", "yes", "high"))
 	check("other", "other", "wire-other", "live.example.org/second", "yes")
 	denied("denied")
 	pluginCheck(t, r.Restart())

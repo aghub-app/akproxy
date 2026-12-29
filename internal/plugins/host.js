@@ -178,7 +178,7 @@
       case "usage": return auth.usage(getAuth,info,{signal,asked:true})
       case "execute": {
         const resolved=withModels(info,a.apis)
-        const modelID=a.data.model
+        const modelID=a.info?.modelKey ?? a.data.model
         const model=Object.hasOwn(resolved.models,modelID) ? resolved.models[modelID] : modelInfo(info,modelID)
         const {id:wireID,url}=model.api
         const o=await auth.loader?.(getAuth,resolved)??{}
@@ -189,6 +189,7 @@
         if(key&&!headers.has("authorization")) headers.set("authorization","Bearer "+key)
         await chatHeaders(a,resolved,model,o,headers)
         a.data.model=wireID
+        if (a.info?.reasoningEffort) a.data.reasoning_effort=a.info.reasoningEffort
         const r=await (o.fetch??fetch)(base.replace(/\/+$/,"")+"/chat/completions",
           {method:"POST",headers,body:JSON.stringify(a.data),signal})
         if (!r.ok) return {status:r.status}
