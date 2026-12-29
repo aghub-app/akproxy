@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { addSilentToast, toastManager } from "@/components/ui/toast";
-import { deviceLoginConfig } from "@/features/subscription-config";
+import { deviceLoginEvents } from "@/features/subscription-config";
 import { api } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
 import type { SubscriptionID } from "@/lib/providers";
@@ -24,7 +24,7 @@ export function useLoginSession() {
   const [signingIn, setSigningIn] = useState(false);
   const [deviceCode, setDeviceCode] = useState<{ serviceId: SubscriptionID; loginId?: string; reauthorize?: boolean; code: string; url: string } | null>(null);
   const [deviceCopied, setDeviceCopied] = useState<boolean | null>(null);
-  const deviceLoginServiceRef = useRef<SubscriptionID | null>(null);
+  const deviceLoginRef = useRef<{ serviceId: SubscriptionID; reauthorize: boolean } | null>(null);
   const loginActive = signingIn || statusQuery.data?.loginActive === true;
 
   function openAddDialog() {
@@ -47,7 +47,7 @@ export function useLoginSession() {
 
   useEffect(() => () => {
     generation.current++;
-    if (deviceLoginServiceRef.current) void api.cancelLogin();
+    if (deviceLoginRef.current) void api.cancelLogin();
   }, []);
 
   function copyCode(code: string, automatic: boolean) {
@@ -66,11 +66,12 @@ export function useLoginSession() {
 
   useEffect(() => {
     if (isServer) return;
-    const offs = Array.from(deviceLoginConfig, ([serviceId, cfg]) => {
-      return Events.On(cfg.event, (event) => {
-        if (deviceLoginServiceRef.current !== serviceId) return;
+    const offs = Array.from(deviceLoginEvents, ([serviceId, eventName]) => {
+      return Events.On(eventName, (event) => {
+        const login = deviceLoginRef.current;
+        if (login?.serviceId !== serviceId) return;
         const code = event.data as { code: string; url: string };
-        setDeviceCode({ serviceId, code: code.code, url: code.url });
+        setDeviceCode({ ...login, code: code.code, url: code.url });
         setDeviceCopied(null);
         copyCode(code.code, true);
       });
@@ -80,8 +81,8 @@ export function useLoginSession() {
 
   async function runLogin(loginId: string, serviceId: SubscriptionID, reauthorize = false) {
     const current = ++generation.current;
-    if (!isServer && deviceLoginConfig.has(serviceId)) {
-      deviceLoginServiceRef.current = serviceId;
+    if (!isServer && deviceLoginEvents.has(serviceId)) {
+      deviceLoginRef.current = { serviceId, reauthorize };
     }
     setSigningIn(true);
     try {
@@ -113,7 +114,7 @@ export function useLoginSession() {
       notifyAppError(error, { client, locale });
     } finally {
       if (current === generation.current) {
-        deviceLoginServiceRef.current = null;
+        deviceLoginRef.current = null;
         setSigningIn(false);
         if (isServer) void client.invalidateQueries({ queryKey: ["status"] });
       }
@@ -134,7 +135,7 @@ export function useLoginSession() {
       }
       return;
     }
-    deviceLoginServiceRef.current = null;
+    deviceLoginRef.current = null;
     void api.cancelLogin().catch((error: unknown) => notifyAppError(error, { client, locale }));
   }
 

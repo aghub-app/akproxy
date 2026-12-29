@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { localizeErrorMessage, resolveDark, resolveLocale, translate } from "./i18n.ts";
+import { localizeErrorMessage, planLabel, resolveDark, resolveLocale, translate, translatedLabel, translator } from "./i18n.ts";
 
 test("language and theme choices follow the system with Chinese fallback", () => {
   assert.equal(resolveLocale("system", "en-US"), "en");
@@ -26,4 +26,17 @@ test("Meta sign-in and quota errors are translated without losing the cause", ()
   assert.equal(localizeErrorMessage("这个账号没有可用的 Meta 授权令牌", "en"), "This account has no usable Meta authorization token");
   assert.equal(localizeErrorMessage("获取 Meta 验证码失败: 接口返回 503", "en"), "Failed to get Meta verification code: API returned 503");
   assert.equal(localizeErrorMessage("Meta 额度暂时读不到: 请求失败: dial tcp: i/o timeout", "en"), "Meta quota is unavailable right now: Request failed: dial tcp: i/o timeout");
+});
+
+test("startup copy, plan names and unknown wire identifiers respect their language boundary", () => {
+  const t = translator("en");
+  assert.equal(t("无法读取运行模式"), "Could not determine the runtime mode");
+  assert.equal(t("重试"), "Retry");
+  assert.equal(planLabel("免费版", t), "Free");
+  assert.equal(planLabel("免费版", translator("zh-CN")), "免费版");
+  assert.equal(planLabel("国际站", t), "国际站");
+  assert.equal(translatedLabel({ kimi: "中文站" }, "kimi", t), "China");
+  assert.equal(translatedLabel({}, "未知站点", t), "未知站点");
+  assert.equal(translatedLabel({}, "constructor", t), "constructor");
+  assert.equal(localizeErrorMessage("toString", "en"), "toString");
 });

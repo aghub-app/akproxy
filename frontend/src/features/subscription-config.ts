@@ -1,25 +1,26 @@
+import type { TranslationKey } from "@/lib/i18n";
 import type { KeySubscription, SubscriptionID } from "@/lib/providers";
 import { subscriptionDescriptors } from "../lib/subscriptions.generated.ts";
 
 export const sessionLimitProviders = new Set<string>();
-export const deviceLoginConfig = new Map<SubscriptionID, { event: string; title: string }>();
-export const siteLabels: Record<string, string> = { kimi: "中文站", "kimi-ai": "国际站" };
+export const deviceLoginEvents = new Map<SubscriptionID, string>();
+export const siteLabels: Record<string, TranslationKey> = { kimi: "中文站", "kimi-ai": "国际站" };
 
 for (const service of subscriptionDescriptors) {
   if (service.supportsUsage && service.authKind !== "api-key") {
     for (const provider of service.providerAliases) sessionLimitProviders.add(provider);
   }
   if (service.authKind === "device") {
-    deviceLoginConfig.set(service.id, { event: service.deviceEvent, title: `授权 ${service.name} 账号` });
+    deviceLoginEvents.set(service.id, service.deviceEvent);
   }
 }
 
 type CatalogGuide = {
-  title: string;
-  consoleLabel: string;
+  title: TranslationKey;
+  consoleLabel: TranslationKey;
   consoleURL: string;
   keyPlaceholder: string;
-  steps: string[];
+  steps: TranslationKey[];
 };
 
 export const catalogGuides: Record<KeySubscription, CatalogGuide> = {

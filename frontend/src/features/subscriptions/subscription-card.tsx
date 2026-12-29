@@ -2,6 +2,7 @@ import { useDirectory } from "@/app/directory";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { defaultUsageOptions, UsageBars } from "@/features/usage";
+import { planLabel } from "@/lib/i18n";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
 import { cn } from "@/lib/utils";
 import { usePresentation } from "@/presentation";
@@ -29,7 +30,7 @@ export function SubscriptionCard({ item, hidden, loginActive, refresh, onOpen, o
     : maskAccountLabel(sourceKeyLabel(item.source.keyMask, livestream), livestream);
   const metaParts = [
     item.service.label,
-    plan ? t(plan) : "",
+    plan ? planLabel(plan, t) : "",
     item.kind === "key"
       ? (item.source.modelCount === 1 ? t("1 个模型") : t("{count} 个模型", { count: item.source.modelCount }))
       : "",

@@ -4,10 +4,10 @@ import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/prog
 import { Skeleton } from "@/components/ui/skeleton";
 import { windowPace } from "@/features/usage-pace";
 import type { AccountUsage, AppPrefs, UsageWindow } from "@/lib/desktop";
-import { translate, type Locale } from "@/lib/i18n";
+import { translate, translatedLabel, type Locale, type TranslationKey } from "@/lib/i18n";
 import { usePresentation } from "@/presentation";
 
-export const windowLabel: Record<UsageWindow["kind"], string> = {
+export const windowLabel: Record<UsageWindow["kind"], TranslationKey> = {
   "5h": "5 小时",
   daily: "每日",
   weekly: "每周",
@@ -119,7 +119,7 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
           ? window.durationSeconds % 3600 === 0
             ? t("{count} 小时滚动窗口", { count: window.durationSeconds / 3600 })
             : t("{count} 分钟滚动窗口", { count: Math.round(window.durationSeconds / 60) })
-          : t(windowLabel[window.kind] ?? window.kind);
+          : translatedLabel(windowLabel, window.kind, t);
         return (
           <div className="flex flex-col gap-2" key={window.kind}>
             <div className="flex items-baseline justify-between gap-2">

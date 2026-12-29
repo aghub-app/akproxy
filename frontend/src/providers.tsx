@@ -8,7 +8,7 @@ import { api, type Status } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
 import { playInteractionSound } from "@/lib/ui-sounds";
 import { Events } from "@wailsio/runtime";
-import { PresentationProvider } from "@/presentation";
+import { PresentationProvider, usePresentation } from "@/presentation";
 
 export function Providers({ children }: { children: ReactNode }) {
   const [client] = useState(() => {
@@ -107,7 +107,8 @@ export function Providers({ children }: { children: ReactNode }) {
 }
 
 function RuntimeGate({ children }: { children: ReactNode }) {
+  const { t } = usePresentation();
   const build = useQuery({ queryKey: ["build-info"], queryFn: api.buildInfo, staleTime: Infinity });
-  if (!build.data && build.isError) return <ReadStatus retry={() => void build.refetch()}>无法读取运行模式</ReadStatus>;
+  if (!build.data && build.isError) return <ReadStatus retry={() => void build.refetch()}>{t("无法读取运行模式")}</ReadStatus>;
   return build.data ? children : null;
 }

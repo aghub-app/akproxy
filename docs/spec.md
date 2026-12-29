@@ -23,6 +23,8 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 
 ## Observable contracts
 
+- 应用自有界面文案在简体中文和英语下均有对应文本，包括启动失败、重试和辅助技术标签。两种语言的命名占位符集合一致。服务名、厂商原始套餐名和外部诊断不随界面语言改写。
+
 ### 自部署
 
 - 构建信息的 mode 为 `desktop` 或 `server`。下文的本机窗口、托盘、CLI 安装、Agent 检测、桌面登录与更新约定仅适用于桌面；Server 的「接入」首次默认 API，终端只作命令参考，「关于」显示 Server 和版本，外链在用户浏览器新标签页打开。通用偏好和代理数据规则共用。

@@ -3,15 +3,16 @@ import { useQuery } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { api } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
-import { resolveDark, resolveLocale, setActiveLocale, translate, type Locale } from "@/lib/i18n";
+import { currentLocale, resolveDark, resolveLocale, setActiveLocale, translator, type Locale, type TranslateFn } from "@/lib/i18n";
 import { setUiSoundsEnabled } from "@/lib/ui-sounds";
 
 type Presentation = {
   locale: Locale;
-  t: (source: string, values?: Record<string, string | number>) => string;
+  t: TranslateFn;
 };
 
-const PresentationContext = createContext<Presentation>({ locale: "zh-CN", t: (source) => source });
+const startupLocale = currentLocale();
+const PresentationContext = createContext<Presentation>({ locale: startupLocale, t: translator(startupLocale) });
 
 export function PresentationProvider({ children }: { children: ReactNode }) {
   const prefs = useQuery({ queryKey: ["update-prefs"], queryFn: api.updatePrefStatus });
@@ -64,7 +65,7 @@ export function PresentationProvider({ children }: { children: ReactNode }) {
   }, [prefs.data]);
 
   return (
-    <PresentationContext.Provider value={{ locale, t: (source, values) => translate(source, locale, values) }}>
+    <PresentationContext.Provider value={{ locale, t: translator(locale) }}>
       {children}
     </PresentationContext.Provider>
   );

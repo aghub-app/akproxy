@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { fixActionLabel, notifyAppError, runErrorFix } from "@/lib/error-toast";
 import { type AppErrorPayload, formatAppError } from "@/lib/errors";
+import type { TranslationKey } from "@/lib/i18n";
 import { openExternalURL } from "@/lib/runtime";
 import { useUIMotion } from "@/lib/ui-motion";
 import { downloadPercent, releaseTagURL, type UpdateAction, type updatePrompt, versionTransition } from "@/lib/update-prompt";
@@ -16,7 +17,7 @@ function DownloadProgress() {
   const { t } = usePresentation();
   const { transition } = useUIMotion(0.15);
   const [percent, setPercent] = useState<number | null>(null);
-  const [stage, setStage] = useState("正在下载");
+  const [stage, setStage] = useState<TranslationKey>("正在下载");
   useEffect(() => {
     const progress = Events.On("wails:updater:download-progress", ({ data }) => {
       const notice = (Array.isArray(data) ? data[0] : data) as { written?: number; total?: number };

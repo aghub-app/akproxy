@@ -20,6 +20,7 @@ import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { ReadStatus } from "@/components/page";
 import { SourceIcon } from "@/features/source-icon";
 import { api, errorText, type APISource, type ProviderTemplate } from "@/lib/desktop";
+import type { TranslationKey } from "@/lib/i18n";
 import { notifyAppError } from "@/lib/error-toast";
 import { usePresentation } from "@/presentation";
 
@@ -37,7 +38,7 @@ const relayTemplateIds = new Set([
   "huggingface", "helicone", "requesty", "302ai", "aihubmix", "zenmux", "abacus",
 ]);
 
-function groupTemplates(items: ProviderTemplate[]): { label: string; items: ProviderTemplate[] }[] {
+function groupTemplates(items: ProviderTemplate[]) {
   const vendors: ProviderTemplate[] = [];
   const relays: ProviderTemplate[] = [];
   const others: ProviderTemplate[] = [];
@@ -46,11 +47,12 @@ function groupTemplates(items: ProviderTemplate[]): { label: string; items: Prov
     else if (relayTemplateIds.has(item.id)) relays.push(item);
     else others.push(item);
   }
-  return [
+  const groups: { label: TranslationKey; items: ProviderTemplate[] }[] = [
     { label: "官方厂商", items: vendors },
     { label: "聚合与中转", items: relays },
     { label: "其他提供商", items: others },
-  ].filter((group) => group.items.length > 0);
+  ];
+  return groups.filter((group) => group.items.length > 0);
 }
 
 function displayHost(rawURL: string): string {
@@ -211,7 +213,7 @@ export function useTemplatePicker(
     meta: { suppressErrorToast: true },
     mutationFn: async () => {
       if (!selectedTemplate) {
-        throw new Error("未选择提供商模板");
+        throw new Error(t("未选择提供商模板"));
       }
       return api.addTemplateSource(selectedTemplate.id, templateAPIKey);
     },

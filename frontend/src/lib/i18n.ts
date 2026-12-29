@@ -14,7 +14,14 @@ export function resolveDark(choice: string, systemDark: boolean): boolean {
   return choice === "dark" || (choice !== "light" && systemDark);
 }
 
-const english: Record<string, string> = {
+export const english = {
+  "无法读取运行模式": "Could not determine the runtime mode",
+  "找不到根节点": "Could not find the app root element",
+  "正在加载": "Loading",
+  "不支持此链接": "Unsupported link",
+  "API Key": "API Key",
+  "Chat": "Chat",
+  "PDF": "PDF",
   "请粘贴本次授权完成后的完整本机跳转地址": "Paste the full localhost redirect URL from this sign-in.",
   "本次授权链接已超时失效。": "This sign-in link has expired.",
   "授权 {name} 账号": "Authorize {name}",
@@ -136,8 +143,6 @@ const english: Record<string, string> = {
   "复制": "Copy",
   "删除": "Delete",
   "至少保留一把客户端密钥": "Keep at least one client key",
-  "授权 Meta 账号": "Authorize Meta account",
-  "授权 GitHub Copilot 账号": "Authorize GitHub Copilot account",
   "正在复制验证码…": "Copying verification code…",
   "验证码已复制": "Verification code copied",
   "验证码已复制。打开浏览器后，如需输入验证码，可直接粘贴。": "Code copied. Open the browser and paste it if asked.",
@@ -221,24 +226,13 @@ const english: Record<string, string> = {
   "正在读取关于信息…": "Loading About…",
   "不可用": "Unavailable",
   "akproxy 图标": "akproxy icon",
-  "发现新版本 v{version}，查看详情": "Version v{version} is available. View details",
   "检查完成": "Check complete",
   "检查失败": "Check failed",
   "发现新版本": "New version available",
-  "上次检查 {time}": "Last checked {time}",
   "检查更新": "Check for updates",
   "自动更新": "Automatic updates",
-  "自动检查发现新版本后直接下载，下载完成再询问是否重启。关闭时只提示，不下载。": "Download new versions after automatic checks, then ask before restarting. When off, only notify.",
-  "自动检查更新": "Check for updates automatically",
-  "启动时检查一次，并按下面的间隔持续检查。关闭后只能手动检查。": "Check at startup and at the interval below. When off, check manually.",
-  "每 1 小时": "Every hour",
-  "每 6 小时": "Every 6 hours",
-  "每 24 小时": "Every 24 hours",
-  "每 7 天": "Every 7 days",
   "自定义": "Custom",
   "检查间隔": "Check interval",
-  "填写 1 到 720 之间的小时数。": "Enter between 1 and 720 hours.",
-  "自动检查发现新版本的节奏，改动立即生效。": "How often to check for new versions. Changes take effect immediately.",
   "问题反馈": "Report an issue",
   "源代码": "Source code",
   "已是最新版本": "Up to date",
@@ -248,18 +242,14 @@ const english: Record<string, string> = {
   "预览版 (RC)": "Preview (RC)",
   "预览版可提前试用新功能，也会收到正式版更新。": "Preview includes release candidates and stable updates.",
   "发现新版本 v{version}": "Version v{version} is available",
-  "下载后可选择重启时间": "Download now and restart when you’re ready.",
   "新版本 v{version} 已就绪": "Version v{version} is ready",
   "重启时代理会暂时停止": "Proxy stops on restart",
-  "重启即可完成更新，代理将停止运行": "Restart to update. The proxy will stop.",
   "重启以更新到 v{version}": "Restart to update to v{version}",
   "重启更新": "Restart & update",
   "下载": "Download",
   "下载 v{version}": "Download v{version}",
   "正在更新": "Updating",
   "更新日志": "Release notes",
-  "查看更新说明": "Release notes",
-  "收起更新说明": "Hide notes",
   "更新失败": "Update failed",
   "重启失败": "Restart failed",
   "无法获取更新，请稍后重试": "Couldn’t check for updates. Try again later.",
@@ -588,16 +578,39 @@ const english: Record<string, string> = {
   "详情": "Details",
   "原始错误": "Raw error",
   "复制原始错误": "Copy raw error",
-};
+} as const;
 
-export function translate(source: string, locale: Locale, values?: Record<string, string | number>): string {
-  const template = locale === "en" ? (english[source] ?? source) : source;
+export type TranslationKey = keyof typeof english;
+type Values = Record<string, string | number>;
+export type TranslateFn = (source: TranslationKey, values?: Values) => string;
+
+export function translate(source: TranslationKey, locale: Locale, values?: Values): string {
+  const template = locale === "en" ? english[source] : source;
   return values ? template.replace(/\{(\w+)\}/g, (whole, key: string) => String(values[key] ?? whole)) : template;
 }
 
+export function translator(locale: Locale): TranslateFn {
+  return (source, values) => translate(source, locale, values);
+}
+
+// Unknown wire identifiers stay intact, even when they happen to match other UI copy.
+export function translatedLabel(labels: Record<string, TranslationKey>, id: string, t: TranslateFn): string {
+  return Object.hasOwn(labels, id) ? t(labels[id]) : id;
+}
+
+// Only the free tier is supplied by the app. Provider plan names are opaque.
+export function planLabel(plan: string, t: TranslateFn): string {
+  return plan === "免费版" ? t("免费版") : plan;
+}
+
+function isTranslationKey(text: string): text is TranslationKey {
+  return Object.hasOwn(english, text);
+}
+
+// Compatibility path for unstructured errors. Known AppErrors use codeFormatters.
 export function localizeErrorMessage(message: string, locale: Locale): string {
   if (locale !== "en") return message;
-  if (english[message]) return english[message];
+  if (isTranslationKey(message)) return english[message];
   const modelHTTP = /^读取模型列表失败（HTTP (\d+)）$/.exec(message);
   if (modelHTTP) return `Model list request failed (HTTP ${modelHTTP[1]})`;
   const quotaHTTP = /^额度接口返回 (\d+)$/.exec(message);
@@ -611,12 +624,16 @@ export function localizeErrorMessage(message: string, locale: Locale): string {
   const separator = message.indexOf(": ");
   if (separator > 0) {
     const prefix = message.slice(0, separator);
-    if (english[prefix]) return `${english[prefix]}: ${localizeErrorMessage(message.slice(separator + 2), locale)}`;
+    if (isTranslationKey(prefix)) return `${english[prefix]}: ${localizeErrorMessage(message.slice(separator + 2), locale)}`;
   }
   return message;
 }
 
-let activeLocale: Locale = systemLocale(typeof navigator === "undefined" ? "zh-CN" : navigator.language);
+// index.html resolves the saved paint hint before the runtime mode is known.
+let activeLocale: Locale = resolveLocale(
+  typeof document === "undefined" ? "system" : document.documentElement.lang,
+  typeof navigator === "undefined" ? "zh-CN" : navigator.language,
+);
 
 export function setActiveLocale(locale: Locale) {
   activeLocale = locale;

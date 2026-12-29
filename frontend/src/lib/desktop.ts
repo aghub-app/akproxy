@@ -4,7 +4,7 @@ import type {
   AppPrefs, ClientKeyEntry, ProviderTemplate, ServiceSettings as WireServiceSettings,
   Status as WireStatus, SubscriptionUsageEntry,
 } from "../../bindings/akproxy/internal/desktop/models";
-import { currentLocale, type Locale } from "@/lib/i18n";
+import { currentLocale, translate, type Locale } from "@/lib/i18n";
 import { formatAppError, type AppErrorPayload } from "@/lib/errors";
 import { normalizeService } from "./service-settings";
 import { groupSources } from "./navigation";
@@ -27,16 +27,6 @@ export type Status = Omit<WireStatus, "action"> & {
   action: "start" | "stop" | "restart";
 };
 
-export function rawErrorText(error: unknown): string {
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
-  if (typeof error === "string" && error) {
-    return error;
-  }
-  return "操作失败";
-}
-
 export function errorText(error: unknown, locale: Locale = currentLocale()): string {
   return formatAppError(error, locale).title;
 }
@@ -47,7 +37,7 @@ export const api = {
   status: async (): Promise<Status> => {
     const status = await app.Status();
     if (status.action !== "start" && status.action !== "stop" && status.action !== "restart") {
-      throw new Error("服务返回了未知的控制动作");
+      throw new Error(translate("服务返回了未知的控制动作", currentLocale()));
     }
     return { ...status, action: status.action };
   },
@@ -62,7 +52,7 @@ export const api = {
   cancelLogin: () => app.CancelLogin(),
   subscriptionAccounts: async () => {
     const groups = await app.SubscriptionAccounts();
-    if (!groups) throw new Error("读取账号失败");
+    if (!groups) throw new Error(translate("读取账号失败", currentLocale()));
     return groups;
   },
   subscriptionAccountDetail: (page: string, id: string) => app.SubscriptionAccountDetail(page, id),
@@ -75,7 +65,7 @@ export const api = {
   deleteAccount: (id: string) => app.DeleteAccount(id),
   apiSources: async () => {
     const rows = await app.APISources("all");
-    if (!rows) throw new Error("读取 API 上游列表失败");
+    if (!rows) throw new Error(translate("读取 API 上游列表失败", currentLocale()));
     return groupSources(rows);
   },
   apiSourceDetail: (id: string) => app.APISourceDetail(id),

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { catalogGuides, deviceLoginConfig, sessionLimitProviders, siteLabels } from "../features/subscription-config.ts";
+import { catalogGuides, deviceLoginEvents, sessionLimitProviders, siteLabels } from "../features/subscription-config.ts";
+import { translate } from "./i18n.ts";
 import { subscriptionDescriptors } from "./subscriptions.generated.ts";
 
 test("subscription picker keeps display order and login sites", () => {
@@ -19,10 +20,15 @@ test("subscription picker keeps display order and login sites", () => {
 });
 
 test("device prompts and key guides match the public descriptor", () => {
-  assert.deepEqual([...deviceLoginConfig], [
-    ["meta", { event: "login:meta-code", title: "授权 Meta 账号" }],
-    ["copilot", { event: "login:copilot-code", title: "授权 GitHub Copilot 账号" }],
+  assert.deepEqual([...deviceLoginEvents], [
+    ["meta", "login:meta-code"],
+    ["copilot", "login:copilot-code"],
   ]);
+  for (const { id, name } of subscriptionDescriptors.filter(({ authKind }) => authKind === "device")) {
+    assert.ok(deviceLoginEvents.has(id));
+    assert.equal(translate("授权 {name} 账号", "en", { name }), `Authorize ${name}`);
+    assert.equal(translate("授权 {name} 账号", "zh-CN", { name }), `授权 ${name} 账号`);
+  }
   const plans = subscriptionDescriptors.filter(({ authKind }) => authKind === "api-key");
   assert.deepEqual(Object.keys(catalogGuides), plans.map(({ id }) => id));
 });

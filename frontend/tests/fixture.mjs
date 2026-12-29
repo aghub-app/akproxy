@@ -7,6 +7,7 @@ const dense = ["dense", "private", "all"].includes(mode);
 const names = ["codex", "grok", "claude", "gemini", "kimi", "devin", "meta", "copilot"];
 function count(name) {
   if (server) return name === "claude" ? 1 : 0;
+  if (mode === "device") return name === "meta" ? 1 : 0;
   if (empty) return 0;
   if (mode === "all") return 1;
   if (name === "codex") return dense ? 12 : 1;
@@ -14,7 +15,7 @@ function count(name) {
 }
 const groups = Object.fromEntries(names.map(name => [name,
   Array.from({length: count(name)}, (_, i) => ({
-    id: name + i, provider: name, needsReauthorization: server || (dense && i === 1),
+    id: name + i, provider: name, needsReauthorization: server || mode === "device" || (dense && i === 1),
     label: (dense && !i ? "design-platform-international-preview-team" : "studio" + (i || "")) + "@example.test",
   })),
 ]));
@@ -97,7 +98,10 @@ export const SaveUpdatePrefs = async next => {
   dispatchEvent(new CustomEvent("updates:prefs"));
   return UpdatePrefStatus();
 };
-export const BuildInfo = async () => ({version: "1.0.0", revision: "", mode: server ? "server" : "desktop"});
+export const BuildInfo = async () => {
+  if (mode === "runtime-error" && !window.retry) throw Error("Offline");
+  return {version: "1.0.0", revision: "", mode: server ? "server" : "desktop"};
+};
 export const CLIStatus = async () => ({enabled: true, error: ""});
 export const SetPresentation = async () => {};
 export const ServiceSettings = async () => ({
@@ -112,12 +116,23 @@ export const Events = {On(name, fn) {
 export const Clipboard = {SetText: async value => { window.fixtureCopy = value; }};
 
 function blocked() { throw Error("Unexpected side effect in visual test"); }
+export function Login(site) {
+  if (mode !== "device" || !["meta", "copilot"].includes(site)) blocked();
+  dispatchEvent(new CustomEvent("login:" + site + "-code", {
+    detail: { code: "demo-1234", url: "https://example.test/device" },
+  }));
+  return new Promise(() => {}); // Keep the device prompt open until the test navigates away.
+}
+export function ReauthorizeAccount(id) {
+  if (id !== "meta0") blocked();
+  return Login("meta");
+}
 export const Browser = {OpenURL: blocked};
 export {
   blocked as AddCatalogSource, blocked as AddCustomSource, blocked as AddTemplateSource,
   blocked as CancelLogin, blocked as CheckUpdates,
   blocked as DeleteAPISource, blocked as DeleteAccount, blocked as DownloadPendingUpdate,
-  blocked as Login, blocked as ReauthorizeAccount, blocked as RefreshAPISource,
+  blocked as RefreshAPISource,
   blocked as Restart, blocked as SaveService,
   blocked as Start, blocked as Stop,
 };
