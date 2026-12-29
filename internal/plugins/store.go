@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -37,6 +38,9 @@ type entry struct {
 	Off, Removed, Auto, Pinned bool
 	Credentials                map[string]json.RawMessage
 	Models                     map[string][]string
+	RemovedDigest              []byte `json:",omitempty"`
+	// Only in-flight calls need this guard. No calls survive a restart.
+	logins map[string]uint64
 }
 type state struct {
 	Version int
@@ -222,13 +226,13 @@ func (s *Service) publish() {
 				if held && pref != name && (pref == old.Package || old.v.Meta.Community && !e.Meta.Community && !st.Local) {
 					continue
 				}
-				p := Provider{ProviderInfo: a, Package: name, v: v, s: s, credential: e.Credentials[id]}
+				p := Provider{ProviderInfo: a, Package: name, v: v, s: s, credential: e.Credentials[id], login: e.logins[id]}
 				if p.OAuth && p.Refresh && cred.Expires > 0 {
 					p.due = max(1, cred.Expires-a.RefreshLead)
 				}
 				if old := s.current.Load(); old != nil {
 					prev := old.providers[id]
-					if prev.v == v && bytes.Equal(prev.credential, p.credential) {
+					if prev.v == v && prev.login == p.login && bytes.Equal(prev.credential, p.credential) {
 						p.renewal = prev.renewal
 					}
 				}
@@ -361,7 +365,11 @@ func (s *Service) install(ctx context.Context, f files, src string, g Grant, pin
 		action = "update"
 	}
 	return s.change(ctx, p.Name, action, func(d *state, e *entry) error {
-		if e.Off && !e.Removed && !maps.Equal(e.Files, f) {
+		sameCode := maps.Equal(e.Files, f)
+		if e.Removed && len(e.Models) > 0 {
+			sameCode = bytes.Equal(e.RemovedDigest, packageDigest(f))
+		}
+		if e.Off && !e.Removed && !sameCode {
 			return Conflict
 		}
 		if previous != nil && (e.Off || e.Pinned || !e.Auto || e.Meta.Version != previous.Meta.Version || !slices.Equal(e.Hosts, previous.Hosts)) {
@@ -370,6 +378,10 @@ func (s *Service) install(ctx context.Context, f files, src string, g Grant, pin
 		if e.Source != "" && e.Source != src {
 			return Conflict
 		}
+		if !sameCode || !slices.Equal(e.Hosts, g.Hosts) {
+			e.Models = nil
+		}
+		e.RemovedDigest = nil
 		e.Meta = meta
 		e.Files = f
 		e.Source = src
@@ -387,10 +399,30 @@ func (s *Service) Configure(ctx context.Context, name string, options map[string
 	if err != nil || len(b) > 1<<20 {
 		return Invalid
 	}
-	return s.change(ctx, name, "configure", func(_ *state, e *entry) error { e.Options = b; return nil })
+	return s.change(ctx, name, "configure", func(_ *state, e *entry) error {
+		if !bytes.Equal(e.Options, b) {
+			e.Models = nil
+			e.Options = b
+		}
+		return nil
+	})
+}
+
+// Only retain the digest of removed code. It lets an identical reinstall
+// recover its discovery cache without trusting a reused version label.
+func packageDigest(f files) []byte {
+	sum := sha256.Sum256([]byte(encode(f)))
+	return sum[:]
 }
 func (s *Service) Remove(ctx context.Context, name string) error {
-	return s.change(ctx, name, "remove", func(_ *state, e *entry) error { e.Removed = true; e.Files = nil; return nil })
+	return s.change(ctx, name, "remove", func(_ *state, e *entry) error {
+		if len(e.Models) > 0 {
+			e.RemovedDigest = packageDigest(e.Files)
+		}
+		e.Removed = true
+		e.Files = nil
+		return nil
+	})
 }
 func (s *Service) Move(ctx context.Context, name string, to int) error {
 	return s.change(ctx, name, "order", func(d *state, e *entry) error {

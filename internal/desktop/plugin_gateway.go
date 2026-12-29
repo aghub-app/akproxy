@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 
 	"akproxy/internal/plugins"
@@ -14,6 +16,49 @@ import (
 )
 
 var protocols = map[string]string{"/v1/chat/completions": "chat", "/v1/responses": "responses", "/v1/messages": "anthropic"}
+
+// Client identity is a compatibility hint, never an authorization decision.
+// Only known product names cross the boundary, never arbitrary UA text or
+// client-supplied forwarding chains.
+func pluginCaller(ua string) *plugins.Caller {
+	product, _, _ := strings.Cut(strings.TrimSpace(ua), " ")
+	product = strings.ToLower(product)
+	product = strings.TrimPrefix(product, "@agentclientprotocol/")
+	name, _, _ := strings.Cut(product, "/")
+	c := &plugins.Caller{Via: []string{}}
+	switch name {
+	case "codex_cli_rs", "codex", "codex-cli", "codex_vscode", "codex_desktop", "acp-extension-codex", "codex-acp":
+		c.Agent, c.Name = "codex", "Codex"
+	case "claude-cli", "claude-code":
+		c.Agent, c.Name = "claude", "Claude Code"
+	case "opencode", "opencode-cli":
+		c.Agent, c.Name = "opencode", "OpenCode"
+	case "pi", "pi-coding-agent":
+		c.Agent, c.Name = "pi", "Pi"
+	case "cursor", "cursor-cli":
+		c.Agent, c.Name = "cursor-local", "Cursor"
+	default:
+		return nil
+	}
+	return c
+}
+
+var sessionToken = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
+func pluginSession(h http.Header, principal string) string {
+	auth := strings.Fields(h.Get("Authorization"))
+	for _, name := range []string{
+		"X-Magpie-Session", "X-Opencode-Session", "X-Session-Affinity", "X-Session-Id",
+		"Session_id", "Session-Id", "X-Claude-Code-Session-Id", "X-Conversation-Id",
+		"X-Deepseek-Harness-Session-Id", "Agent-Session-Id", "X-Mavis-Session-Id",
+	} {
+		id := strings.TrimSpace(h.Get(name))
+		if sessionToken.MatchString(id) && id != principal && id != h.Get("X-Api-Key") && id != h.Get("X-Goog-Api-Key") && !slices.Contains(auth, id) {
+			return id
+		}
+	}
+	return ""
+}
 
 func (r *pluginRoutes) middleware(g *gin.Context) {
 	if r.backend == nil || g.Request.Method != "POST" {
@@ -33,11 +78,15 @@ func (r *pluginRoutes) middleware(g *gin.Context) {
 	ctx := g.Request.Context()
 	// CPA installs router authentication after extra middleware. Validate with
 	// its live manager before exposing even the model or parsing the body.
-	if result, err := r.access.Authenticate(ctx, g.Request); err != nil || result == nil {
+	result, authErr := r.access.Authenticate(ctx, g.Request)
+	if authErr != nil || result == nil {
 		g.Next()
 		return
 	}
-	p := &pluginRequest{snap: snap}
+	p := &pluginRequest{snap: snap, info: plugins.RequestInfo{
+		Caller:    pluginCaller(g.Request.UserAgent()),
+		SessionID: pluginSession(g.Request.Header, result.Principal),
+	}}
 	g.Set(requestKey, p)
 	if !snap.HasGateways() {
 		g.Next()
@@ -54,7 +103,11 @@ func (r *pluginRoutes) middleware(g *gin.Context) {
 		Stream bool
 	}
 	if json.Unmarshal(body, &req) == nil {
-		p.run = snap.Begin(map[string]any{"protocol": protocol, "model": req.Model, "stream": req.Stream, "path": g.Request.URL.Path})
+		info := map[string]any{"protocol": protocol, "model": req.Model, "stream": req.Stream, "path": g.Request.URL.Path}
+		if caller := p.info.Caller; caller != nil {
+			info["agent"], info["caller"] = caller.Agent, caller
+		}
+		p.run = snap.Begin(info)
 		defer p.run.Close()
 		out := p.run.Request(ctx, body)
 		if j := out.Reject; j != nil {

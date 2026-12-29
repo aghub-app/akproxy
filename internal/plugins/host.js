@@ -32,6 +32,25 @@
     credential = {...info, type:info.refresh || info.access ? "oauth" : "api"}
     changed = credential
   }
+  function finishLogin(result, method, inputs, key) {
+    if (!result || result.provider && result.provider !== provider.id) throw Error()
+    const directOAuth = method.type === "oauth" && !result.type && (result.access || result.refresh)
+    if (result.type !== "success" && !directOAuth) throw Error()
+    const {type, provider: owner, ...fields} = result
+    if (fields.refresh || fields.access) { save(fields); return }
+    const apiKey = fields.key ?? key
+    if (!apiKey) throw Error()
+    // Without authorize, named prompts are the only way to pass additional
+    // login parameters. With authorize, the plugin owns typed answers.
+    const answers = Object.create(null)
+    for (const q of method.prompts ?? []) {
+      if (method.authorize && q.type !== "select") continue
+      if (inputs && Object.hasOwn(inputs, q.key) && inputs[q.key] !== key && inputs[q.key] !== apiKey)
+        answers[q.key] = inputs[q.key]
+    }
+    const metadata = {...answers, ...fields.metadata}
+    save(Object.keys(metadata).length ? {key:apiKey, metadata} : {key:apiKey})
+  }
   const client = {
     auth:{set:async ({path,body}) => {
       if (!provider || path?.id !== provider.id) throw Error()
@@ -57,7 +76,7 @@
       if (!h?.auth?.provider) continue
       await h.config?.(cfg)
       const id=h.auth.provider
-      providers.set(id,{id, auth:h.auth, hook:h.provider, config:cfg.provider[id] ?? {}})
+      providers.set(id,{id, auth:h.auth, hook:h.provider, headers:h["chat.headers"], config:cfg.provider[id] ?? {}})
     }
     if (!providers.size && !(a.companion && fns.length)) throw Error()
     provider = providers.get(a.provider)
@@ -87,6 +106,27 @@
     if (k==="onAccount") return {skip:value.skip===true}
     return {data:value}
   }
+  async function chatHeaders(a, info, options, headers) {
+    const fn = provider.headers
+    if (typeof fn !== "function") return
+    const modelID = a.data.model, providerID = provider.id
+    const configured = info.models[modelID]
+    const model = {...configured, id:modelID, providerID, name:configured?.name ?? modelID,
+      api:{id:configured?.id ?? modelID, npm:configured?.provider?.npm ?? info.npm ?? "@ai-sdk/openai-compatible",
+        url:configured?.provider?.api ?? info.api ?? ""}}
+    info = {...info, models:{...info.models, [modelID]:model}}
+    const sessionID = a.info?.sessionID ?? ""
+    const input = {
+      agent:"build", sessionID, model,
+      ...(a.info?.caller ? {caller:a.info.caller} : {}),
+      provider:{source:"custom", info, options},
+      message:{id:"", sessionID, role:"user", agent:"build", time:{created:Date.now()}, model:{providerID,modelID}}
+    }
+    const out = {headers:{}}
+    // A failed optional hook must not expose its JS exception to the client.
+    try { await fn(input, out) } catch {}
+    for (const [name,value] of Object.entries(out.headers)) headers.set(name,String(value))
+  }
   async function run(a) {
     if (a.op==="init") return initialize(a)
     if (a.op==="hook") return hook(a)
@@ -96,20 +136,17 @@
     switch(a.op) {
       case "login": {
         const m=auth.methods[a.method]
-        if (m.type==="api" && !m.authorize) { save({key:a.key});return {} }
-        const r=await m.authorize(m.type==="oauth"&&!m.prompts?.length?undefined:a.inputs??{},{signal})
+        const r=m.type==="api" && !m.authorize ? {type:"success"} :
+          await m.authorize(m.type==="oauth"&&!m.prompts?.length?undefined:a.inputs??{},{signal})
         if (r.callback) {
-          login=r.callback
+          login=async code=>finishLogin(await r.callback(code),m,a.inputs,a.key)
           return {url:r.url,method:r.method,instructions:r.instructions}
         }
-        if (r.type==="failed" || r.provider && r.provider!==id) throw Error()
-        save({...r,key:r.key??(r.refresh?undefined:a.key)})
+        finishLogin(r,m,a.inputs,a.key)
         return {}
       }
       case "callback": {
-        const r=await login(a.code)
-        if(r.type==="failed" || r.provider && r.provider!==id) throw Error()
-        save(r)
+        await login(a.code)
         return {}
       }
       case "models": {
@@ -128,6 +165,7 @@
         const headers=new Headers({...info.options.headers,...o.headers,"content-type":"application/json"})
         const key=o.apiKey??credential?.key
         if(key&&!headers.has("authorization")) headers.set("authorization","Bearer "+key)
+        await chatHeaders(a,info,o,headers)
         const base=o.baseURL??info.options.baseURL??info.api
         const r=await (o.fetch??fetch)(base.replace(/\/$/,"")+"/chat/completions",
           {method:"POST",headers,body:JSON.stringify(a.data),signal})
