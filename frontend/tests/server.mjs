@@ -6,7 +6,8 @@ export async function checkServer(page) {
   const button = name => page.getByRole("button", {name, exact: true});
   const dialog = page.getByRole("dialog").last();
   const input = page.locator("#callback-address");
-  const base = "http://desktop.test/index.html?mode=server#/";
+  const server = "http://desktop.test/index.html?mode=server";
+  const base = server + "#/";
   const copied = () => page.evaluate(() => window.webCopy);
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {value: undefined});
@@ -23,6 +24,29 @@ export async function checkServer(page) {
   await page.locator(".doc-kv-row").first().getByRole("button").last().click();
   assert.equal(await copied(), "http://desktop.test:8317/v1");
   assert.equal(await page.locator("textarea").count(), 0);
+
+  // A configured public address wins even when the proxy is bound to loopback.
+  const root = "https://api.example.test:8443/relay";
+  const firstRow = page.locator(".doc-kv-row").first();
+  await page.goto(server + "&bound#/");
+  assert.equal(await firstRow.locator(".code-value").innerText(), "http://127.0.0.1:8317/v1");
+  await page.goto(server + `&bound&publicUrl=${encodeURIComponent(root)}#/`);
+  assert.equal(await firstRow.locator(".code-value").innerText(), root + "/v1");
+  await page.goto(server + `&publicUrl=${encodeURIComponent(root)}#/`);
+  assert.equal(await firstRow.locator(".code-value").innerText(), root + "/v1");
+  await firstRow.getByRole("button").last().click();
+  assert.equal(await copied(), root + "/v1");
+  await button("API 文档").click();
+  assert.deepEqual(await page.evaluate(() => window.openArgs), [root + "/docs", "_blank", "noopener,noreferrer"]);
+  for (const name of [".env", "Python", "Node.js", "AI SDK", "xsAI", "LiteLLM", "cURL"]) {
+    await page.getByRole("tab", {name, exact: true}).click();
+    const expected = root + (name === "cURL" ? "/v1/chat/completions" : "/v1");
+    const visible = await page.locator(".doc-code-body code").textContent();
+    assert.ok(visible.includes(expected), name + " display");
+    await page.evaluate(() => { window.webCopy = null; });
+    await page.locator(".doc-bar").getByRole("button").last().click();
+    assert.ok((await copied()).includes(expected), name + " clipboard");
+  }
   await page.goto(base + "settings?tab=about");
   await page.getByText(/Server ·/).waitFor();
   assert.doesNotMatch(await page.locator("body").innerText(), /检查更新|上次检查|更新通道|自动更新/);

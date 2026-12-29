@@ -207,6 +207,7 @@ export enum ErrorCode {
  * HomeSnapshot contains client-facing setup data, never upstream secrets.
  */
 export interface HomeSnapshot {
+    "publicUrl"?: string;
     "hasCredentials": boolean;
     "clientKeys": string[] | null;
     "clientKeyEntries": ClientKeyEntry[] | null;

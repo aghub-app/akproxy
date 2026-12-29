@@ -8,7 +8,13 @@
 
 单独使用 `CGO_ENABLED=0 go build -mod=readonly -tags server .` 能关闭 CGO，但 Wails 3.2.0 的 Linux WebKit 探测仍经 purego 引用动态加载器。镜像和构建任务使用 `CGO_ENABLED=0` 与 `-tags server,gtk3` 同时排除此探测和 CGO 路径，无需安装 GTK。升级 Wails 后须用 `file` 检查 Linux ELF 并在精简镜像启动验证。构建复用仓库内的 TS 绑定，生成绑定时仍使用默认桌面标签，涵盖桌面和远程登录两种调用。
 
-Linux 静态程序在 Alpine 非 root 账户下运行，HOME 和 XDG_CONFIG_HOME 指向 /data。容器通过 AKPROXY_HOST 初始化代理监听，已有 YAML 优先，避免覆盖用户后来选择的监听范围。Compose 仅将两端口发布到宿主回环。代理监听全部接口时，浏览器接入示例使用管理页主机名和代理实际端口，反代改写端口或域名时按部署地址替换。健康检查只反映管理 HTTP 存活。
+Linux 静态程序在 Alpine 非 root 账户下运行，HOME 和 XDG_CONFIG_HOME 指向 /data。容器通过 AKPROXY_HOST 初始化代理监听，已有 YAML 优先，避免覆盖用户后来选择的监听范围。Compose 仅将两端口发布到宿主回环。健康检查只反映管理 HTTP 存活。
+
+## 代理对外地址
+
+管理页和代理独立部署，浏览器只能得知管理页的域名和端口。默认仅在监听全部接口时用管理页主机名替换回环占位，保留代理的协议和实际端口。独立域名、端口映射、TLS 终止或路径前缀由部署者通过 `AKPROXY_PUBLIC_URL` 声明，不根据管理页 Origin 或转发头推测。
+
+Server 启动时校验一次，将对外根地址单独提供给首页和 OpenAPI 的服务器列表。文档相对当前路径加载 schema，反代负责剥离前缀。对外地址会出现在公开文档中，禁止放入凭据。该值不写入配置，不改变监听、鉴权、OAuth、出站代理或后端模型查询。部署者需自行保证外部路由可达。
 
 ## 信任边界
 

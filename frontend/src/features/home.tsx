@@ -270,7 +270,9 @@ export const HomePage: FC = () => {
   }
 
   let address = data.status.address.replace(/\/$/, "");
-  if (isServer && address && data.status.allInterfaces) {
+  if (isServer && data.publicUrl) {
+    address = data.publicUrl;
+  } else if (isServer && address && data.status.allInterfaces) {
     const proxy = new URL(address);
     proxy.hostname = window.location.hostname;
     address = proxy.origin;
