@@ -337,6 +337,22 @@ const english: Record<string, string> = {
   "GitHub Copilot 验证码已过期": "GitHub Copilot verification code expired",
   "GitHub Copilot 授权已拒绝": "GitHub Copilot authorization was denied",
   "GitHub Copilot 授权失败": "GitHub Copilot authorization failed",
+  "Meta 配置不可用": "Meta configuration is unavailable",
+  "Meta 出站代理无效": "Invalid Meta outbound proxy",
+  "获取 Meta 验证码失败": "Failed to get Meta verification code",
+  "Meta 没有返回有效的验证码或验证链接": "Meta did not return a valid verification code or link",
+  "Meta 返回了无效的验证链接": "Meta returned an invalid verification link",
+  "Meta 验证码已过期": "Meta verification code expired",
+  "Meta 授权已拒绝": "Meta authorization was denied",
+  "Meta 授权失败": "Meta authorization failed",
+  "Meta 没有返回登录令牌": "Meta did not return a sign-in token",
+  "Meta 订阅密钥签发失败": "Failed to issue the Meta subscription key",
+  "Meta 账号没有可用的 Muse 订阅": "This Meta account has no active Muse subscription",
+  "Meta 没有返回可用的订阅密钥": "Meta did not return a usable subscription key",
+  "这个账号没有可用的 Meta 授权令牌": "This account has no usable Meta authorization token",
+  "Meta 额度暂时读不到": "Meta quota is unavailable right now",
+  "请求失败": "Request failed",
+  "接口响应无效": "Invalid API response",
   "界面语言无效": "Invalid interface language",
   "命令行": "Command line",
   "终端命令": "Terminal command",
@@ -548,6 +564,8 @@ export function localizeErrorMessage(message: string, locale: Locale): string {
   if (modelHTTP) return `Model list request failed (HTTP ${modelHTTP[1]})`;
   const quotaHTTP = /^额度接口返回 (\d+)$/.exec(message);
   if (quotaHTTP) return `Quota API returned ${quotaHTTP[1]}`;
+  const apiHTTP = /^接口返回 (\d+)$/.exec(message);
+  if (apiHTTP) return `API returned ${apiHTTP[1]}`;
   const authHTTP = /^API Key 无效或无权限（HTTP (\d+)）$/.exec(message);
   if (authHTTP) return `Invalid API key or insufficient permissions (HTTP ${authHTTP[1]})`;
   const interval = /^间隔要填 1 到 (\d+) 之间的小时数$/.exec(message);
