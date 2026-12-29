@@ -13,7 +13,7 @@
 - **Claude**：创建临时目录（进程退出后清理），写入 `0o600` 的 `settings.json`，包含 `modelPicker`（`replaceBuiltInOptions: true` + 全量 `options`）以及 `env`（`ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_MODEL` 及按模型列表匹配的 Opus/Sonnet/Haiku 别名与子代理回退），同时设置进程环境变量并清掉 `ANTHROPIC_API_KEY`。通过 `--settings <临时文件>`（并在未显式传 `--model` 时附加 `--model <默认模型>`）启动 `claude`，既能在 `/model` 中列出全部代理模型，又能在不改 `~/.claude/settings.json` 的前提下压过用户旧的 `env`。
 - **Codex**：创建临时目录写入符合 Codex catalog schema 的 `catalog.json`（含全量 `models`），退出后清理。通过 `-c model_provider=akproxy`、`model_providers.akproxy.*`、`model_catalog_json="<临时文件>"`（以及未显式传 `-m`/`--model` 时的 `-c model=...`）直接叠加在用户原有 `~/.codex/config.toml` 上，无需复制 `~/.codex`，保留用户既有会话、MCP 与规则；密钥仅经 `AKPROXY_CLI_KEY` 环境变量传递。
 - **OpenCode**：配置仍在本次进程的 `OPENCODE_CONFIG_CONTENT` 环境变量里，provider 用 `@ai-sdk/openai-compatible`，地址带 `/v1`，将全部可用模型写入 `provider.akproxy.models`，`model` 设为 `akproxy/<默认模型>`，不写磁盘文件。
-- **Pi**：本次进程使用临时目录作为 `PI_CODING_AGENT_DIR`，退出后清理。若 `~/.pi/agent` 存在，软链除 `models.json`/`settings.json` 外的已有内容（扩展、主题、会话等）并合并原 `settings.json` 的非模型偏好，再写入包含全量模型的 `models.json` 与指向 `akproxy` 的 `settings.json`。`apiKey` 写成 `$AKPROXY_CLI_KEY`，不修改 `~/.pi`。
+- **Pi**：本次进程使用临时目录作为 `PI_CODING_AGENT_DIR`，退出后清理。若 `~/.pi/agent` 存在，优先软链除 `models.json`/`settings.json` 外的已有内容（扩展、主题、会话等；不支持创建软链的系统改为复制）并合并原 `settings.json` 的非模型偏好，再写入包含全量模型的 `models.json` 与指向 `akproxy` 的 `settings.json`。`apiKey` 写成 `$AKPROXY_CLI_KEY`，不修改 `~/.pi`。
 - 查找顺序：先 `PATH`。Claude 再看 `~/.local/bin` 和 `~/.claude/local`。OpenCode 再看 `~/.opencode/bin`。找不到就失败。
 - `akproxy model` 保留为可选的终端查看/固定默认模型命令，选择界面见 `cli-model-picker.md`。
 

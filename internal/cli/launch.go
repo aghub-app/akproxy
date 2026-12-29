@@ -366,7 +366,12 @@ func inheritPiUserDir(userDir, tempDir string, settings map[string]any) {
 		if name == "models.json" || name == "settings.json" {
 			continue
 		}
-		_ = os.Symlink(filepath.Join(userDir, name), filepath.Join(tempDir, name))
+		src := filepath.Join(userDir, name)
+		dst := filepath.Join(tempDir, name)
+		if err := os.Symlink(src, dst); err != nil {
+			// Windows without Developer Mode cannot create symlinks; copy instead.
+			_ = copyPiEntry(src, dst)
+		}
 	}
 	body, err := os.ReadFile(filepath.Join(userDir, "settings.json"))
 	if err != nil {
@@ -379,6 +384,33 @@ func inheritPiUserDir(userDir, tempDir string, settings map[string]any) {
 	for k, v := range existing {
 		settings[k] = v
 	}
+}
+
+func copyPiEntry(src, dst string) error {
+	info, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		body, err := os.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dst, body, 0o600)
+	}
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := copyPiEntry(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeJSON(path string, value any, errPrefix string) error {
