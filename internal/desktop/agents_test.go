@@ -39,3 +39,56 @@ func TestDetectAgentsInDirs(t *testing.T) {
 		t.Fatalf("detectAgentsInDirs = %v, want %v", got, want)
 	}
 }
+
+func TestExecutableCandidatesWindowsPathExt(t *testing.T) {
+	got := executableCandidates("claude", "windows", ".COM;.EXE;.BAT;.CMD")
+	want := []string{"claude.com", "claude.exe", "claude.bat", "claude.cmd"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("executableCandidates(PATHEXT) = %v, want %v", got, want)
+	}
+
+	fallback := executableCandidates("claude", "windows", "")
+	wantFallback := []string{"claude.exe", "claude.cmd", "claude.bat", "claude.com"}
+	if !slices.Equal(fallback, wantFallback) {
+		t.Fatalf("executableCandidates(empty PATHEXT) = %v, want %v", fallback, wantFallback)
+	}
+
+	explicit := executableCandidates("claude.cmd", "windows", ".EXE;.CMD")
+	if !slices.Equal(explicit, []string{"claude.cmd"}) {
+		t.Fatalf("executableCandidates(explicit ext) = %v", explicit)
+	}
+
+	unix := executableCandidates("claude", "darwin", ".EXE;.CMD")
+	if !slices.Equal(unix, []string{"claude"}) {
+		t.Fatalf("executableCandidates(darwin) = %v", unix)
+	}
+}
+
+func TestFindBinaryFallsBackToUserInstallDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", t.TempDir())
+
+	binDir := filepath.Join(home, ".opencode", "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "akproxy-test-opencode"
+	file := name
+	if runtime.GOOS == "windows" {
+		file += ".cmd"
+	}
+	want := filepath.Join(binDir, file)
+	if err := os.WriteFile(want, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	got, ok := FindBinary(name)
+	if !ok || got != want {
+		t.Fatalf("FindBinary(%q) = (%q, %v), want (%q, true)", name, got, ok, want)
+	}
+	if _, ok := FindBinary("   "); ok {
+		t.Fatal("expected blank binary name to return false")
+	}
+}
