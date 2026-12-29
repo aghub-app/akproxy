@@ -1,0 +1,205 @@
+package plugins
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+)
+
+type Method struct {
+	Type, Label string
+	Prompts     json.RawMessage
+}
+type ProviderInfo struct {
+	ID, Name                 string
+	Models                   []string
+	Methods                  []Method
+	SignedIn, Usage, Refresh bool
+}
+type Provider struct {
+	ProviderInfo
+	Package    string
+	s          *Service
+	v          *instance
+	credential json.RawMessage
+}
+
+func (p Provider) open(ctx context.Context) (*session, error) {
+	s, err := start(ctx, p.v.provider, p.s.client, p.v.Hosts)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.call(ctx, object{"op": "init", "provider": p.ID, "credential": p.credential, "options": p.v.Options}, nil); err != nil {
+		s.close()
+		return nil, err
+	}
+	return s, nil
+}
+func (p Provider) save(ctx context.Context, r *session, models []string) error {
+	if r.changed == nil && models == nil {
+		return nil
+	}
+	return p.s.change(ctx, p.Package, "credentials", func(_ *state, e *entry) error {
+		if p.s.loaded[p.Package] != p.v || !bytes.Equal(p.credential, e.Credentials[p.ID]) {
+			return Conflict
+		}
+		if r.changed != nil {
+			if len(r.changed) > 1<<20 {
+				return Invalid
+			}
+			e.Credentials = maps.Clone(e.Credentials)
+			if e.Credentials == nil {
+				e.Credentials = map[string]json.RawMessage{}
+			}
+			e.Credentials[p.ID] = r.changed
+		}
+		if models != nil {
+			e.Models = maps.Clone(e.Models)
+			if e.Models == nil {
+				e.Models = map[string][]string{}
+			}
+			e.Models[p.ID] = slices.Clone(models)
+		}
+		return nil
+	})
+}
+func (s *Service) Forget(ctx context.Context, name, id string) error {
+	return s.change(ctx, name, "forget", func(_ *state, e *entry) error {
+		e.Credentials = maps.Clone(e.Credentials)
+		delete(e.Credentials, id)
+		e.Models = maps.Clone(e.Models)
+		delete(e.Models, id)
+		return nil
+	})
+}
+
+type Authorization struct{ URL, Method, Instructions string }
+type Complete func(code string) (Authorization, error)
+
+// Login retains an OAuth callback only inside the login's VM. The caller can
+// cancel the context at any point, including while waiting for a code.
+func (p Provider) Login(parent context.Context, method int, key string, inputs map[string]string) (Authorization, Complete, error) {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Minute)
+	r, err := p.open(ctx)
+	if err != nil {
+		cancel()
+		return Authorization{}, nil, err
+	}
+	release := sync.OnceFunc(func() { cancel(); r.close() })
+	var a Authorization
+	err = r.call(ctx, object{"op": "login", "method": method, "key": key, "inputs": inputs}, &a)
+	if err != nil || r.changed != nil {
+		if err == nil {
+			err = p.save(ctx, r, nil)
+		}
+		release()
+		return a, nil, err
+	}
+	var once sync.Once
+	context.AfterFunc(ctx, func() { once.Do(release) })
+	complete := func(code string) (Authorization, error) {
+		err := error(Unavailable)
+		once.Do(func() {
+			defer release()
+			err = r.call(ctx, object{"op": "callback", "code": code}, nil)
+			if err == nil {
+				err = p.save(ctx, r, nil)
+			}
+		})
+		return Authorization{}, err
+	}
+	return a, complete, nil
+}
+func (p Provider) Discover(ctx context.Context) ([]string, error) {
+	r, err := p.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer r.close()
+	var models []string
+	if err = r.call(ctx, object{"op": "models"}, &models); err != nil {
+		return nil, err
+	}
+	return models, p.save(ctx, r, models)
+}
+func (p Provider) RefreshAuth(ctx context.Context) error {
+	r, err := p.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer r.close()
+	if err = r.call(ctx, object{"op": "refresh"}, nil); err != nil {
+		return err
+	}
+	return p.save(ctx, r, nil)
+}
+func (p Provider) ReadUsage(ctx context.Context) (json.RawMessage, error) {
+	r, err := p.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer r.close()
+	var usage json.RawMessage
+	if err = r.call(ctx, object{"op": "usage"}, &usage); err != nil {
+		return nil, err
+	}
+	return usage, p.save(ctx, r, nil)
+}
+
+type upstream struct {
+	r   *session
+	ctx context.Context
+	buf []byte
+}
+
+func (u *upstream) Read(b []byte) (int, error) {
+	for len(u.buf) == 0 {
+		var chunk struct {
+			Done bool
+			Data []byte
+		}
+		if err := u.r.call(u.ctx, object{"op": "next"}, &chunk); err != nil {
+			return 0, err
+		}
+		if chunk.Done {
+			return 0, io.EOF
+		}
+		u.buf = chunk.Data
+	}
+	n := copy(b, u.buf)
+	u.buf = u.buf[n:]
+	return n, nil
+}
+func (u *upstream) Close() error { u.r.close(); return nil }
+
+type HTTPError int
+
+func (e HTTPError) Error() string   { return "plugin upstream request failed" }
+func (e HTTPError) StatusCode() int { return int(e) }
+func (p Provider) Execute(ctx context.Context, body []byte) (io.ReadCloser, error) {
+	r, err := p.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var response struct{ Status int }
+	err = r.call(ctx, object{"op": "execute", "data": json.RawMessage(body)}, &response)
+	if err == nil {
+		err = p.save(ctx, r, nil)
+	}
+	if err == nil && (response.Status < 200 || response.Status >= 300) {
+		if response.Status < 400 || response.Status > 599 {
+			response.Status = 502
+		}
+		err = HTTPError(response.Status)
+	}
+	if err != nil {
+		r.close()
+		return nil, err
+	}
+	return &upstream{r: r, ctx: ctx}, nil
+}

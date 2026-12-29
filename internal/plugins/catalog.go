@@ -1,0 +1,192 @@
+package plugins
+
+import (
+	"context"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/json"
+	"golang.org/x/mod/semver"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+)
+
+const communityURL = "https://raw.githubusercontent.com/magpie-community/plugins/main/registry.json"
+
+func (s *Service) get(ctx context.Context, addr string) ([]byte, error) {
+	if s.client == nil {
+		return nil, Unavailable
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", addr, nil)
+	if err != nil || req.URL.User != nil || addr != communityURL && (req.URL.Scheme != "https" || req.URL.Host != "registry.npmjs.org") {
+		return nil, Denied
+	}
+	client := *s.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, Unavailable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, Unavailable
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxPackage+1))
+	if err != nil || len(b) > maxPackage {
+		return nil, Invalid
+	}
+	return b, nil
+}
+func (s *Service) RefreshCatalog(ctx context.Context) error {
+	b, err := s.get(ctx, communityURL)
+	if err != nil {
+		return err
+	}
+	var list struct {
+		Version int
+		Plugins []Metadata
+	}
+	if json.Unmarshal(b, &list) != nil || list.Version != 1 || len(list.Plugins) == 0 {
+		return Invalid
+	}
+	items := map[string]Metadata{}
+	for _, m := range list.Plugins {
+		if !packageID.MatchString(m.Package) {
+			continue
+		}
+		switch m.Kind {
+		case "", "provider":
+			m.Kind = "provider"
+		case "gateway", "middleware":
+			m.Kind = "middleware"
+		default:
+			continue
+		}
+		m.Name = first(clean(m.Name, 120), m.Package)
+		m.Icon = icon(m.Icon)
+		for k, v := range m.Summary {
+			if clean(k, 12) == "" || clean(v, 300) == "" {
+				delete(m.Summary, k)
+			}
+		}
+		items[m.Package] = m
+	}
+	if len(items) == 0 {
+		return Invalid
+	}
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	if err = s.write("catalog.json", items); err != nil {
+		return err
+	}
+	s.catalog = items
+	return nil
+}
+func (s *Service) Search(q string) []Metadata {
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	q = strings.ToLower(strings.TrimSpace(q))
+	var out []Metadata
+	for _, m := range s.catalog {
+		if strings.Contains(strings.ToLower(strings.Join([]string{m.Name, m.Package, m.Description, m.Author, encode(m.Summary), strings.Join(m.Providers, " ")}, " ")), q) {
+			out = append(out, clone(m))
+		}
+	}
+	slices.SortFunc(out, func(a, b Metadata) int { return strings.Compare(a.Package, b.Package) })
+	return out
+}
+
+type Release struct {
+	Metadata
+	Integrity string
+	tarball   string
+}
+
+func (s *Service) Detail(ctx context.Context, name, version string) (Release, error) {
+	if !packageID.MatchString(name) || version != "" && !semver.IsValid("v"+version) {
+		return Release{}, Invalid
+	}
+	s.catalogMu.Lock()
+	listing := s.catalog[name]
+	s.catalogMu.Unlock()
+	b, err := s.get(ctx, "https://registry.npmjs.org/"+url.PathEscape(name)+"/"+first(version, "latest"))
+	if err != nil {
+		return Release{Metadata: clone(listing)}, err
+	}
+	var p manifest
+	if json.Unmarshal(b, &p) != nil || p.Name != name || !semver.IsValid("v"+p.Version) || version != "" && version != p.Version {
+		return Release{}, Invalid
+	}
+	m := p.meta(listing)
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	if version == "" {
+		s.catalog[name] = m
+		if err = s.write("catalog.json", s.catalog); err != nil {
+			return Release{}, err
+		}
+	}
+	return Release{clone(m), p.Dist.Integrity, p.Dist.Tarball}, nil
+}
+
+// InstallNPM binds the caller's approval to one exact registry artifact.
+// Neither a catalog listing nor an update check is an installation grant.
+func (s *Service) InstallNPM(ctx context.Context, name, version, integrity string, g Grant, pin bool) error {
+	if !g.Trusted || version == "" || integrity == "" {
+		return Denied
+	}
+	r, err := s.Detail(ctx, name, version)
+	if err != nil {
+		return err
+	}
+	if r.Integrity != integrity {
+		return Denied
+	}
+	return s.download(ctx, r, g, pin, nil)
+}
+func (s *Service) download(ctx context.Context, r Release, g Grant, pin bool, old *entry) error {
+	b, err := s.get(ctx, r.tarball)
+	if err != nil {
+		return err
+	}
+	hash := sha512.Sum512(b)
+	if "sha512-"+base64.StdEncoding.EncodeToString(hash[:]) != r.Integrity {
+		return Denied
+	}
+	f, err := unpack(b)
+	if err != nil {
+		return err
+	}
+	p, err := f.manifest()
+	if err != nil || p.Name != r.Package || p.Version != r.Version {
+		return Invalid
+	}
+	return s.install(ctx, f, "npm", g, pin, old)
+}
+func (s *Service) Check(ctx context.Context, name string) (Release, bool, error) {
+	e, ok := s.Installed(name)
+	if !ok || e.Local {
+		return Release{}, false, Unavailable
+	}
+	r, err := s.Detail(ctx, name, "")
+	return r, err == nil && semver.Compare("v"+r.Version, "v"+e.Version) > 0, err
+}
+func (s *Service) AutoUpdate(ctx context.Context) map[string]Code {
+	s.mu.Lock()
+	entries := s.disk.Entries
+	s.mu.Unlock()
+	out := map[string]Code{}
+	for _, e := range entries {
+		if e.Removed || e.Off || e.Pinned || !e.Auto || e.Source != "npm" {
+			continue
+		}
+		r, newer, err := s.Check(ctx, e.Meta.Package)
+		if newer {
+			err = s.download(ctx, r, Grant{true, e.Hosts}, false, &e)
+		}
+		out[e.Meta.Package] = code(err)
+	}
+	return out
+}

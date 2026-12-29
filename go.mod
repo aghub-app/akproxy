@@ -1,10 +1,12 @@
 module akproxy
 
-go 1.26.10
+go 1.27.5
 
 require (
 	charm.land/bubbletea/v2 v2.0.10
 	charm.land/gum/v2 v2.0.2
+	ekesti.dev/scarf v0.2.1-0.20261221124135-0df459596fca
+	github.com/evanw/esbuild v0.27.3
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/gin-gonic/gin v1.10.1
 	github.com/mar0ls/go-sysproxy v0.6.0
@@ -23,6 +25,7 @@ require (
 	charm.land/bubbles/v2 v2.1.1 // indirect
 	charm.land/lipgloss/v2 v2.0.5 // indirect
 	cloud.google.com/go/compute/metadata v0.3.0 // indirect
+	ekesti.dev/c0 v0.0.0-20261220115839-eb4bcded2cf6 // indirect
 	github.com/MoeForge/moego v0.1.0-alpha.6 // indirect
 	github.com/andybalholm/brotli v1.0.6 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect

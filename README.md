@@ -52,7 +52,7 @@ docker compose pull && docker compose up -d
 
 ## 开发
 
-需要 Go 1.26、Node.js、pnpm 与 Wails `v3.2.0` CLI：
+需要 Go 1.27.5、Node.js、pnpm 与 Wails `v3.2.0` CLI：
 
 ```sh
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
