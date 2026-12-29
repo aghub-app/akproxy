@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { copyText, openExternalURL, isServer } from "@/lib/runtime";
 import { motion } from "motion/react";
 import { type FC, useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { PageHeader, ReadStatus } from "@/components/page";
 import { maskClientKey } from "@/components/client-key-display";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -28,6 +28,7 @@ import { playUiSound } from "@/lib/ui-sounds";
 import { usePresentation } from "@/presentation";
 import { homeModelsQueryOptions, homeQueryOptions } from "@/requests/home";
 import { useUIMotion } from "@/lib/ui-motion";
+import { shouldStartPageTransition } from "@/lib/view-transition";
 
 type ConnectTab = "cli" | "api";
 
@@ -135,6 +136,7 @@ const CopyButton: FC<{
 export const HomePage: FC = () => {
   const { t, locale } = usePresentation();
   const client = useQueryClient();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const [savedTab, setSavedTab] = useState<ConnectTab>(() =>
     readStored(storageKeys.connectTab, isConnectTab, isServer ? "api" : "cli"),
@@ -203,8 +205,20 @@ export const HomePage: FC = () => {
             <EmptyTitle>{t("接入提供商")}</EmptyTitle>
           </EmptyHeader>
           <div className="empty-actions">
-            <Link to="/subscriptions?add=1" viewTransition className={buttonVariants()}>{t("添加订阅")}</Link>
-            <Link to="/custom" viewTransition className={buttonVariants({ variant: "outline" })}>{t("接入 API")}</Link>
+            <Link
+              to="/subscriptions?add=1"
+              viewTransition={shouldStartPageTransition(location, "/subscriptions?add=1")}
+              className={buttonVariants()}
+            >
+              {t("添加订阅")}
+            </Link>
+            <Link
+              to="/custom"
+              viewTransition={shouldStartPageTransition(location, "/custom")}
+              className={buttonVariants({ variant: "outline" })}
+            >
+              {t("接入 API")}
+            </Link>
           </div>
         </Empty>
       </motion.section>

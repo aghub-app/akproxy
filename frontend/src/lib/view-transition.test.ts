@@ -30,9 +30,19 @@ test("same-page clicks skip view transitions while distinct views opt in", () =>
   assert.equal(shouldStartPageTransition({ pathname: "/custom", search: "?source=a" }, "/custom?source=a"), false);
 
   assert.equal(shouldStartPageTransition({ pathname: "/", search: "" }, "/subscriptions"), true);
+  assert.equal(shouldStartPageTransition({ pathname: "/", search: "" }, "/custom"), true);
   assert.equal(shouldStartPageTransition({ pathname: "/custom", search: "" }, "/custom?source=a"), true);
   assert.equal(shouldStartPageTransition({ pathname: "/custom", search: "?source=a" }, "/custom?source=b"), true);
   assert.equal(shouldStartPageTransition({ pathname: "/codex", search: "" }, "/subscriptions"), true);
+});
+
+test("dialog-opening subscription routes skip page view transitions so snapshots do not paint over the dialog", () => {
+  assert.equal(shouldStartPageTransition({ pathname: "/", search: "" }, "/subscriptions?add=1"), false);
+  assert.equal(shouldStartPageTransition({ pathname: "/", search: "" }, "/subscriptions/add"), false);
+  assert.equal(shouldStartPageTransition({ pathname: "/", search: "" }, "/subscriptions?add=1&from=home"), false);
+  assert.equal(shouldStartPageTransition({ pathname: "/subscriptions", search: "" }, "/subscriptions?add=1"), false);
+  assert.equal(shouldStartPageTransition({ pathname: "/subscriptions", search: "" }, "/subscriptions/add"), false);
+  assert.equal(shouldStartPageTransition({ pathname: "/", search: "" }, "/subscriptions?add=0"), true);
 });
 
 test("subscription overview and legacy brand routes classify as enter/back, all sibling switches classify as fade", () => {
