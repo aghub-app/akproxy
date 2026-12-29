@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useDirectory } from "@/app/directory";
 import { ReadStatus } from "@/components/page";
+import { LocalOriginIcon } from "@/features/local-origin-icon";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogPopup, DialogTitle } from "@/components/ui/dialog";
@@ -235,6 +236,9 @@ export function ImportLocalSubscriptions({
               </Button>
               {showSearch ? (
                 <>
+                  <span aria-hidden className="flex shrink-0 items-center">
+                    <LocalOriginIcon originId={selectedOrigin.id} label={selectedOrigin.label} size={16} />
+                  </span>
                   <span className="field-label shrink-0">{selectedOrigin.label}</span>
                   <Search size={15} trigger="none" className="shrink-0 text-muted-foreground" />
                   <input
@@ -250,7 +254,12 @@ export function ImportLocalSubscriptions({
                   />
                 </>
               ) : (
-                <span className="field-label min-w-0 flex-1 truncate">{selectedOrigin.label}</span>
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  <span aria-hidden className="flex shrink-0 items-center">
+                    <LocalOriginIcon originId={selectedOrigin.id} label={selectedOrigin.label} size={16} />
+                  </span>
+                  <span className="field-label min-w-0 flex-1 truncate">{selectedOrigin.label}</span>
+                </span>
               )}
               <Button
                 type="button"
@@ -472,7 +481,7 @@ export function ImportLocalSubscriptions({
                         onClick={() => chooseOrigin(origin.id)}
                       >
                         <span aria-hidden className="picker-icon-tile">
-                          <Download size={16} trigger="none" />
+                          <LocalOriginIcon originId={origin.id} label={origin.label} size={18} />
                         </span>
                         <span className="flex min-w-0 flex-1 flex-col">
                           <span className="field-label truncate">{origin.label}</span>
