@@ -23,7 +23,12 @@ func (s *Service) get(ctx context.Context, addr string) ([]byte, error) {
 		return nil, Unavailable
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", addr, nil)
-	if err != nil || req.URL.User != nil || addr != communityURL && (req.URL.Scheme != "https" || req.URL.Host != "registry.npmjs.org") {
+	if err != nil || req.URL.User != nil || req.URL.Scheme != "https" {
+		return nil, Denied
+	}
+	file := strings.TrimPrefix(addr, distBase+"tgz/")
+	archive := file != addr && strings.HasPrefix(file, "magpie-community-") && strings.HasSuffix(file, ".tgz") && !strings.ContainsAny(file, "/\\%?#")
+	if req.URL.Host != "registry.npmjs.org" && addr != communityURL && addr != distIndexURL && !archive {
 		return nil, Denied
 	}
 	client := *s.client
@@ -33,11 +38,18 @@ func (s *Service) get(ctx context.Context, addr string) ([]byte, error) {
 		return nil, Unavailable
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound && req.URL.Host == "registry.npmjs.org" {
+		return nil, NotPublished
+	}
 	if resp.StatusCode != 200 {
 		return nil, Unavailable
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxPackage+1))
-	if err != nil || len(b) > maxPackage {
+	limit := maxPackage
+	if addr == distIndexURL {
+		limit = 32 << 20
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if err != nil || len(b) > limit {
 		return nil, Invalid
 	}
 	return b, nil
@@ -70,7 +82,7 @@ func (s *Service) RefreshCatalog(ctx context.Context) error {
 		m.Name = clean(m.Name, 120)
 		m.Icon = icon(m.Icon)
 		for k, v := range m.Summary {
-			if clean(k, 12) == "" || clean(v, 300) == "" {
+			if clean(k, 12) == "" || clean(v, 1200) == "" {
 				delete(m.Summary, k)
 			}
 		}
@@ -79,6 +91,7 @@ func (s *Service) RefreshCatalog(ctx context.Context) error {
 	if len(items) == 0 {
 		return Invalid
 	}
+	s.enrich(ctx, items)
 	s.catalogMu.Lock()
 	defer s.catalogMu.Unlock()
 	if err = s.write("catalog.json", items); err != nil {
@@ -126,6 +139,22 @@ type Release struct {
 	tarball   string
 }
 
+func (s *Service) npmManifest(ctx context.Context, name, version string) (manifest, error) {
+	b, err := s.get(ctx, "https://registry.npmjs.org/"+url.PathEscape(name)+"/"+first(version, "latest"))
+	if err != nil {
+		return manifest{}, err
+	}
+	var p manifest
+	if json.Unmarshal(b, &p) != nil || p.Name != name || !semver.IsValid("v"+p.Version) || version != "" && version != p.Version {
+		return manifest{}, Invalid
+	}
+	u, err := url.Parse(p.Dist.Tarball)
+	if err != nil || u.Scheme != "https" || u.Host != "registry.npmjs.org" || u.User != nil {
+		return manifest{}, Denied
+	}
+	return p, nil
+}
+
 func (s *Service) Detail(ctx context.Context, name, version string) (Release, error) {
 	if !packageID.MatchString(name) || version != "" && !semver.IsValid("v"+version) {
 		return Release{}, Invalid
@@ -134,16 +163,12 @@ func (s *Service) Detail(ctx context.Context, name, version string) (Release, er
 	listing := s.catalog[name]
 	cached, hasCache := s.details[name]
 	s.catalogMu.Unlock()
-	b, err := s.get(ctx, "https://registry.npmjs.org/"+url.PathEscape(name)+"/"+first(version, "latest"))
+	p, err := s.resolveManifest(ctx, listing, name, version)
 	if err != nil {
 		if hasCache && (version == "" || cached.Version == version) {
 			return Release{Metadata: clone(cached)}, err
 		}
 		return Release{Metadata: clone(listing)}, err
-	}
-	var p manifest
-	if json.Unmarshal(b, &p) != nil || p.Name != name || !semver.IsValid("v"+p.Version) || version != "" && version != p.Version {
-		return Release{}, Invalid
 	}
 	m := p.meta(listing)
 	s.catalogMu.Lock()
@@ -175,23 +200,38 @@ func (s *Service) InstallNPM(ctx context.Context, name, version, integrity strin
 	return s.download(ctx, r, g, pin, nil)
 }
 func (s *Service) download(ctx context.Context, r Release, g Grant, pin bool, old *entry) error {
-	b, err := s.get(ctx, r.tarball)
+	f, err := s.verifiedFiles(ctx, r)
 	if err != nil {
 		return err
+	}
+	return s.install(ctx, f, "npm", g, pin, old, false)
+}
+
+func (s *Service) verifiedFiles(ctx context.Context, r Release) (files, error) {
+	b, err := s.get(ctx, r.tarball)
+	// A missing npm archive may be mirrored, but only the exact approved
+	// bytes are acceptable. Never retry failed integrity checks.
+	if (err == NotPublished || err == Unavailable) && r.Community && strings.HasPrefix(r.Package, distScope) && !strings.HasPrefix(r.tarball, distBase) {
+		if alt, e := s.communityManifest(ctx, r.Package, r.Version); e == nil && alt.Dist.Integrity == r.Integrity {
+			b, err = s.get(ctx, alt.Dist.Tarball)
+		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	hash := sha512.Sum512(b)
 	if "sha512-"+base64.StdEncoding.EncodeToString(hash[:]) != r.Integrity {
-		return Denied
+		return nil, Denied
 	}
 	f, err := unpack(b)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	p, err := f.manifest()
-	if err != nil || p.Name != r.Package || p.Version != r.Version {
-		return Invalid
+	if err != nil || p.Name != r.Package || p.Version != r.Version || p.meta(Metadata{}).Kind != r.Kind {
+		return nil, Invalid
 	}
-	return s.install(ctx, f, "npm", g, pin, old)
+	return f, nil
 }
 func (s *Service) Check(ctx context.Context, name string) (Release, bool, error) {
 	e, ok := s.Installed(name)

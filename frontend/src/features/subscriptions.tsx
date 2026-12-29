@@ -1,3 +1,5 @@
+import {PluginAccount} from "./plugins/account";
+import {pluginUsageKey,providerChoices,usePlugins} from "@/lib/plugins";
 import { Trash, UserRound } from "kubai-icons-react/duotone";
 import { Plus } from "kubai-icons-react/line";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -42,6 +44,9 @@ export function SubscriptionIndex() {
   const session = useLoginSession();
   const { loginActive, cancelLogin, openAddDialog, runLogin } = session;
   const items = useSubscriptionItems();
+  const plugins = usePlugins();
+  const connected = providerChoices(plugins.entries).filter(c=>c.service?.account);
+  const empty = !items.length && !connected.length;
   const [pendingDelete, setPendingDelete] = useState<SubscriptionItem | null>(null);
   const details = useCardMorph<{ page: SubscriptionID; id: string }>((payload) => `${payload.page}:${payload.id}`);
   const seenIdsRef = useRef<Set<string> | null>(null);
@@ -61,7 +66,7 @@ export function SubscriptionIndex() {
     seenIdsRef.current = ids;
   }
 
-  const hasUsageAccounts = items.some((item) => item.supportsUsage);
+  const hasUsageAccounts = connected.some(c=>c.service?.active && c.service.usage) || items.some((item) => item.supportsUsage);
   const refreshKeyModels = useRefreshModels("subscription");
 
   async function refreshUsage(id: SubscriptionID) {
@@ -74,7 +79,7 @@ export function SubscriptionIndex() {
       const activeIds = services
         .filter((service) => service.supportsUsage && (service.summary?.count ?? 0) > 0)
         .map((s) => s.id);
-      await Promise.all(activeIds.map(refreshUsage));
+      await Promise.all([...activeIds.map(refreshUsage),client.refetchQueries({queryKey:pluginUsageKey,type:"active"})]);
     },
   });
 
@@ -171,13 +176,13 @@ export function SubscriptionIndex() {
   }
 
   let content: ReactNode;
-  if (failure && items.length === 0) {
+  if (failure && empty) {
     content = (
       <ReadStatus page error={failure.error} retry={retryFailed} />
     );
-  } else if (pending && items.length === 0) {
+  } else if (pending && empty) {
     content = <ReadStatus page>{t("正在读取账号…")}</ReadStatus>;
-  } else if (items.length === 0) {
+  } else if (empty) {
     content = (
       <Empty>
         <EmptyHeader>
@@ -225,6 +230,7 @@ export function SubscriptionIndex() {
         {failure ? (
           <ReadStatus error={failure.error} retry={retryFailed} />
         ) : null}
+        {plugins.local.isError && <ReadStatus error={plugins.local.error} retry={()=>void plugins.local.refetch()}/>}
         <ul className="content-grid subscription-grid">
           {items.map((item) => (
             <li
@@ -243,6 +249,7 @@ export function SubscriptionIndex() {
               />
             </li>
           ))}
+          {connected.map(({item,service})=>service&&<PluginAccount key={JSON.stringify([item.package,service.id])} item={item} service={service}/>)}
         </ul>
       </section>
     );

@@ -163,3 +163,4 @@ export async function SubmitRemoteCallback(id, address) {
   window.login.phase = "complete";
   return "";
 }
+export * from "./plugin-fixture.mjs";

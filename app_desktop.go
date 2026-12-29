@@ -8,8 +8,9 @@ import (
 )
 
 type platformState struct {
-	aboutMenu *application.MenuItem
-	tray      *trayController
+	pluginLogin pluginLoginSlot
+	aboutMenu   *application.MenuItem
+	tray        *trayController
 }
 
 func (a *App) prepareRuntime() error {
