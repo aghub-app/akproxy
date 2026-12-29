@@ -9,20 +9,21 @@ import { copyText, openExternalURL, isServer } from "@/lib/runtime";
 import { motion } from "motion/react";
 import { type FC, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
+import { ErrorDetailDisclosure } from "@/components/error-message";
 import { PageHeader, ReadStatus } from "@/components/page";
 import { maskClientKey } from "@/components/client-key-display";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { addSilentToast } from "@/components/ui/toast";
 import { curlCommands, openaiEnv } from "@/lib/curl";
 import { fixActionLabel, notifyAppError, runErrorFix } from "@/lib/error-toast";
-import { formatAppError, type ErrorFix } from "@/lib/errors";
+import { formatAppError, resolveRawErrorDetail, type ErrorFix } from "@/lib/errors";
 import { highlightCommand, highlightSnippet } from "@/lib/highlight-command";
 import { sdkExample, type SdkId } from "@/lib/sdk-examples";
-import { api, errorText } from "@/lib/desktop";
+import { api } from "@/lib/desktop";
 import { currentLocale, translate } from "@/lib/i18n";
 import { playUiSound } from "@/lib/ui-sounds";
 import { usePresentation } from "@/presentation";
@@ -193,7 +194,7 @@ export const HomePage: FC = () => {
   const available = !models.isError ? (models.data ?? []) : [];
 
   if (home.isError) {
-    return <ReadStatus page retry={() => void home.refetch()}>{errorText(home.error, locale)}</ReadStatus>;
+    return <ReadStatus page error={home.error} retry={() => void home.refetch()} />;
   }
   if (!data) return <ReadStatus page>{t("正在读取接入信息…")}</ReadStatus>;
   if (!data.hasCredentials) {
@@ -227,7 +228,9 @@ export const HomePage: FC = () => {
 
   if (!data.status.running) {
     if (data.status.errorDetail || data.status.error) {
-      const formatted = formatAppError(data.status.errorDetail ?? data.status.error, locale);
+      const statusError = data.status.errorDetail ?? data.status.error;
+      const formatted = formatAppError(statusError, locale);
+      const rawDetail = resolveRawErrorDetail(statusError, formatted);
       if (formatted.fix) {
         return (
           <motion.section className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "translateY(0px)" }} transition={transition}>
@@ -235,6 +238,11 @@ export const HomePage: FC = () => {
               <EmptyHeader>
                 <EmptyMedia><Plug size={40} trigger="none" /></EmptyMedia>
                 <EmptyTitle>{formatted.title}</EmptyTitle>
+                {rawDetail ? (
+                  <EmptyDescription>
+                    <ErrorDetailDisclosure code={formatted.code} detail={rawDetail} locale={locale} align="center" />
+                  </EmptyDescription>
+                ) : null}
               </EmptyHeader>
               <div className="empty-actions">
                 <Button loading={applyFix.isPending} onClick={() => applyFix.mutate(formatted.fix!)}>
@@ -248,11 +256,7 @@ export const HomePage: FC = () => {
           </motion.section>
         );
       }
-      return (
-        <ReadStatus page retry={() => retryStart.mutate()}>
-          {formatted.title}
-        </ReadStatus>
-      );
+      return <ReadStatus page error={statusError} retry={() => retryStart.mutate()} />;
     }
     return (
       <motion.section className="flex flex-1 flex-col" initial={enter} animate={{ opacity: 1, transform: "translateY(0px)" }} transition={transition}>

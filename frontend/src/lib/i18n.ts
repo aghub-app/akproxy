@@ -579,6 +579,11 @@ const english: Record<string, string> = {
   "订阅不可用或已过期": "Subscription is unavailable or expired",
   "间隔要填 1 到 {maxHours} 之间的小时数": "Interval must be between 1 and {maxHours} hours",
   "检查间隔无效": "Invalid check interval",
+  "查看详情": "Details",
+  "收起详情": "Hide details",
+  "详情": "Details",
+  "原始错误": "Raw error",
+  "复制原始错误": "Copy raw error",
 };
 
 export function translate(source: string, locale: Locale, values?: Record<string, string | number>): string {

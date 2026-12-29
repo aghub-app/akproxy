@@ -21,7 +21,7 @@ import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empt
 import { PageHeader, ReadStatus } from "@/components/page";
 import { SourceDetails } from "@/features/source-details";
 import { matchesSource } from "@/lib/navigation";
-import { api, errorText, type APISource } from "@/lib/desktop";
+import { api, type APISource } from "@/lib/desktop";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
 import { usePresentation } from "@/presentation";
 import { useRefreshModels } from "./card-actions";
@@ -30,7 +30,7 @@ import { SourceCard } from "./sources/source-card";
 import { useTemplatePicker } from "./sources/template-picker";
 
 export const APISourcesPanel: FC = () => {
-  const { t, locale } = usePresentation();
+  const { t } = usePresentation();
   const client = useQueryClient();
   const { sources, prefs } = useDirectory();
   const rows = sources.data?.custom;
@@ -83,7 +83,7 @@ export const APISourcesPanel: FC = () => {
   );
 
   if (sources.isError && !rows?.length) {
-    return <ReadStatus page retry={() => void sources.refetch()}>{errorText(sources.error, locale)}</ReadStatus>;
+    return <ReadStatus page error={sources.error} retry={() => void sources.refetch()} />;
   }
   if (!rows) {
     return <ReadStatus page>{t("正在读取 API 来源…")}</ReadStatus>;
@@ -123,7 +123,7 @@ export const APISourcesPanel: FC = () => {
           </div>
         )}
       </PageHeader>
-      {sources.isError && <ReadStatus retry={() => void sources.refetch()}>{errorText(sources.error, locale)}</ReadStatus>}
+      {sources.isError && <ReadStatus error={sources.error} retry={() => void sources.refetch()} />}
       {visible.length === 0 && (
         <Empty size="panel" role="status" aria-live="polite">
           <EmptyHeader>

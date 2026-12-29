@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Events } from "@wailsio/runtime";
 import { type FC, useEffect, useLayoutEffect, useRef } from "react";
 import appIcon from "@/assets/images/appicon.png";
+import { ErrorMessage } from "@/components/error-message";
 import { RefreshButton } from "@/components/refresh-button";
 import { Button } from "@/components/ui/button";
 import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/progress";
@@ -253,9 +254,12 @@ export const TrayPopover: FC = () => {
 
                     <div className="tray-windows">
                       {entry.usage.errorDetail || entry.usage.error ? (
-                        <p className="caption soft">
-                          {formatAppError(entry.usage.errorDetail ?? entry.usage.error, locale).title}
-                        </p>
+                        <ErrorMessage
+                          error={entry.usage.errorDetail ?? entry.usage.error}
+                          locale={locale}
+                          variant="compact"
+                          titleClassName="caption soft"
+                        />
                       ) : null}
                       {!entry.usage.errorDetail && !entry.usage.error && windows.length === 0 ? (
                         <p className="caption soft">

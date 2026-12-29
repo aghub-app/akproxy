@@ -315,3 +315,43 @@ export function formatAppError(error: unknown, locale: Locale = currentLocale())
     params: parsed.params,
   };
 }
+
+const credentialPatterns: Array<[RegExp, string]> = [
+  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [REDACTED]"],
+  [/(https?:\/\/)([^/\s:@]+):([^/\s@]+)@/gi, "$1[REDACTED]@"],
+  [/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}\b/g, "[REDACTED]"],
+  [/\bgh[opsu]_[A-Za-z0-9_]{12,}\b/g, "[REDACTED]"],
+  [
+    /(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|password|token)\s*[:=]\s*["']?)([^"'\s&,;}]+)/gi,
+    "$1[REDACTED]",
+  ],
+];
+
+/**
+ * Redacts obvious secrets and suppresses empty or duplicate details so progressive
+ * disclosure only appears when genuine diagnostic detail is available.
+ */
+export function sanitizeErrorDetail(raw: string | undefined | null, title = ""): string | null {
+  if (!raw) return null;
+  let cleaned = raw.trim();
+  if (!cleaned) return null;
+  for (const [pattern, replacement] of credentialPatterns) {
+    cleaned = cleaned.replace(pattern, replacement);
+  }
+  const normalizedTitle = title.trim();
+  if (normalizedTitle && cleaned === normalizedTitle) {
+    return null;
+  }
+  return cleaned;
+}
+
+export function resolveRawErrorDetail(error: unknown, formatted: FormattedAppError): string | null {
+  const fromFormatted = sanitizeErrorDetail(formatted.detail, formatted.title);
+  if (fromFormatted) {
+    return fromFormatted;
+  }
+  if (error instanceof Error) {
+    return sanitizeErrorDetail(error.stack || error.message, formatted.title);
+  }
+  return null;
+}

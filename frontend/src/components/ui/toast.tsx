@@ -8,8 +8,11 @@ import {
   TriangleAlertIcon,
 } from "kubai-icons-react/duotone";
 import { LoaderCircleIcon } from "kubai-icons-react/line";
+import { useId, useState } from "react";
 import type React from "react";
+import { ErrorDetailPanel, ErrorDetailToggle } from "@/components/error-message";
 import { buttonVariants } from "@/components/ui/button";
+import type { Locale } from "@/lib/i18n";
 import { playUiSound } from "@/lib/ui-sounds";
 import { cn } from "@/lib/utils";
 
@@ -23,13 +26,99 @@ const TOAST_ICONS = {
 
 type SwipeDirection = "up" | "down" | "left" | "right";
 
+type ToastErrorDetail = {
+  code?: string;
+  detail: string;
+  locale: Locale;
+  onOpenChange?: (open: boolean) => void;
+};
+
 type ToastData = {
   rootProps?: Omit<
     React.ComponentProps<typeof Toast.Root>,
     "children" | "className" | "swipeDirection" | "toast"
   >;
   tooltipStyle?: boolean;
+  errorDetail?: ToastErrorDetail;
 };
+
+function ToastRowContent({
+  toast,
+  Icon,
+  errorDetail,
+}: {
+  toast: ReturnType<typeof Toast.useToastManager>["toasts"][number];
+  Icon: React.ComponentType<{ className?: string }> | null;
+  errorDetail?: ToastErrorDetail;
+}) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    errorDetail?.onOpenChange?.(next);
+  };
+
+  return (
+    <Toast.Content
+      data-slot="toast-content"
+      className="pointer-events-auto flex flex-col overflow-hidden px-3.5 py-2.5 text-sm transition-opacity duration-150 data-behind:not-data-expanded:pointer-events-none data-behind:opacity-0 data-expanded:opacity-100"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {Icon && (
+            <div
+              className="[&>svg]:h-lh [&>svg]:w-4 [&_svg]:pointer-events-none [&_svg]:shrink-0"
+              data-slot="toast-icon"
+            >
+              <Icon className="in-data-[type=loading]:animate-spin in-data-[type=error]:text-destructive in-data-[type=info]:text-info in-data-[type=success]:text-success in-data-[type=warning]:text-warning in-data-[type=loading]:opacity-80" />
+            </div>
+          )}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+            <Toast.Title
+              className="min-w-0 font-medium wrap-anywhere"
+              data-slot="toast-title"
+            />
+            {errorDetail ? (
+              <span data-slot="error-disclosure" data-open={open ? "" : undefined}>
+                <ErrorDetailToggle
+                  open={open}
+                  controlsId={panelId}
+                  locale={errorDetail.locale}
+                  onToggle={toggle}
+                />
+              </span>
+            ) : null}
+          </div>
+        </div>
+        {toast.actionProps && (
+          <Toast.Action
+            className={cn(buttonVariants({ size: "xs" }), "shrink-0")}
+            data-slot="toast-action"
+          >
+            {toast.actionProps.children}
+          </Toast.Action>
+        )}
+      </div>
+      {toast.description != null && (
+        <Toast.Description
+          className={cn("mt-0.5 min-w-0 text-muted-foreground wrap-anywhere", Icon && "pl-6")}
+          data-slot="toast-description"
+        />
+      )}
+      {errorDetail ? (
+        <ErrorDetailPanel
+          id={panelId}
+          open={open}
+          code={errorDetail.code}
+          detail={errorDetail.detail}
+          locale={errorDetail.locale}
+        />
+      ) : null}
+    </Toast.Content>
+  );
+}
 
 function getSwipeDirection(position: ToastPosition): SwipeDirection[] {
   const verticalDirection: SwipeDirection = position.startsWith("top")
@@ -74,7 +163,7 @@ function Toasts({
     <Toast.Portal data-slot="toast-portal" {...portalProps}>
       <Toast.Viewport
         className={cn(
-          "fixed z-60 mx-auto flex w-[calc(100%-var(--toast-inset)*2)] max-w-90 [--toast-inset:--spacing(4)] sm:[--toast-inset:--spacing(8)]",
+          "fixed z-60 mx-auto flex w-[calc(100%-var(--toast-inset)*2)] max-w-96 [--toast-inset:--spacing(4)] sm:[--toast-inset:--spacing(8)]",
           // Vertical positioning
           "data-[position*=top]:top-(--toast-inset)",
           "data-[position*=bottom]:bottom-(--toast-inset)",
@@ -144,37 +233,7 @@ function Toasts({
               swipeDirection={swipeDirection}
               toast={toast}
             >
-              <Toast.Content className="pointer-events-auto flex items-center justify-between gap-2.5 overflow-hidden px-3.5 py-2.5 text-sm transition-opacity duration-150 data-behind:not-data-expanded:pointer-events-none data-behind:opacity-0 data-expanded:opacity-100">
-                <div className="flex min-w-0 gap-2">
-                  {Icon && (
-                    <div
-                      className="[&>svg]:h-lh [&>svg]:w-4 [&_svg]:pointer-events-none [&_svg]:shrink-0"
-                      data-slot="toast-icon"
-                    >
-                      <Icon className="in-data-[type=loading]:animate-spin in-data-[type=error]:text-destructive in-data-[type=info]:text-info in-data-[type=success]:text-success in-data-[type=warning]:text-warning in-data-[type=loading]:opacity-80" />
-                    </div>
-                  )}
-
-                  <div className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
-                    <Toast.Title
-                      className="font-medium"
-                      data-slot="toast-title"
-                    />
-                    <Toast.Description
-                      className="text-muted-foreground"
-                      data-slot="toast-description"
-                    />
-                  </div>
-                </div>
-                {toast.actionProps && (
-                  <Toast.Action
-                    className={buttonVariants({ size: "xs" })}
-                    data-slot="toast-action"
-                  >
-                    {toast.actionProps.children}
-                  </Toast.Action>
-                )}
-              </Toast.Content>
+              <ToastRowContent toast={toast} Icon={Icon} errorDetail={toastData?.errorDetail} />
             </Toast.Root>
           );
         })}

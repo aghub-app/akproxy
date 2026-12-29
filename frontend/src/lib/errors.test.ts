@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { formatAppError, knownErrorCodes, parseAppError } from "./errors.ts";
+import { formatAppError, knownErrorCodes, parseAppError, resolveRawErrorDetail, sanitizeErrorDetail } from "./errors.ts";
 
 const hanPattern = /[\u4e00-\u9fff]/;
 
@@ -173,4 +173,31 @@ test("every generated ErrorCode is handled and produces zero untranslated Chines
       );
     }
   }
+});
+
+test("sanitizeErrorDetail redacts secrets and hides empty or duplicate raw details", () => {
+  assert.equal(sanitizeErrorDetail("", "登录失败"), null);
+  assert.equal(sanitizeErrorDetail("   ", "登录失败"), null);
+  assert.equal(sanitizeErrorDetail("登录失败", "登录失败"), null);
+
+  const redacted = sanitizeErrorDetail(
+    "HTTP 401 Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret https://user:p4ssw0rd@proxy.local api_key=sk-proj-1234567890abcdef gho_1234567890abcdef",
+    "登录失败",
+  );
+  assert.ok(redacted, "expected sanitized detail");
+  assert.equal(redacted.includes("eyJhbGciOiJIUzI1NiJ9"), false);
+  assert.equal(redacted.includes("p4ssw0rd"), false);
+  assert.equal(redacted.includes("sk-proj-1234567890abcdef"), false);
+  assert.equal(redacted.includes("gho_1234567890abcdef"), false);
+  assert.ok(redacted.includes("[REDACTED]"));
+
+  const payload = {
+    code: "LOGIN_FAILED",
+    detail: "oauth: invalid_scope (provider rejected prompt)",
+  };
+  const formatted = formatAppError(payload, "zh-CN");
+  assert.equal(resolveRawErrorDetail(payload, formatted), "oauth: invalid_scope (provider rejected prompt)");
+
+  const noDetail = { code: "EMPTY_API_KEY" };
+  assert.equal(resolveRawErrorDetail(noDetail, formatAppError(noDetail, "zh-CN")), null);
 });

@@ -11,7 +11,8 @@ import { UpdateCenter } from "@/features/updates";
 import appIcon from "@/assets/images/appicon.png";
 import { api, type Status } from "@/lib/desktop";
 import { fixActionLabel, notifyAppError, runErrorFix } from "@/lib/error-toast";
-import { formatAppError, type ErrorFix } from "@/lib/errors";
+import { ErrorDetailDisclosure } from "@/components/error-message";
+import { formatAppError, resolveRawErrorDetail, type ErrorFix } from "@/lib/errors";
 import { playUiSound } from "@/lib/ui-sounds";
 import { pageTransitionKey, shouldStartPageTransition } from "@/lib/view-transition";
 import { usePageViewTransition } from "./view-transition";
@@ -185,9 +186,13 @@ function MainWindow() {
   }, [rawAction, displayedAction, hasError, control.isPending]);
 
   const action = displayedAction;
-  const formattedError = current && (current.errorDetail || current.error)
-    ? formatAppError(current.errorDetail ?? current.error, locale)
+  const currentError = current && (current.errorDetail || current.error)
+    ? (current.errorDetail ?? current.error)
     : null;
+  // Home already renders a full centered error state when stopped, so avoid repeating it in the header.
+  const showHeaderError = Boolean(currentError && !(pathname === "/" && !current?.running));
+  const formattedError = showHeaderError && currentError ? formatAppError(currentError, locale) : null;
+  const rawErrorDetail = showHeaderError && currentError && formattedError ? resolveRawErrorDetail(currentError, formattedError) : null;
 
   return (
     <DirectoryContext.Provider value={directory}>
@@ -215,19 +220,42 @@ function MainWindow() {
             </div>
           </div>
           {formattedError ? (
-            <div className="flex items-center justify-center gap-2 px-6 pb-2 text-xs text-destructive-foreground" role="alert">
-              <span>{formattedError.title}</span>
-              {formattedError.fix ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  loading={applyFix.isPending}
-                  onClick={() => applyFix.mutate(formattedError.fix!)}
-                >
-                  {fixActionLabel(formattedError.fix, locale)}
-                </Button>
-              ) : null}
+            <div className="flex justify-center px-6 pb-2 text-xs text-destructive-foreground" role="alert">
+              {rawErrorDetail ? (
+                <ErrorDetailDisclosure
+                  code={formattedError.code}
+                  detail={rawErrorDetail}
+                  locale={locale}
+                  align="center"
+                  leading={<span>{formattedError.title}</span>}
+                  trailing={formattedError.fix ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      loading={applyFix.isPending}
+                      onClick={() => applyFix.mutate(formattedError.fix!)}
+                    >
+                      {fixActionLabel(formattedError.fix, locale)}
+                    </Button>
+                  ) : null}
+                />
+              ) : (
+                <div className="flex items-center justify-center gap-2">
+                  <span>{formattedError.title}</span>
+                  {formattedError.fix ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      loading={applyFix.isPending}
+                      onClick={() => applyFix.mutate(formattedError.fix!)}
+                    >
+                      {fixActionLabel(formattedError.fix, locale)}
+                    </Button>
+                  ) : null}
+                </div>
+              )}
             </div>
           ) : null}
         </header>

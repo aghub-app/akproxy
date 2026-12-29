@@ -329,7 +329,7 @@ export function useTemplatePicker(
                 </div>
               ) : templates.isError && !templates.data ? (
                 <div className="flex h-full items-center justify-center px-4">
-                  <ReadStatus retry={() => void templates.refetch()}>{errorText(templates.error, locale)}</ReadStatus>
+                  <ReadStatus error={templates.error} retry={() => void templates.refetch()} />
                 </div>
               ) : orderedTemplates.length === 0 ? (
                 <Empty size="panel" className="h-full" role="status" aria-live="polite">

@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { toastManager } from "@/components/ui/toast";
 import { api } from "@/lib/desktop";
-import { formatAppError, type ErrorFix } from "@/lib/errors";
+import { formatAppError, resolveRawErrorDetail, type ErrorFix } from "@/lib/errors";
 import { currentLocale, translate, type Locale } from "@/lib/i18n";
 
 export type NotifyAppErrorOptions = {
@@ -64,6 +64,7 @@ export async function runErrorFix(fix: ErrorFix, options: NotifyAppErrorOptions 
 export function notifyAppError(error: unknown, options: NotifyAppErrorOptions = {}): void {
   const locale = options.locale ?? currentLocale();
   const formatted = formatAppError(error, locale);
+  const rawDetail = resolveRawErrorDetail(error, formatted);
   const fix = formatted.fix;
 
   let toastId = "";
@@ -85,5 +86,19 @@ export function notifyAppError(error: unknown, options: NotifyAppErrorOptions = 
     title: formatted.title,
     type: "error",
     actionProps,
+    data: rawDetail
+      ? {
+          errorDetail: {
+            code: formatted.code,
+            detail: rawDetail,
+            locale,
+            onOpenChange: (open: boolean) => {
+              if (!toastId) return;
+              // Hold the toast open while the user inspects or copies raw error detail.
+              toastManager.update(toastId, { timeout: open ? 0 : 5000 });
+            },
+          },
+        }
+      : undefined,
   });
 }

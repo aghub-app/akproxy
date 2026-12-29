@@ -1,6 +1,7 @@
 import { CircleAlert } from "kubai-icons-react/duotone";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { useRouteError } from "react-router";
+import { ErrorMessage } from "@/components/error-message";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { formatAppError, parseAppError } from "@/lib/errors";
@@ -23,7 +24,9 @@ function ErrorFallbackView({ error, onReset }: { error: unknown; onReset?: () =>
             <CircleAlert size={40} trigger="none" className="text-destructive-foreground" />
           </EmptyMedia>
           <EmptyTitle>{t("页面遇到一点问题")}</EmptyTitle>
-          <EmptyDescription>{description}</EmptyDescription>
+          <EmptyDescription>
+            <ErrorMessage error={error} title={description} locale={locale} variant="centered" />
+          </EmptyDescription>
         </EmptyHeader>
         <div className="empty-actions">
           <Button

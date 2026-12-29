@@ -5,9 +5,9 @@ import { useMemo } from "react";
 import { RefreshButton } from "@/components/refresh-button";
 import { Button } from "@/components/ui/button";
 import { DialogTitle } from "@/components/ui/dialog";
-import { toastManager } from "@/components/ui/toast";
 import { SourceIcon } from "@/features/source-icon";
-import { api, errorText, type APISource } from "@/lib/desktop";
+import { api, type APISource } from "@/lib/desktop";
+import { notifyAppError } from "@/lib/error-toast";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
 import { usePresentation } from "@/presentation";
 import { ModelList } from "./model-list";
@@ -85,7 +85,7 @@ export function SourceDetails({
               <Button
                 variant="link" size="sm" className="text-muted-foreground"
                 onClick={() => void openExternalURL(doc).catch((error: unknown) =>
-                  toastManager.add({ title: errorText(error, locale), type: "error" }),
+                  notifyAppError(error, { locale }),
                 )}
               >
                 {t("官方文档")}<ExternalLink size={15} trigger="auto" />
@@ -101,7 +101,8 @@ export function SourceDetails({
         modelCount={current.modelCount}
         livestream={livestream}
         loading={detail.isPending && !detail.data}
-        error={detail.isError ? t("无法读取来源详情") : null}
+        error={detail.isError ? detail.error : null}
+        errorTitle={detail.isError ? t("无法读取来源详情") : undefined}
         retry={() => void detail.refetch()}
       />
     </div>

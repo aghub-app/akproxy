@@ -21,7 +21,7 @@ import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empt
 import { toastManager } from "@/components/ui/toast";
 import { defaultUsageOptions } from "@/features/usage";
 import { SubscriptionDetails } from "@/features/subscription-details";
-import { api, errorText } from "@/lib/desktop";
+import { api } from "@/lib/desktop";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
 import type { SubscriptionID } from "@/lib/providers";
 import { cn } from "@/lib/utils";
@@ -36,7 +36,7 @@ import { useLoginSession } from "./subscriptions/use-login-session";
 import { useSubscriptionItems, type SubscriptionItem } from "./subscriptions/use-subscription-items";
 
 export function SubscriptionIndex() {
-  const { t, locale } = usePresentation();
+  const { t } = usePresentation();
   const client = useQueryClient();
   const { services, accounts, sources, prefs } = useDirectory();
   const session = useLoginSession();
@@ -173,7 +173,7 @@ export function SubscriptionIndex() {
   let content: ReactNode;
   if (failure && items.length === 0) {
     content = (
-      <ReadStatus page retry={retryFailed}>{errorText(failure.error, locale)}</ReadStatus>
+      <ReadStatus page error={failure.error} retry={retryFailed} />
     );
   } else if (pending && items.length === 0) {
     content = <ReadStatus page>{t("正在读取账号…")}</ReadStatus>;
@@ -223,7 +223,7 @@ export function SubscriptionIndex() {
           ) : null}
         </PageHeader>
         {failure ? (
-          <ReadStatus retry={retryFailed}>{errorText(failure.error, locale)}</ReadStatus>
+          <ReadStatus error={failure.error} retry={retryFailed} />
         ) : null}
         <ul className="content-grid subscription-grid">
           {items.map((item) => (

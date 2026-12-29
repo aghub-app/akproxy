@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { UsageBars, type UsageOptions } from "@/features/usage";
-import { api, errorText, type AccountUsage } from "@/lib/desktop";
+import { api, type AccountUsage } from "@/lib/desktop";
 import { maskAccountLabel, sourceKeyLabel } from "@/lib/livestream";
 import { subscriptions, usesKey, type SubscriptionID } from "@/lib/providers";
 import { usePresentation } from "@/presentation";
@@ -155,7 +155,7 @@ export function SubscriptionDetails({
         models={detail.data?.modelDetails ?? []}
         livestream={livestream}
         loading={detail.isPending && !detail.data}
-        error={detail.isError ? errorText(detail.error, locale) : null}
+        error={detail.isError ? detail.error : null}
         retry={() => void detail.refetch()}
       />
     </div>

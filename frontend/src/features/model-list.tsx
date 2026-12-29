@@ -42,7 +42,8 @@ type ModelListProps = {
   models: APISourceModel[];
   livestream: boolean;
   loading: boolean;
-  error: string | null;
+  error: unknown;
+  errorTitle?: string;
   retry: () => void;
 } & (
   | { kind: "source"; modelCount: number }
@@ -50,7 +51,7 @@ type ModelListProps = {
 );
 
 export function ModelList(props: ModelListProps) {
-  const { models, livestream, loading, error, retry } = props;
+  const { models, livestream, loading, error, errorTitle, retry } = props;
   const { t } = usePresentation();
   const source = props.kind === "source";
   const count = source ? props.modelCount : models.length;
@@ -131,8 +132,8 @@ export function ModelList(props: ModelListProps) {
       </div>
 
       <div className="mt-4 flex min-h-0 flex-1 flex-col">
-        {error !== null ? (
-          <ReadStatus retry={retry}>{error}</ReadStatus>
+        {error !== null && error !== undefined ? (
+          <ReadStatus error={error} title={errorTitle} retry={retry} />
         ) : loading ? (
           <div
             className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
