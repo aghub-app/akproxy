@@ -103,7 +103,7 @@ func (registry *Registry) isAPISourcePage(page string) bool {
 func newSourceID() (string, error) {
 	buf := make([]byte, 8)
 	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("生成来源 ID 失败: %w", err)
+		return "", WrapAppError(ErrCodeConfigWrite, "生成来源 ID 失败", "", nil, err)
 	}
 	return "src_" + hex.EncodeToString(buf), nil
 }
@@ -200,7 +200,7 @@ func (rec apiSourceRecord) modelIDs() []string {
 
 func (r *Runtime) AddTemplateSource(templateID, apiKey string) (APISource, error) {
 	if strings.TrimSpace(templateID) == "" {
-		return APISource{}, fmt.Errorf("未选择提供商模板")
+		return APISource{}, NewAppError(ErrCodeTemplateNotSelected, "未选择提供商模板", "", nil)
 	}
 	return r.putSource(apiSourceRecord{Page: pageCustom, TemplateID: strings.TrimSpace(templateID), APIKey: apiKey}, false)
 }
@@ -211,7 +211,7 @@ func (r *Runtime) AddCustomSource(apiKey, rawBaseURL string) (APISource, error) 
 
 func (r *Runtime) AddCatalogSource(page, apiKey string) (APISource, error) {
 	if page == pageCustom {
-		return APISource{}, fmt.Errorf("不支持的上游类型")
+		return APISource{}, NewAppError(ErrCodeUnsupportedProvider, "不支持的上游类型", "", nil)
 	}
 	return r.putSource(apiSourceRecord{Page: page, APIKey: apiKey}, false)
 }
@@ -223,7 +223,7 @@ func (r *Runtime) RefreshAPISource(id string) (APISource, error) {
 	}
 	i := findSourceIndex(records, strings.TrimSpace(id))
 	if i < 0 {
-		return APISource{}, fmt.Errorf("来源不存在")
+		return APISource{}, NewAppError(ErrCodeNotFound, "来源不存在", "", map[string]string{"resource": "source"})
 	}
 	return r.putSource(records[i], true)
 }
@@ -231,7 +231,7 @@ func (r *Runtime) RefreshAPISource(id string) (APISource, error) {
 func (r *Runtime) putSource(rec apiSourceRecord, refresh bool) (APISource, error) {
 	rec.APIKey = strings.TrimSpace(rec.APIKey)
 	if rec.APIKey == "" {
-		return APISource{}, fmt.Errorf("API Key 不能为空")
+		return APISource{}, NewAppError(ErrCodeEmptyAPIKey, "API Key 不能为空", "", nil)
 	}
 	if !refresh {
 		id, err := newSourceID()
@@ -254,7 +254,7 @@ func (r *Runtime) putSource(rec apiSourceRecord, refresh bool) (APISource, error
 	if refresh {
 		idx := findSourceIndex(file.Sources, rec.ID)
 		if idx < 0 {
-			return APISource{}, fmt.Errorf("来源不存在")
+			return APISource{}, NewAppError(ErrCodeNotFound, "来源不存在", "", map[string]string{"resource": "source"})
 		}
 		file.Sources[idx] = rec
 	} else {
@@ -263,10 +263,10 @@ func (r *Runtime) putSource(rec apiSourceRecord, refresh bool) (APISource, error
 				continue
 			}
 			if rec.Page != pageCustom || (rec.TemplateID != "" && existing.TemplateID == rec.TemplateID) {
-				return APISource{}, fmt.Errorf("该账号已添加")
+				return APISource{}, NewAppError(ErrCodeDuplicateSource, "该账号已添加", "", map[string]string{"kind": "account"})
 			}
 			if rec.TemplateID == "" && existing.BaseURL == rec.BaseURL {
-				return APISource{}, fmt.Errorf("该自定义 API 已添加")
+				return APISource{}, NewAppError(ErrCodeDuplicateSource, "该自定义 API 已添加", "", map[string]string{"kind": "custom"})
 			}
 		}
 		file.Sources = append(file.Sources, rec)
@@ -286,7 +286,7 @@ func (r *Runtime) DeleteAPISource(id string) error {
 	}
 	idx := findSourceIndex(file.Sources, strings.TrimSpace(id))
 	if idx < 0 {
-		return fmt.Errorf("来源不存在")
+		return NewAppError(ErrCodeNotFound, "来源不存在", "", map[string]string{"resource": "source"})
 	}
 	file.Sources = slices.Delete(file.Sources, idx, idx+1)
 	return r.commitSourcesLocked(file)
@@ -302,7 +302,7 @@ func (r *Runtime) planSource(rec *apiSourceRecord, refresh bool) error {
 	case rec.Page != pageCustom:
 		service := r.subscriptions().byID[rec.Page]
 		if service == nil || service.keyPlan == nil {
-			return fmt.Errorf("不支持的上游类型")
+			return NewAppError(ErrCodeUnsupportedProvider, "不支持的上游类型", "", nil)
 		}
 		catalog, err = r.catalog.Provider(ctx, service.catalogID, refresh)
 		if err == nil && !refresh {
@@ -338,7 +338,7 @@ func (r *Runtime) planSource(rec *apiSourceRecord, refresh bool) error {
 	rec.BaseURL = catalog.API
 	rec.Endpoints = planEndpoints("akproxy-"+rec.Page+"-"+rec.ID, catalog)
 	if len(rec.Endpoints) == 0 {
-		return fmt.Errorf("未探测到可用模型")
+		return NewAppError(ErrCodeNoModelsDetected, "未探测到可用模型", "", nil)
 	}
 	rec.Protocol = rec.Endpoints[0].Family
 	for _, e := range rec.Endpoints {

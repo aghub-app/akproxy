@@ -62,12 +62,12 @@ func (r *Runtime) BeginRemoteLogin(id string, reauthorize bool) (string, error) 
 		}
 	}
 	if route.service == nil || (route.service.device == nil && route.service.remote == nil) {
-		return "", errors.New("这个上游不能用浏览器登录")
+		return "", NewAppError(ErrCodeUnsupportedProvider, "这个上游不能用浏览器登录", "", map[string]string{"reason": "browser_login"})
 	}
 	r.loginMu.Lock()
 	if r.loginCancel != nil {
 		r.loginMu.Unlock()
-		return "", errors.New("已经有一个登录在进行")
+		return "", NewAppError(ErrCodeLoginInProgress, "已经有一个登录在进行", "", nil)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	s := &remoteSession{id: rand.Text(), ctx: ctx, cancel: cancel, status: RemoteLoginStatus{Phase: "pending"}, callback: make(chan string, 1)}

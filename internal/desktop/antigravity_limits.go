@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -62,7 +61,7 @@ func fetchAntigravityLimits(ctx context.Context, metadata map[string]any) (Accou
 	refresh := metadataString(metadata, "refresh_token")
 	if token == "" {
 		if refresh == "" {
-			return AccountUsage{}, fmt.Errorf("这个账号没有可用的登录令牌")
+			return AccountUsage{}, NewAppError(ErrCodeQuotaNoToken, "这个账号没有可用的登录令牌", "", nil)
 		}
 		var err error
 		token, err = refreshAntigravityAccess(ctx, refresh)
@@ -94,7 +93,7 @@ func antigravityAccessToken(metadata map[string]any) string {
 func readAntigravityQuota(ctx context.Context, token, projectID string) (AccountUsage, int, error) {
 	summary := antigravityPost(ctx, "/v1internal:retrieveUserQuotaSummary", token, "antigravity", map[string]any{})
 	if summary.status == http.StatusUnauthorized || summary.status == http.StatusForbidden {
-		return AccountUsage{}, summary.status, fmt.Errorf("额度接口返回 %d", summary.status)
+		return AccountUsage{}, summary.status, quotaStatusError(summary.status)
 	}
 	if summary.status >= 200 && summary.status < 300 {
 		windows, ok := parseAntigravityQuotaSummary(summary.body)
@@ -105,7 +104,7 @@ func readAntigravityQuota(ctx context.Context, token, projectID string) (Account
 
 	models := antigravityPost(ctx, "/v1internal:fetchAvailableModels", token, "antigravity", map[string]any{})
 	if models.status == http.StatusUnauthorized || models.status == http.StatusForbidden {
-		return AccountUsage{}, models.status, fmt.Errorf("额度接口返回 %d", models.status)
+		return AccountUsage{}, models.status, quotaStatusError(models.status)
 	}
 	if models.status >= 200 && models.status < 300 {
 		if windows := parseAntigravityModelPools(models.body); len(windows) > 0 {
@@ -115,7 +114,7 @@ func readAntigravityQuota(ctx context.Context, token, projectID string) (Account
 
 	assist := antigravityPost(ctx, "/v1internal:loadCodeAssist", token, "agy", map[string]any{})
 	if assist.status == http.StatusUnauthorized || assist.status == http.StatusForbidden {
-		return AccountUsage{}, assist.status, fmt.Errorf("额度接口返回 %d", assist.status)
+		return AccountUsage{}, assist.status, quotaStatusError(assist.status)
 	}
 	plan := ""
 	if assist.status >= 200 && assist.status < 300 {
@@ -130,12 +129,12 @@ func readAntigravityQuota(ctx context.Context, token, projectID string) (Account
 	}
 	quota := antigravityPost(ctx, "/v1internal:retrieveUserQuota", token, "agy", body)
 	if quota.status == http.StatusUnauthorized || quota.status == http.StatusForbidden {
-		return AccountUsage{}, quota.status, fmt.Errorf("额度接口返回 %d", quota.status)
+		return AccountUsage{}, quota.status, quotaStatusError(quota.status)
 	}
 	if (quota.status < 200 || quota.status >= 300) && projectID != "" {
 		quota = antigravityPost(ctx, "/v1internal:retrieveUserQuota", token, "agy", map[string]any{})
 		if quota.status == http.StatusUnauthorized || quota.status == http.StatusForbidden {
-			return AccountUsage{}, quota.status, fmt.Errorf("额度接口返回 %d", quota.status)
+			return AccountUsage{}, quota.status, quotaStatusError(quota.status)
 		}
 	}
 	if quota.status >= 200 && quota.status < 300 {
@@ -144,9 +143,9 @@ func readAntigravityQuota(ctx context.Context, token, projectID string) (Account
 		}
 	}
 	if summary.err != nil && models.err != nil && quota.err != nil {
-		return AccountUsage{}, 0, fmt.Errorf("额度暂时读不到")
+		return AccountUsage{}, 0, NewAppError(ErrCodeQuotaUnavailable, "额度暂时读不到", "", nil)
 	}
-	return AccountUsage{Plan: plan}, 0, fmt.Errorf("额度响应里没有可用的窗口")
+	return AccountUsage{Plan: plan}, 0, NewAppError(ErrCodeQuotaNoWindows, "额度响应里没有可用的窗口", "", nil)
 }
 
 func fetchAntigravityPlan(ctx context.Context, token string) string {
@@ -215,16 +214,16 @@ func refreshAntigravityAccess(ctx context.Context, refreshToken string) (string,
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	call := antigravityDo(req)
 	if call.err != nil || call.status == http.StatusRequestTimeout || call.status == http.StatusTooManyRequests || call.status >= 500 || call.status == 0 {
-		return "", fmt.Errorf("额度暂时读不到")
+		return "", NewAppError(ErrCodeQuotaUnavailable, "额度暂时读不到", "", nil)
 	}
 	if call.status < 200 || call.status >= 300 {
-		return "", fmt.Errorf("这个账号没有可用的登录令牌")
+		return "", NewAppError(ErrCodeQuotaNoToken, "这个账号没有可用的登录令牌", "", nil)
 	}
 	var payload struct {
 		AccessToken string `json:"access_token"`
 	}
 	if json.Unmarshal(call.body, &payload) != nil || strings.TrimSpace(payload.AccessToken) == "" {
-		return "", fmt.Errorf("额度暂时读不到")
+		return "", NewAppError(ErrCodeQuotaUnavailable, "额度暂时读不到", "", nil)
 	}
 	return strings.TrimSpace(payload.AccessToken), nil
 }

@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 )
@@ -81,11 +80,11 @@ func WriteAppPrefs(root string, in AppPrefs) error {
 	prefs := NormalizeAppPrefs(in)
 	body, err := json.MarshalIndent(prefs, "", "  ")
 	if err != nil {
-		return fmt.Errorf("偏好无法编码: %w", err)
+		return WrapAppError(ErrCodeConfigWrite, "偏好无法编码", "", nil, err)
 	}
 	path := filepath.Join(root, "app.json")
 	if err := writeAtomic(path, append(body, '\n')); err != nil {
-		return fmt.Errorf("偏好无法保存: %w", err)
+		return WrapAppError(ErrCodeConfigWrite, "偏好无法保存", "", nil, err)
 	}
 	return nil
 }

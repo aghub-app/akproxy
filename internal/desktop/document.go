@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -11,18 +10,18 @@ import (
 func loadConfig(path string) (*config.Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("配置无法读取: %w", err)
+		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
 	}
 	cfg, err := config.ParseConfigBytes(data)
 	if err != nil {
-		return nil, fmt.Errorf("配置无法读取: %w", err)
+		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
 	}
 	return cfg, nil
 }
 
 func saveConfig(path string, cfg *config.Config) error {
 	if err := config.SaveConfigPreserveComments(path, cfg); err != nil {
-		return fmt.Errorf("配置无法保存: %w", err)
+		return WrapAppError(ErrCodeConfigWrite, "配置无法保存", "", nil, err)
 	}
 	return nil
 }

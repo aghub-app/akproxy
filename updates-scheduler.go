@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -134,7 +134,7 @@ const (
 	retryDownload
 )
 
-var errUpdateBusy = errors.New("更新正在进行中")
+var errUpdateBusy = desktop.NewAppError(desktop.ErrCodeUpdateBusy, "更新正在进行中", "", nil)
 
 func (s *updateScheduler) ManualCheck(ctx context.Context) error {
 	if !s.checkMu.TryLock() {
@@ -333,7 +333,12 @@ func (s *updateScheduler) Status() UpdatePrefsStatus {
 
 func (s *updateScheduler) Save(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 	if in.CheckIntervalHours < 1 || in.CheckIntervalHours > desktop.MaxCheckIntervalHours {
-		return s.Status(), fmt.Errorf("间隔要填 1 到 %d 之间的小时数", desktop.MaxCheckIntervalHours)
+		return s.Status(), desktop.NewAppError(
+			desktop.ErrCodeInvalidCheckInterval,
+			fmt.Sprintf("间隔要填 1 到 %d 之间的小时数", desktop.MaxCheckIntervalHours),
+			"",
+			map[string]string{"maxHours": strconv.Itoa(desktop.MaxCheckIntervalHours)},
+		)
 	}
 	s.mu.Lock()
 	in.SidebarPins = s.prefs.SidebarPins

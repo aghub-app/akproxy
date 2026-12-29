@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +11,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
-var errWrongAccount = fmt.Errorf("重新授权得到的不是所选账号，请在浏览器中选择原账号")
+var errWrongAccount = NewAppError(ErrCodeAccountMismatch, "重新授权得到的不是所选账号，请在浏览器中选择原账号", "", nil)
 
 type reauthTarget struct {
 	ID       string
@@ -34,7 +33,7 @@ func (s sameAccountStore) Save(ctx context.Context, record *coreauth.Auth) (stri
 	}
 	if s.authDir != "" {
 		if _, err := os.Stat(filepath.Join(s.authDir, s.target.ID)); err != nil {
-			return "", fmt.Errorf("原账号已不存在: %w", err)
+			return "", WrapAppError(ErrCodeNotFound, "原账号已不存在", "", map[string]string{"resource": "original_account"}, err)
 		}
 		record.FileName = s.target.ID
 		if record.Attributes != nil {

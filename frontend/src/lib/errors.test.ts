@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { formatAppError, parseAppError } from "./errors.ts";
+import { formatAppError, knownErrorCodes, parseAppError } from "./errors.ts";
+
+const hanPattern = /[\u4e00-\u9fff]/;
+
+function generatedErrorCodes(): string[] {
+  const source = readFileSync(
+    new URL("../../bindings/akproxy/internal/desktop/models.ts", import.meta.url),
+    "utf8",
+  );
+  const block = /export enum ErrorCode \{([\s\S]*?)\n\};/.exec(source);
+  assert.ok(block, "expected ErrorCode enum in generated models.ts");
+  const values: string[] = [];
+  for (const match of block[1].matchAll(/=\s*"([^"]*)"/g)) {
+    const code = match[1];
+    if (code && code !== "UNKNOWN") {
+      values.push(code);
+    }
+  }
+  assert.ok(values.length > 0, "expected non-empty ErrorCode enum");
+  return values;
+}
 
 test("parseAppError extracts structured payload from Wails RuntimeError cause", () => {
   const err = new Error("raw go error");
@@ -68,4 +89,88 @@ test("GitHub rate limit error formats reset time and points to service settings"
     formatAppError({ code: "GITHUB_RATE_LIMIT" }, "zh-CN").title,
     "GitHub 请求频率受限，可切换代理节点或登录 gh 后重试",
   );
+});
+
+test("every generated ErrorCode is handled and produces zero untranslated Chinese in English", () => {
+  const wireCodes = generatedErrorCodes();
+  assert.deepEqual(
+    [...knownErrorCodes].sort(),
+    [...wireCodes].sort(),
+    "codeFormatters in errors.ts must match generated Go ErrorCode enum 1:1",
+  );
+
+  const paramVariants: Record<string, Array<Record<string, string>>> = {
+    PORT_IN_USE: [{}, { port: "8317" }],
+    INVALID_PORT: [{}, { env: "AKPROXY_PORT" }],
+    INVALID_LISTEN_HOST: [{}, { reason: "empty" }],
+    SERVICE_START_FAILED: [{}, { reason: "create" }, { reason: "exited" }],
+    GITHUB_RATE_LIMIT: [{}, { resetAt: "03:15" }],
+    INVALID_BASE_URL: [{}, { reason: "empty" }, { reason: "scheme" }, { reason: "host" }, { reason: "format" }],
+    AUTH_INVALID: [{}, { status: "401" }],
+    MODELS_READ_FAILED: [{}, { status: "503" }, { reason: "connect" }, { reason: "size" }, { reason: "format" }],
+    DUPLICATE_SOURCE: [{}, { kind: "account" }, { kind: "custom" }],
+    UNSUPPORTED_PROVIDER: [{}, { reason: "browser_login" }, { provider: "foo" }],
+    CATALOG_UNAVAILABLE: [{}, { status: "502" }, { provider: "openai" }],
+    KEY_VALIDATION_FAILED: [{}, { provider: "OpenCode Go" }],
+    LOGIN_FAILED: [
+      {},
+      { reason: "no_account" },
+      { provider: "Meta" },
+      { provider: "Meta", reason: "config" },
+      { provider: "Meta", reason: "code_request" },
+      { provider: "Meta", reason: "invalid_code" },
+      { provider: "Meta", reason: "invalid_url" },
+      { provider: "Meta", reason: "no_token" },
+      { provider: "Meta", reason: "key_issue" },
+      { provider: "Meta", reason: "no_key" },
+      { provider: "GitHub Copilot", reason: "code_request" },
+    ],
+    DEVICE_CODE_EXPIRED: [{}, { provider: "Meta" }, { provider: "GitHub Copilot" }],
+    DEVICE_AUTH_DENIED: [{}, { provider: "Meta" }, { provider: "GitHub Copilot" }],
+    INVALID_ACCOUNT: [{}, { reason: "empty" }],
+    NOT_FOUND: [{}, { resource: "account" }, { resource: "original_account" }, { resource: "source" }],
+    QUOTA_NO_TOKEN: [{}, { provider: "Meta" }, { provider: "GitHub Copilot" }],
+    QUOTA_UNAVAILABLE: [{}, { status: "503" }, { provider: "Meta" }],
+    SUBSCRIPTION_EXPIRED: [{}, { provider: "Meta" }, { provider: "GitHub Copilot" }],
+    INVALID_CHECK_INTERVAL: [{}, { maxHours: "720" }],
+    CONFIG_READ_FAILED: [{}, { resource: "sources" }],
+    CLI_INSTALL_FAILED: [
+      {},
+      { reason: "home" },
+      { reason: "missing_cli" },
+      { reason: "mkdir" },
+      { reason: "replace" },
+      { reason: "install" },
+      { reason: "remove" },
+      { reason: "path" },
+    ],
+  };
+
+  for (const code of wireCodes) {
+    const variants = paramVariants[code] ?? [{}];
+    for (const params of variants) {
+      // Pass a deliberate Chinese fallback message to prove known codes never leak raw Go strings.
+      const payload = { code, message: "未翻译的后端原始中文", params };
+      const zh = formatAppError(payload, "zh-CN");
+      const en = formatAppError(payload, "en");
+      assert.ok(zh.title.length > 0, `${code} (${JSON.stringify(params)}) zh-CN title is empty`);
+      assert.notEqual(zh.title, "未翻译的后端原始中文", `${code} leaked fallback message in zh-CN`);
+      assert.ok(en.title.length > 0, `${code} (${JSON.stringify(params)}) en title is empty`);
+      assert.equal(
+        hanPattern.test(en.title),
+        false,
+        `${code} (${JSON.stringify(params)}) leaked Chinese in English output: ${en.title}`,
+      );
+      assert.equal(
+        /\{\w+\}/.test(en.title),
+        false,
+        `${code} (${JSON.stringify(params)}) left uninterpolated placeholder in English: ${en.title}`,
+      );
+      assert.equal(
+        /\{\w+\}/.test(zh.title),
+        false,
+        `${code} (${JSON.stringify(params)}) left uninterpolated placeholder in zh-CN: ${zh.title}`,
+      );
+    }
+  }
 });

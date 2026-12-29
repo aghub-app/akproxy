@@ -119,10 +119,10 @@ function MainWindow() {
     }
     cliInstallToastShown = true;
     void api.cliStatus().then((status) => {
-      if (!status.error) {
+      if (!status.errorDetail && !status.error) {
         return;
       }
-      notifyAppError(status.error, { client, locale });
+      notifyAppError(status.errorDetail ?? status.error, { client, locale });
     }).catch(() => undefined);
   }, [client, locale]);
   const status = useQuery({

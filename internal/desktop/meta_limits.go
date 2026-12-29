@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"net/http"
 	"time"
@@ -46,12 +45,12 @@ func (metaSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth)
 func fetchMetaLimitsAt(ctx context.Context, metadata map[string]any, endpoint string, client *http.Client) (AccountUsage, error) {
 	token := metadataString(metadata, "dca_token")
 	if token == "" {
-		return AccountUsage{}, fmt.Errorf("这个账号没有可用的 Meta 授权令牌")
+		return AccountUsage{}, NewAppError(ErrCodeQuotaNoToken, "这个账号没有可用的 Meta 授权令牌", "", map[string]string{"provider": "Meta"})
 	}
 	body, _ := json.Marshal(map[string]string{"dca_token": token})
 	var response metaQuotaResponse
 	if err := metaPost(ctx, client, endpoint, string(body), "application/json", token, &response, false); err != nil {
-		return AccountUsage{}, fmt.Errorf("Meta 额度暂时读不到: %w", err)
+		return AccountUsage{}, WrapAppError(ErrCodeQuotaUnavailable, "Meta 额度暂时读不到", "", map[string]string{"provider": "Meta"}, err)
 	}
 	usage := AccountUsage{Plan: response.Plan, Windows: []UsageWindow{}}
 	if usage.Plan == "" {

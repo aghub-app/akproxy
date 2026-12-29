@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -168,7 +167,7 @@ func (r *Runtime) start() error {
 	r.mu.Lock()
 	if r.running {
 		r.mu.Unlock()
-		return fmt.Errorf("服务已经在运行")
+		return NewAppError(ErrCodeServiceAlreadyUp, "服务已经在运行", "", nil)
 	}
 	r.mu.Unlock()
 
@@ -198,7 +197,7 @@ func (r *Runtime) start() error {
 	if err != nil {
 		r.closeProjectionLocked(watcher, effectivePath)
 		r.editMu.Unlock()
-		return fmt.Errorf("服务无法创建: %w", err)
+		return WrapAppError(ErrCodeServiceStartFailed, "服务无法创建", "", map[string]string{"reason": "create"}, err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -320,7 +319,7 @@ func findAvailablePort(host string, currentPort int) (int, error) {
 	}
 	ln, err := net.Listen("tcp", net.JoinHostPort(bindHost, "0"))
 	if err != nil {
-		return 0, fmt.Errorf("找不到可用端口: %w", err)
+		return 0, WrapAppError(ErrCodeNoAvailablePort, "找不到可用端口", "", nil, err)
 	}
 	addr := ln.Addr().(*net.TCPAddr)
 	_ = ln.Close()
@@ -341,13 +340,13 @@ func (r *Runtime) stop() error {
 	running := r.running
 	r.mu.Unlock()
 	if !running || cancel == nil {
-		return fmt.Errorf("服务没有在运行")
+		return NewAppError(ErrCodeServiceNotRunning, "服务没有在运行", FixStartService, nil)
 	}
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(15 * time.Second):
-		return fmt.Errorf("停止服务超时")
+		return NewAppError(ErrCodeServiceStopTimeout, "停止服务超时", "", nil)
 	}
 	r.mu.Lock()
 	r.running = false
@@ -422,9 +421,12 @@ func waitUntilListening(ctx context.Context, listen Listen, ready <-chan struct{
 	select {
 	case <-ready:
 	case err := <-runErr:
-		return fmt.Errorf("服务启动失败: %w", err)
+		if classified := ClassifyError(err); classified.Code != ErrCodeUnknown {
+			return classified
+		}
+		return WrapAppError(ErrCodeServiceStartFailed, "服务启动失败", "", nil, err)
 	case <-time.After(20 * time.Second):
-		return fmt.Errorf("服务启动超时")
+		return NewAppError(ErrCodeServiceStartTimeout, "服务启动超时", FixOpenSettingsService, nil)
 	}
 	address, _ := ClientURL(listen)
 	target := strings.TrimPrefix(strings.TrimPrefix(address, "https://"), "http://")
@@ -439,13 +441,16 @@ func waitUntilListening(ctx context.Context, listen Listen, ready <-chan struct{
 		select {
 		case runFailure := <-runErr:
 			if runFailure == nil {
-				return fmt.Errorf("服务启动后立即退出")
+				return NewAppError(ErrCodeServiceStartFailed, "服务启动后立即退出", "", map[string]string{"reason": "exited"})
 			}
-			return fmt.Errorf("服务启动失败: %w", runFailure)
+			if classified := ClassifyError(runFailure); classified.Code != ErrCodeUnknown {
+				return classified
+			}
+			return WrapAppError(ErrCodeServiceStartFailed, "服务启动失败", "", nil, runFailure)
 		default:
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("服务启动超时")
+			return NewAppError(ErrCodeServiceStartTimeout, "服务启动超时", FixOpenSettingsService, nil)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

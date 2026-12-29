@@ -1,5 +1,5 @@
 package main
 
-import "errors"
+import "akproxy/internal/desktop"
 
-var errNotReady = errors.New("应用还没有准备好")
+var errNotReady = desktop.NewAppError(desktop.ErrCodeAppNotReady, "应用还没有准备好", "", nil)

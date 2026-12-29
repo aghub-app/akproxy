@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"akproxy/internal/desktop"
@@ -84,14 +83,14 @@ func (a *App) SaveUpdatePrefs(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 // DownloadPendingUpdate downloads the release selected in the update card.
 func (a *App) DownloadPendingUpdate() error {
 	if version == "dev" {
-		return errors.New("开发版本不执行更新，请使用正式安装包")
+		return desktop.NewAppError(desktop.ErrCodeUpdateDevBuild, "开发版本不执行更新，请使用正式安装包", "", nil)
 	}
 	return scheduler.DownloadPendingUpdate()
 }
 
 func (a *App) CheckUpdates() error {
 	if version == "dev" {
-		return errors.New("开发版本不执行更新，请使用正式安装包")
+		return desktop.NewAppError(desktop.ErrCodeUpdateDevBuild, "开发版本不执行更新，请使用正式安装包", "", nil)
 	}
 	return scheduler.ManualCheck(a.ctx)
 }
@@ -99,7 +98,7 @@ func (a *App) CheckUpdates() error {
 // ApplyUpdate restarts into a downloaded release. It does not restart the proxy.
 func (a *App) ApplyUpdate() error {
 	if version == "dev" {
-		return errors.New("开发版本不执行更新，请使用正式安装包")
+		return desktop.NewAppError(desktop.ErrCodeUpdateDevBuild, "开发版本不执行更新，请使用正式安装包", "", nil)
 	}
 	return scheduler.ApplyUpdate(a.ctx)
 }

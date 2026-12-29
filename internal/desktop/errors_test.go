@@ -41,29 +41,30 @@ func TestClassifyAndMarshalAppError(t *testing.T) {
 		t.Fatalf("unreachable = %#v", unreachable)
 	}
 
-	authErr := ClassifyError(errors.New("读取模型列表失败（HTTP 401）"))
-	if authErr.Code != ErrCodeAuthInvalid {
-		t.Fatalf("auth = %#v", authErr)
-	}
-
-	noModels := ClassifyError(errors.New("未探测到可用模型，请检查 Base URL 与 API Key"))
+	// Origin-typed AppErrors pass straight through ClassifyError even when wrapped.
+	noModels := ClassifyError(fmt.Errorf("probe: %w", NewAppError(ErrCodeNoModelsDetected, "未探测到可用模型，请检查 Base URL 与 API Key", "", nil)))
 	if noModels.Code != ErrCodeNoModelsDetected {
 		t.Fatalf("no models = %#v", noModels)
 	}
 
-	invalidBase := ClassifyError(errors.New("Base URL 格式无效"))
-	if invalidBase.Code != ErrCodeInvalidBaseURL {
+	invalidBase := ClassifyError(NewAppError(ErrCodeInvalidBaseURL, "Base URL 格式无效", "", map[string]string{"reason": "format"}))
+	if invalidBase.Code != ErrCodeInvalidBaseURL || invalidBase.Params["reason"] != "format" {
 		t.Fatalf("invalid base url = %#v", invalidBase)
 	}
 
-	noKeys := ClassifyError(errors.New("没有客户端密钥"))
+	noKeys := ClassifyError(NewAppError(ErrCodeNoClientKeys, "没有客户端密钥", FixOpenSettingsKeys, nil))
 	if noKeys.Code != ErrCodeNoClientKeys || noKeys.Fix != FixOpenSettingsKeys {
 		t.Fatalf("no keys = %#v", noKeys)
 	}
 
-	notRunning := ClassifyError(errors.New("服务尚未启动"))
+	notRunning := ClassifyError(NewAppError(ErrCodeServiceNotRunning, "服务尚未启动", FixStartService, nil))
 	if notRunning.Code != ErrCodeServiceNotRunning || notRunning.Fix != FixStartService {
 		t.Fatalf("not running = %#v", notRunning)
+	}
+
+	authErr := ClassifyError(authStatusError(401))
+	if authErr.Code != ErrCodeAuthInvalid || authErr.Params["status"] != "401" {
+		t.Fatalf("auth = %#v", authErr)
 	}
 }
 
@@ -131,7 +132,7 @@ func TestTokenExchangeRegionBlocked(t *testing.T) {
 			t.Fatalf("region error = %#v", got)
 		}
 	}
-	if got := ClassifyError(errors.New("API Key 无效或无权限（HTTP 403）")); got.Code != ErrCodeAuthInvalid {
+	if got := ClassifyError(authStatusError(403)); got.Code != ErrCodeAuthInvalid {
 		t.Fatalf("ordinary 403 = %#v", got)
 	}
 }

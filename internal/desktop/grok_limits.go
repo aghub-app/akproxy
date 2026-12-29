@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"net/http"
 	"strings"
@@ -29,7 +28,7 @@ func (grokSubscription) BrowserRoutes() []BrowserRoute {
 func (grokSubscription) AccountUsage(ctx context.Context, record *coreauth.Auth) (AccountUsage, error) {
 	token := accessToken(record.Metadata)
 	if token == "" {
-		return AccountUsage{}, fmt.Errorf("这个账号没有可用的登录令牌")
+		return AccountUsage{}, NewAppError(ErrCodeQuotaNoToken, "这个账号没有可用的登录令牌", "", nil)
 	}
 	billing, plan, err := fetchGrokBillingAndPlan(ctx, token)
 	if err != nil {
@@ -83,26 +82,26 @@ func grokPlanName(body []byte) string {
 func parseGrokLimits(body []byte) ([]UsageWindow, error) {
 	var root map[string]any
 	if json.Unmarshal(body, &root) != nil {
-		return nil, fmt.Errorf("额度响应无法解析")
+		return nil, NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 	}
 	if config, ok := objectField(root, "config"); ok {
 		period, ok := objectField(config, "currentPeriod")
 		if !ok {
-			return nil, fmt.Errorf("额度响应无法解析")
+			return nil, NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 		}
 		startText := metadataString(period, "start")
 		endText := metadataString(period, "end")
 		start, startErr := time.Parse(time.RFC3339Nano, startText)
 		end, endErr := time.Parse(time.RFC3339Nano, endText)
 		if startErr != nil || endErr != nil || !end.After(start) {
-			return nil, fmt.Errorf("额度响应无法解析")
+			return nil, NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 		}
 		used := 0.0 // proto-JSON omits an explicit zero.
 		if value, found := config["creditUsagePercent"]; found {
 			var valid bool
 			used, valid = jsonNumber(value)
 			if !valid || math.IsNaN(used) || math.IsInf(used, 0) {
-				return nil, fmt.Errorf("额度响应无法解析")
+				return nil, NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 			}
 		}
 		if metadataString(period, "type") != "USAGE_PERIOD_TYPE_WEEKLY" {
@@ -117,7 +116,7 @@ func parseGrokLimits(body []byte) ([]UsageWindow, error) {
 		PeriodSeconds int64    `json:"period_duration_seconds"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("额度响应无法解析")
+		return nil, NewAppError(ErrCodeQuotaParseFailed, "额度响应无法解析", "", nil)
 	}
 	if payload.PeriodType != "weekly" || payload.UsedPercent == nil {
 		return nil, nil

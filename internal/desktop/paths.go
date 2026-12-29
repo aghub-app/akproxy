@@ -22,7 +22,7 @@ type Paths struct {
 func Resolve() (Paths, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
-		return Paths{}, fmt.Errorf("找不到用户配置目录: %w", err)
+		return Paths{}, WrapAppError(ErrCodeConfigRead, "找不到用户配置目录", "", nil, err)
 	}
 	root := filepath.Join(base, appDirName)
 	return Paths{
@@ -37,12 +37,12 @@ func Ensure(p Paths) error { return ensureWithHost(p, "127.0.0.1") }
 
 func ensureWithHost(p Paths, host string) error {
 	if err := os.MkdirAll(p.Auth, 0o700); err != nil {
-		return fmt.Errorf("创建账号目录失败: %w", err)
+		return WrapAppError(ErrCodeConfigWrite, "创建账号目录失败", "", nil, err)
 	}
 	if _, err := os.Stat(p.Config); err == nil {
 		return nil
 	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("读取配置失败: %w", err)
+		return WrapAppError(ErrCodeConfigRead, "读取配置失败", "", nil, err)
 	}
 	key, err := newClientKey()
 	if err != nil {
@@ -50,7 +50,7 @@ func ensureWithHost(p Paths, host string) error {
 	}
 	body := initialConfig(p.Auth, key, host)
 	if err := os.WriteFile(p.Config, []byte(body), 0o600); err != nil {
-		return fmt.Errorf("写入初始配置失败: %w", err)
+		return WrapAppError(ErrCodeConfigWrite, "写入初始配置失败", "", nil, err)
 	}
 	_ = syncClientKeyMeta(p.Root, []string{key}, []ClientKeyEntry{{Key: key, CreatedAt: time.Now().UTC().Format(time.RFC3339)}}, time.Now())
 	return nil
@@ -59,7 +59,7 @@ func ensureWithHost(p Paths, host string) error {
 func newClientKey() (string, error) {
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("生成客户端密钥失败: %w", err)
+		return "", WrapAppError(ErrCodeConfigWrite, "生成客户端密钥失败", "", nil, err)
 	}
 	return "sk-" + hex.EncodeToString(buf), nil
 }

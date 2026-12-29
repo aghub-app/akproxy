@@ -10,32 +10,36 @@ Previously, Go desktop methods returned plain `error` strings (often wrapping ra
 
 ## Decision
 
-### 1. Typed `AppError` and standard `ErrorCode` in Go
+### 1. Origin-typed `AppError` and standard `ErrorCode` in Go
 
 Define `ErrorCode`, `FixAction`, and `AppError` in `internal/desktop/errors.go`:
 
 - `AppError` carries:
-  - `code`: stable machine-readable enum (`PORT_IN_USE`, `NO_CLIENT_KEYS`, `INVALID_PORT`, `INVALID_LISTEN_HOST`, `INVALID_PROXY_URL`, `REGION_BLOCKED`, `GITHUB_RATE_LIMIT`, `INVALID_BASE_URL`, `EMPTY_API_KEY`, `AUTH_INVALID`, `UPSTREAM_UNREACHABLE`, `UPSTREAM_TIMEOUT`, `TLS_ERROR`, `NO_MODELS_DETECTED`, `DUPLICATE_SOURCE`, `SERVICE_NOT_RUNNING`, `SERVICE_ALREADY_RUNNING`, `SERVICE_START_TIMEOUT`, `LOGIN_IN_PROGRESS`, `LOGIN_CANCELLED`, `NOT_FOUND`, `CONFIG_READ_FAILED`, `CONFIG_WRITE_FAILED`, `CLI_INSTALL_FAILED`, `UNKNOWN`).
+  - `code`: stable machine-readable enum covering service/listener, upstream/network/probe, account/login, quota, and app/config/CLI/updater failures (plus `UNKNOWN` fallback).
   - `message`: concise fallback message.
   - `detail`: optional diagnostic text for debugging.
-  - `params`: optional key-value map (e.g., `{ "port": "8317" }`).
+  - `params`: optional key-value map (e.g., `port`, `provider`, `status`, `reason`, `resource`, `kind`, `resetAt`, `maxHours`, `env`).
   - `fix`: optional actionable remediation identifier (`switch_free_port`, `open_settings_service`, `open_settings_keys`, `start_service`).
-- `ClassifyError(err)` maps already-typed `*AppError` values as well as standard OS/network/domain errors (`syscall.EADDRINUSE`, `context.DeadlineExceeded`, TLS/DNS/connection errors, known domain sentinels) into a structured `*AppError`.
+- **Construct typed errors at the point of origin**: all user-facing errors in `internal/desktop` and `package main` are constructed directly via `NewAppError` / `WrapAppError` with an explicit `ErrorCode` and `params` instead of raw Chinese `errors.New` / `fmt.Errorf` strings.
+- `ClassifyError(err)` passes existing `*AppError` values (including wrapped ones via `errors.As`) straight through without brittle Chinese substring matching, and classifies only external OS, network, SDK, and sibling-package errors (`updates.RateLimitError`, `updates.ErrRateLimited`, `updates.ErrMissingChecksum`, `syscall.EADDRINUSE`, `context.DeadlineExceeded`, `context.Canceled`, TLS/DNS/connection errors, region-blocked token exchanges).
 - `REGION_BLOCKED` takes precedence over generic authorization errors for a region-denied token exchange. It and `INVALID_PROXY_URL` link to service settings and omit raw provider responses or proxy credentials.
 - `GITHUB_RATE_LIMIT` takes precedence over generic HTTP 403 authorization errors for GitHub API rate-limit responses (HTTP 403 with `X-RateLimit-Remaining: 0` or rate-limit body, and HTTP 429). It carries optional `params.resetAt` and `fix: open_settings_service`, and `UpdatePrefsStatus.lastError` exposes structured update failures to the update card.
-- `Status` includes `errorDetail *AppError` alongside `error string` so asynchronous startup or runtime failures retain their code, parameters, and fix action across `Status()` polling and `server:status` events.
+- `Status`, `UpdatePrefsStatus`, `AccountUsage`, and `CLIStatus` carry structured `*AppError` fields (`errorDetail` / `lastError`) alongside legacy `error` strings so asynchronous runtime, update, quota, and CLI install failures retain their code, parameters, and fix action across polling, events, and tray views.
 - `Runtime.SwitchToAvailablePort()` (exposed via `App.SwitchToAvailablePort()`) finds an open TCP port on the configured listen host, persists it into `config.yaml`, and starts the proxy.
 
 ### 2. Native Wails v3 error marshaling
 
 Configure `application.Options.MarshalError = desktop.MarshalAppError` in `main.go`. Wails v3 automatically serializes every Go error returned by any bound method into JSON attached to `RuntimeError.cause` in the frontend without changing method signatures.
 
-### 3. Unified frontend translation, actionable toasts, and error boundaries
+### 3. Exhaustive frontend formatting, actionable toasts, error boundaries, and automated guards
 
-- `frontend/src/lib/errors.ts` parses structured `AppError` payloads (from Wails `RuntimeError.cause`, `Status.errorDetail`, or JSON strings) and maps each `ErrorCode` to calm, human-readable Simplified Chinese and English copy via `formatAppError(error, locale)`.
+- `frontend/src/lib/errors.ts` parses structured `AppError` payloads (from Wails `RuntimeError.cause`, `Status.errorDetail`, `AccountUsage.errorDetail`, `CLIStatus.errorDetail`, `UpdatePrefsStatus.lastError`, or JSON strings) and maps every generated `ErrorCode` (excluding `UNKNOWN`) through an exhaustive `Record<KnownErrorCode, CodeFormatter>` table (`codeFormatters`). Known codes format strictly from `code` + `params` + `translate(..., locale, values)` and never leak raw Go `message` strings. Adding, renaming, or removing an `ErrorCode` in Go breaks `tsc --noEmit` after `wails3 task bindings` until `errors.ts` is updated.
 - `frontend/src/lib/error-toast.ts` (`notifyAppError`) renders error toasts with one-click `Toast.Action` buttons whenever `fix` is present (for example, `switch_free_port` → 「换个可用端口」, calling `api.switchToAvailablePort()` and invalidating status/home/service queries). Header and Connect-page stopped error states surface the same one-click action.
 - `frontend/src/providers.tsx` registers a global `MutationCache.onError` alongside `QueryCache.onError` so mutations automatically display actionable error toasts without boilerplate `onError` handlers. Dialog forms that render inline validation errors opt out of duplicate toasts with `meta: { suppressErrorToast: true }`.
 - `frontend/src/components/error-boundary.tsx` provides `AppErrorBoundary` (wrapping the React tree in `main.tsx`) and `RouteErrorFallback` (attached as root `errorElement` in `router.tsx`) so unexpected UI exceptions render a recoverable fallback view with 「重新加载」 and 「返回接入」 actions.
+- **Automated guardrails**:
+  - Go AST tests (`internal/desktop/errors_guard_test.go`, `errors_guard_test.go`) parse all non-test `.go` files and fail if any `errors.New` or `fmt.Errorf` contains a Chinese rune (`unicode.Han`), blocking regressions back to untyped string errors.
+  - Frontend localization tests (`frontend/src/lib/errors.test.ts`) verify `codeFormatters` matches the generated `ErrorCode` enum 1:1 and test every code and parameter variant in both `zh-CN` and `en`, asserting zero Chinese characters and zero uninterpolated placeholders in English output.
 
 ## Alternatives considered
 

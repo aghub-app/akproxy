@@ -3,20 +3,19 @@
 package desktop
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 )
 
 func installCLIBinary(bundled, dest string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return fmt.Errorf("无法创建命令目录: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法创建命令目录", "", map[string]string{"reason": "mkdir"}, err)
 	}
 	if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("无法替换已有的 akproxy 命令: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法替换已有的 akproxy 命令", "", map[string]string{"reason": "replace"}, err)
 	}
 	if err := os.Symlink(bundled, dest); err != nil {
-		return fmt.Errorf("无法安装 akproxy 命令: %w", err)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法安装 akproxy 命令", "", map[string]string{"reason": "install"}, err)
 	}
 	return nil
 }

@@ -46,7 +46,8 @@ func (r *Runtime) AllSubscriptionUsage(ctx context.Context) ([]SubscriptionUsage
 func fetchAllSubscriptionUsage(ctx context.Context, rt *Runtime, filter string) ([]SubscriptionUsageEntry, error) {
 	target, ok := rt.subscriptions().resolve(filter)
 	if !ok {
-		return nil, fmt.Errorf("不支持的订阅服务: %s", strings.TrimSpace(filter))
+		provider := strings.TrimSpace(filter)
+		return nil, NewAppError(ErrCodeUnsupportedProvider, fmt.Sprintf("不支持的订阅服务: %s", provider), "", map[string]string{"provider": provider})
 	}
 	return rt.usage(ctx, target)
 }
@@ -130,6 +131,7 @@ func (r *Runtime) usage(ctx context.Context, target *subscription) ([]Subscripti
 			}
 			if fetchErr != nil {
 				usage.Error = fetchErr.Error()
+				usage.ErrorDetail = ClassifyError(fetchErr)
 			}
 			out[index] = SubscriptionUsageEntry{Service: task.service.id, Name: task.service.name, Label: task.label, Usage: usage}
 			return nil

@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -34,7 +33,7 @@ const commandCodeUserAgent = "cli"
 func (commandCodeSubscription) KeyUsage(ctx context.Context, apiKey string) (AccountUsage, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		return AccountUsage{}, fmt.Errorf("缺少可用 API Key")
+		return AccountUsage{}, NewAppError(ErrCodeEmptyAPIKey, "缺少可用 API Key", "", nil)
 	}
 
 	var (
@@ -72,7 +71,7 @@ func (commandCodeSubscription) KeyUsage(ctx context.Context, apiKey string) (Acc
 func parseCommandCodeCredits(body []byte) (AccountUsage, error) {
 	var raw map[string]any
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return AccountUsage{}, fmt.Errorf("额度数据格式无法识别")
+		return AccountUsage{}, NewAppError(ErrCodeQuotaParseFailed, "额度数据格式无法识别", "", nil)
 	}
 
 	windows := make([]UsageWindow, 0, 2)

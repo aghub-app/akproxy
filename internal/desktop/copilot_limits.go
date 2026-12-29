@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -115,7 +114,7 @@ func (copilotSubscription) AccountUsage(ctx context.Context, record *coreauth.Au
 func fetchCopilotLimitsAt(ctx context.Context, metadata map[string]any, endpoint string, client *http.Client) (AccountUsage, error) {
 	token := copilotGitHubToken(metadata)
 	if token == "" {
-		return AccountUsage{}, fmt.Errorf("缺少 GitHub Copilot 授权令牌")
+		return AccountUsage{}, NewAppError(ErrCodeQuotaNoToken, "缺少 GitHub Copilot 授权令牌", "", map[string]string{"provider": "GitHub Copilot"})
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -135,15 +134,15 @@ func fetchCopilotLimitsAt(ctx context.Context, metadata map[string]any, endpoint
 	} else {
 		resp, doErr := client.Do(req)
 		if doErr != nil {
-			return AccountUsage{}, fmt.Errorf("额度暂时读不到")
+			return AccountUsage{}, WrapAppError(ErrCodeQuotaUnavailable, "额度暂时读不到", "", nil, doErr)
 		}
 		defer resp.Body.Close()
 		body, err = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		if err != nil {
-			return AccountUsage{}, fmt.Errorf("额度暂时读不到")
+			return AccountUsage{}, WrapAppError(ErrCodeQuotaUnavailable, "额度暂时读不到", "", nil, err)
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return AccountUsage{}, fmt.Errorf("额度接口返回 %d", resp.StatusCode)
+			return AccountUsage{}, quotaStatusError(resp.StatusCode)
 		}
 	}
 	if err != nil {
@@ -201,10 +200,10 @@ func copilotHasContradictoryZeroUsage(s *copilotQuotaSnapshot) bool {
 func parseCopilotLimits(body []byte) (AccountUsage, error) {
 	var payload copilotUserResponse
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return AccountUsage{}, fmt.Errorf("额度数据格式无法识别")
+		return AccountUsage{}, NewAppError(ErrCodeQuotaParseFailed, "额度数据格式无法识别", "", nil)
 	}
 	if strings.EqualFold(strings.TrimSpace(payload.AccessTypeSKU), "subscription_ended") {
-		return AccountUsage{}, fmt.Errorf("Copilot 订阅已过期")
+		return AccountUsage{}, NewAppError(ErrCodeSubscriptionExpired, "Copilot 订阅已过期", "", map[string]string{"provider": "GitHub Copilot"})
 	}
 
 	resetsAt := parseCopilotResetDate(
@@ -289,7 +288,7 @@ func parseCopilotLimits(body []byte) (AccountUsage, error) {
 	}
 
 	if len(windows) == 0 && extra == nil && !payload.TokenBasedBilling && !hasUnlimited {
-		return AccountUsage{}, fmt.Errorf("额度响应里没有可用的窗口")
+		return AccountUsage{}, NewAppError(ErrCodeQuotaNoWindows, "额度响应里没有可用的窗口", "", nil)
 	}
 
 	return AccountUsage{

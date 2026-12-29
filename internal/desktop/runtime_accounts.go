@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +19,7 @@ func (r *Runtime) accountStore() *auth.FileTokenStore {
 func (r *Runtime) accountRecords() ([]*coreauth.Auth, error) {
 	records, err := r.accountStore().List(context.Background())
 	if err != nil {
-		return nil, fmt.Errorf("读取账号失败: %w", err)
+		return nil, WrapAppError(ErrCodeAccountReadFailed, "读取账号失败", "", nil, err)
 	}
 	return records, nil
 }
@@ -72,10 +71,10 @@ func (r *Runtime) activeAccount(id string) *coreauth.Auth {
 func (r *Runtime) DeleteAccount(id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return fmt.Errorf("没有指定账号")
+		return NewAppError(ErrCodeInvalidAccount, "没有指定账号", "", map[string]string{"reason": "empty"})
 	}
 	if !filepath.IsLocal(id) {
-		return fmt.Errorf("账号无效")
+		return NewAppError(ErrCodeInvalidAccount, "账号无效", "", nil)
 	}
 	records, err := r.accountRecords()
 	if err != nil {
@@ -89,10 +88,10 @@ func (r *Runtime) DeleteAccount(id string) error {
 		}
 	}
 	if !found {
-		return fmt.Errorf("账号不存在")
+		return NewAppError(ErrCodeNotFound, "账号不存在", "", map[string]string{"resource": "account"})
 	}
 	if err := os.Remove(filepath.Join(r.paths.Auth, id)); err != nil {
-		return fmt.Errorf("删除账号失败: %w", err)
+		return WrapAppError(ErrCodeAccountDelFailed, "删除账号失败", "", nil, err)
 	}
 	return nil
 }

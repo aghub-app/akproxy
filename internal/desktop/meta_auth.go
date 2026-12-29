@@ -5,11 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -63,7 +63,7 @@ func (metaAuthenticator) RefreshLead() *time.Duration { return nil }
 
 func (a metaAuthenticator) Login(ctx context.Context, cfg *config.Config, _ *auth.LoginOptions) (*coreauth.Auth, error) {
 	if cfg == nil {
-		return nil, errors.New("Meta 配置不可用")
+		return nil, NewAppError(ErrCodeLoginFailed, "Meta 配置不可用", "", map[string]string{"provider": "Meta", "reason": "config"})
 	}
 	client := a.client
 	if client == nil {
@@ -87,18 +87,18 @@ func (a metaAuthenticator) Login(ctx context.Context, cfg *config.Config, _ *aut
 
 	var device metaDeviceCode
 	if err := metaPost(ctx, client, deviceURL, url.Values{"client_id": {metaClientID}}.Encode(), "application/x-www-form-urlencoded", "", &device, false); err != nil {
-		return nil, fmt.Errorf("获取 Meta 验证码失败: %w", err)
+		return nil, WrapAppError(ErrCodeLoginFailed, "获取 Meta 验证码失败", "", map[string]string{"provider": "Meta", "reason": "code_request"}, err)
 	}
 	verificationURL := strings.TrimSpace(device.VerificationURIComplete)
 	if verificationURL == "" {
 		verificationURL = strings.TrimSpace(device.VerificationURI)
 	}
 	if device.DeviceCode == "" || device.UserCode == "" || verificationURL == "" {
-		return nil, errors.New("Meta 没有返回有效的验证码或验证链接")
+		return nil, NewAppError(ErrCodeLoginFailed, "Meta 没有返回有效的验证码或验证链接", "", map[string]string{"provider": "Meta", "reason": "invalid_code"})
 	}
 	parsedURL, err := url.Parse(verificationURL)
 	if err != nil || parsedURL.Scheme != "https" || parsedURL.User != nil || !metaVerificationHost(parsedURL.Hostname()) {
-		return nil, errors.New("Meta 返回了无效的验证链接")
+		return nil, NewAppError(ErrCodeLoginFailed, "Meta 返回了无效的验证链接", "", map[string]string{"provider": "Meta", "reason": "invalid_url"})
 	}
 	if a.emit != nil && ctx.Err() == nil {
 		a.emit(metaSubscription{}.DeviceEvent(), MetaLoginCode{Code: device.UserCode, URL: verificationURL})
@@ -122,7 +122,7 @@ func (a metaAuthenticator) Login(ctx context.Context, cfg *config.Config, _ *aut
 		}
 		form := url.Values{"client_id": {metaClientID}, "device_code": {device.DeviceCode}, "grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}}
 		if err := metaPost(ctx, client, tokenURL, form.Encode(), "application/x-www-form-urlencoded", "", &token, true); err != nil {
-			return nil, fmt.Errorf("Meta 授权失败: %w", err)
+			return nil, WrapAppError(ErrCodeLoginFailed, "Meta 授权失败", "", map[string]string{"provider": "Meta"}, err)
 		}
 		switch token.Error {
 		case "authorization_pending":
@@ -131,15 +131,15 @@ func (a metaAuthenticator) Login(ctx context.Context, cfg *config.Config, _ *aut
 			interval += 5 * time.Second
 			continue
 		case "access_denied":
-			return nil, errors.New("Meta 授权已拒绝")
+			return nil, NewAppError(ErrCodeDeviceAuthDenied, "Meta 授权已拒绝", "", map[string]string{"provider": "Meta"})
 		case "expired_token":
-			return nil, errors.New("Meta 验证码已过期")
+			return nil, NewAppError(ErrCodeDeviceCodeExpired, "Meta 验证码已过期", "", map[string]string{"provider": "Meta"})
 		case "":
 			if token.AccessToken == "" {
-				return nil, errors.New("Meta 没有返回登录令牌")
+				return nil, NewAppError(ErrCodeLoginFailed, "Meta 没有返回登录令牌", "", map[string]string{"provider": "Meta", "reason": "no_token"})
 			}
 		default:
-			return nil, fmt.Errorf("Meta 授权失败: %s", token.Error)
+			return nil, NewAppError(ErrCodeLoginFailed, fmt.Sprintf("Meta 授权失败: %s", token.Error), "", map[string]string{"provider": "Meta"})
 		}
 		record, err := metaMintAccount(ctx, client, keyURL, token.AccessToken, token.TokenType, token.ExpiresIn)
 		if err == nil && ctx.Err() != nil {
@@ -179,7 +179,7 @@ func metaPost(ctx context.Context, client *http.Client, endpoint, body, contentT
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("请求失败: %w", err)
+		return WrapAppError(ErrCodeUpstreamUnreachable, "请求失败", "", nil, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -187,10 +187,10 @@ func metaPost(ctx context.Context, client *http.Client, endpoint, body, contentT
 		if acceptOAuthError && json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(result) == nil {
 			return nil
 		}
-		return fmt.Errorf("接口返回 %d", resp.StatusCode)
+		return NewAppError(ErrCodeQuotaUnavailable, fmt.Sprintf("接口返回 %d", resp.StatusCode), "", map[string]string{"status": strconv.Itoa(resp.StatusCode)})
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(result); err != nil {
-		return errors.New("接口响应无效")
+		return NewAppError(ErrCodeQuotaParseFailed, "接口响应无效", "", nil)
 	}
 	return nil
 }
@@ -206,13 +206,13 @@ func metaMintAccount(ctx context.Context, client *http.Client, endpoint, dcaToke
 	}
 	body, _ := json.Marshal(map[string]string{"dca_token": dcaToken})
 	if err := metaPost(ctx, client, endpoint, string(body), "application/json", dcaToken, &minted, false); err != nil {
-		return nil, fmt.Errorf("Meta 订阅密钥签发失败: %w", err)
+		return nil, WrapAppError(ErrCodeLoginFailed, "Meta 订阅密钥签发失败", "", map[string]string{"provider": "Meta", "reason": "key_issue"}, err)
 	}
 	if minted.RequirePay || minted.SubsActive != nil && !*minted.SubsActive {
-		return nil, errors.New("Meta 账号没有可用的 Muse 订阅")
+		return nil, NewAppError(ErrCodeSubscriptionExpired, "Meta 账号没有可用的 Muse 订阅", "", map[string]string{"provider": "Meta"})
 	}
 	if minted.APIKey == "" {
-		return nil, errors.New("Meta 没有返回可用的订阅密钥")
+		return nil, NewAppError(ErrCodeLoginFailed, "Meta 没有返回可用的订阅密钥", "", map[string]string{"provider": "Meta", "reason": "no_key"})
 	}
 	file := metaCredentialFileName(minted.Email, dcaToken)
 	baseURL := strings.TrimSpace(minted.BaseURL)

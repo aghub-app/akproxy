@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 )
@@ -30,7 +29,7 @@ var (
 func (openCodeGoSubscription) KeyUsage(ctx context.Context, apiKey string) (AccountUsage, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		return AccountUsage{}, fmt.Errorf("缺少可用 API Key")
+		return AccountUsage{}, NewAppError(ErrCodeEmptyAPIKey, "缺少可用 API Key", "", nil)
 	}
 
 	body, statusCode, err := keyLimits(ctx, openCodeGoUsageURL, apiKey, "")
@@ -46,7 +45,7 @@ func (openCodeGoSubscription) KeyUsage(ctx context.Context, apiKey string) (Acco
 func parseOpenCodeGoUsage(body []byte) (AccountUsage, error) {
 	var raw map[string]any
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return AccountUsage{}, fmt.Errorf("额度数据格式无法识别")
+		return AccountUsage{}, NewAppError(ErrCodeQuotaParseFailed, "额度数据格式无法识别", "", nil)
 	}
 
 	usageObj := raw

@@ -43,19 +43,19 @@ func (r *Runtime) loadSourcesLocked() (apiSourcesFile, error) {
 		return apiSourcesFile{Version: 2, Sources: []apiSourceRecord{}}, nil
 	}
 	if err != nil {
-		return file, fmt.Errorf("读取 API 上游列表失败: %w", err)
+		return file, WrapAppError(ErrCodeConfigRead, "读取 API 上游列表失败", "", map[string]string{"resource": "sources"}, err)
 	}
 	if err := json.Unmarshal(raw, &file); err != nil || file.Sources == nil || file.Version < 0 || file.Version > 2 {
-		return file, fmt.Errorf("解析 API 上游列表失败，文件损坏或版本不支持")
+		return file, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，文件损坏或版本不支持", "", map[string]string{"resource": "sources"})
 	}
 	seen := map[string]bool{}
 	for _, rec := range file.Sources {
 		if rec.ID == "" || seen[rec.ID] || strings.TrimSpace(rec.APIKey) == "" || (file.Version == 2 && rec.Endpoints == nil) {
-			return file, fmt.Errorf("解析 API 上游列表失败，来源记录无效")
+			return file, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，来源记录无效", "", map[string]string{"resource": "sources"})
 		}
 		for _, e := range rec.Endpoints {
 			if !e.valid() {
-				return file, fmt.Errorf("解析 API 上游列表失败，来源端点无效")
+				return file, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，来源端点无效", "", map[string]string{"resource": "sources"})
 			}
 		}
 		seen[rec.ID] = true
@@ -66,7 +66,7 @@ func (r *Runtime) loadSourcesLocked() (apiSourcesFile, error) {
 			return file, err
 		}
 		if _, err := config.ParseConfigBytes(base); err != nil {
-			return file, fmt.Errorf("配置无法读取: %w", err)
+			return file, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
 		}
 		if err := file.upgrade(base); err != nil {
 			return file, err
@@ -82,7 +82,7 @@ func (r *Runtime) saveSourcesLocked(file apiSourcesFile) error {
 		return err
 	}
 	if err := writeAtomic(r.sourcesPath(), data); err != nil {
-		return fmt.Errorf("保存 API 上游列表失败: %w", err)
+		return WrapAppError(ErrCodeConfigWrite, "保存 API 上游列表失败", "", nil, err)
 	}
 	return nil
 }

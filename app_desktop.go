@@ -3,8 +3,6 @@
 package main
 
 import (
-	"fmt"
-
 	"akproxy/internal/desktop"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -58,7 +56,7 @@ func presentMainWindow() {
 // SetPresentation keeps the native menu and window background in sync with the renderer.
 func (a *App) SetPresentation(language string, dark bool) error {
 	if language != "zh-CN" && language != "en" {
-		return fmt.Errorf("界面语言无效")
+		return desktop.NewAppError(desktop.ErrCodeInvalidLanguage, "界面语言无效", "", nil)
 	}
 	if a.aboutMenu != nil {
 		label := "关于 akproxy"

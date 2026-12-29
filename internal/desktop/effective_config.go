@@ -40,7 +40,7 @@ func ensureField(root *yaml.Node, key string) *yaml.Node {
 func readUpstreams(base []byte) (*yaml.Node, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(base, &doc); err != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("配置无法读取: YAML 无效")
+		return nil, NewAppError(ErrCodeConfigRead, "配置无法读取: YAML 无效", "", nil)
 	}
 	root := doc.Content[0]
 	groups := yamlField(root, "api-keys")
@@ -99,7 +99,7 @@ func projectEffectiveConfig(baseYAML []byte, sources apiSourcesFile, authDir str
 		for _, e := range rec.Endpoints {
 			key := upstreamKeys[e.Family]
 			if !e.valid() {
-				return nil, fmt.Errorf("API 上游端点无效")
+				return nil, NewAppError(ErrCodeConfigRead, "API 上游端点无效", "", nil)
 			}
 			item := providerEntry{Endpoint: e, APIKey: rec.APIKey}
 			if e.Family == "openai" {
@@ -115,7 +115,7 @@ func projectEffectiveConfig(baseYAML []byte, sources apiSourcesFile, authDir str
 				*list = yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 			}
 			if list.Kind != yaml.SequenceNode {
-				return nil, fmt.Errorf("配置无法读取: %s 必须是列表", key)
+				return nil, NewAppError(ErrCodeConfigRead, fmt.Sprintf("配置无法读取: %s 必须是列表", key), "", nil)
 			}
 			list.Content = append(list.Content, &node)
 		}
@@ -215,7 +215,7 @@ func (r *Runtime) project(file apiSourcesFile) ([]byte, *config.Config, error) {
 	}
 	cfg, err := config.ParseConfigBytes(data)
 	if err != nil {
-		return nil, nil, fmt.Errorf("配置无法读取: %w", err)
+		return nil, nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
 	}
 	return data, cfg, CheckRunnable(cfg, r.paths.Auth)
 }

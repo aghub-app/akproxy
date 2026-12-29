@@ -17,7 +17,7 @@ import (
 func (r *Runtime) Login(provider string) error {
 	route, ok := r.subscriptions().logins[provider]
 	if !ok {
-		return fmt.Errorf("这个上游不能用浏览器登录")
+		return NewAppError(ErrCodeUnsupportedProvider, "这个上游不能用浏览器登录", "", map[string]string{"reason": "browser_login"})
 	}
 	return r.login(route, nil)
 }
@@ -33,7 +33,7 @@ func (r *Runtime) ReauthorizeAccount(id string) error {
 
 func (r *Runtime) reauthorization(id string) (loginRoute, *reauthTarget, error) {
 	if !filepath.IsLocal(id) || strings.TrimSpace(id) == "" {
-		return loginRoute{}, nil, fmt.Errorf("账号无效")
+		return loginRoute{}, nil, NewAppError(ErrCodeInvalidAccount, "账号无效", "", nil)
 	}
 	records, err := r.accountRecords()
 	if err != nil {
@@ -45,18 +45,18 @@ func (r *Runtime) reauthorization(id string) (loginRoute, *reauthTarget, error) 
 		}
 		route, ok := r.subscriptions().providers[record.Provider]
 		if !ok {
-			return loginRoute{}, nil, fmt.Errorf("这个上游不能用浏览器登录")
+			return loginRoute{}, nil, NewAppError(ErrCodeUnsupportedProvider, "这个上游不能用浏览器登录", "", map[string]string{"reason": "browser_login"})
 		}
 		return route, &reauthTarget{ID: id, Provider: route.Provider}, nil
 	}
-	return loginRoute{}, nil, fmt.Errorf("账号不存在")
+	return loginRoute{}, nil, NewAppError(ErrCodeNotFound, "账号不存在", "", map[string]string{"resource": "account"})
 }
 
 func (r *Runtime) login(route loginRoute, target *reauthTarget) error {
 	r.loginMu.Lock()
 	if r.loginCancel != nil {
 		r.loginMu.Unlock()
-		return fmt.Errorf("已经有一个登录在进行")
+		return NewAppError(ErrCodeLoginInProgress, "已经有一个登录在进行", "", nil)
 	}
 	timeout := 6 * time.Minute
 	if route.service.device != nil {
@@ -91,18 +91,26 @@ func (r *Runtime) login(route loginRoute, target *reauthTarget) error {
 	case <-ctx.Done():
 		unblockCallbackLogin(route)
 		release()
-		return fmt.Errorf("登录已取消")
+		return NewAppError(ErrCodeLoginCancelled, "登录已取消", "", nil)
 	}
 	release()
 
 	if result.err != nil {
 		if errors.Is(result.err, context.Canceled) || errors.Is(result.err, context.DeadlineExceeded) {
-			return fmt.Errorf("登录已取消")
+			return NewAppError(ErrCodeLoginCancelled, "登录已取消", "", nil)
 		}
-		return fmt.Errorf("登录失败: %w", result.err)
+		var appErr *AppError
+		if errors.As(result.err, &appErr) && appErr != nil {
+			return appErr
+		}
+		classified := ClassifyError(result.err)
+		if classified.Code != ErrCodeUnknown {
+			return classified
+		}
+		return WrapAppError(ErrCodeLoginFailed, "登录失败: "+result.err.Error(), "", nil, result.err)
 	}
 	if result.record == nil {
-		return fmt.Errorf("登录失败: 上游没有返回账号")
+		return NewAppError(ErrCodeLoginFailed, "登录失败: 上游没有返回账号", "", map[string]string{"reason": "no_account"})
 	}
 	label := accountLabel(result.record)
 	r.emit("login:done", Account{ID: result.record.ID, Provider: result.record.Provider, Label: label})

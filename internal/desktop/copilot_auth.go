@@ -2,8 +2,6 @@ package desktop
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -35,7 +33,7 @@ func (copilotAuthenticator) RefreshLead() *time.Duration {
 
 func (a copilotAuthenticator) Login(ctx context.Context, cfg *config.Config, _ *auth.LoginOptions) (*coreauth.Auth, error) {
 	if cfg == nil {
-		return nil, errors.New("GitHub Copilot 配置不可用")
+		return nil, NewAppError(ErrCodeLoginFailed, "GitHub Copilot 配置不可用", "", map[string]string{"provider": "GitHub Copilot", "reason": "config"})
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -64,15 +62,15 @@ func (a copilotAuthenticator) Login(ctx context.Context, cfg *config.Config, _ *
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("获取 GitHub Copilot 验证码失败: %w", err)
+		return nil, WrapAppError(ErrCodeLoginFailed, "获取 GitHub Copilot 验证码失败", "", map[string]string{"provider": "GitHub Copilot", "reason": "code_request"}, err)
 	}
 	verificationURL := strings.TrimSpace(device.VerificationURI)
 	if strings.TrimSpace(device.DeviceCode) == "" || strings.TrimSpace(device.UserCode) == "" || verificationURL == "" {
-		return nil, errors.New("GitHub Copilot 没有返回有效的验证码或验证链接")
+		return nil, NewAppError(ErrCodeLoginFailed, "GitHub Copilot 没有返回有效的验证码或验证链接", "", map[string]string{"provider": "GitHub Copilot", "reason": "invalid_code"})
 	}
 	parsedURL, err := url.Parse(verificationURL)
 	if err != nil || parsedURL.Scheme != "https" || parsedURL.User != nil || !copilotVerificationHost(parsedURL.Hostname()) {
-		return nil, errors.New("GitHub Copilot 返回了无效的验证链接")
+		return nil, NewAppError(ErrCodeLoginFailed, "GitHub Copilot 返回了无效的验证链接", "", map[string]string{"provider": "GitHub Copilot", "reason": "invalid_url"})
 	}
 	if a.emit != nil && ctx.Err() == nil {
 		a.emit(copilotSubscription{}.DeviceEvent(), CopilotLoginCode{Code: device.UserCode, URL: verificationURL})
@@ -91,12 +89,12 @@ func (a copilotAuthenticator) Login(ctx context.Context, cfg *config.Config, _ *
 			return nil, ctx.Err()
 		}
 		if pollCtx.Err() != nil {
-			return nil, errors.New("GitHub Copilot 验证码已过期")
+			return nil, NewAppError(ErrCodeDeviceCodeExpired, "GitHub Copilot 验证码已过期", "", map[string]string{"provider": "GitHub Copilot"})
 		}
 		if strings.Contains(err.Error(), "denied") {
-			return nil, errors.New("GitHub Copilot 授权已拒绝")
+			return nil, NewAppError(ErrCodeDeviceAuthDenied, "GitHub Copilot 授权已拒绝", "", map[string]string{"provider": "GitHub Copilot"})
 		}
-		return nil, fmt.Errorf("GitHub Copilot 授权失败: %w", err)
+		return nil, WrapAppError(ErrCodeLoginFailed, "GitHub Copilot 授权失败", "", map[string]string{"provider": "GitHub Copilot"}, err)
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

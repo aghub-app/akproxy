@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"regexp"
 	"strconv"
@@ -17,11 +18,25 @@ import (
 type ErrorCode string
 
 const (
+	// Service & listener errors
 	ErrCodePortInUse           ErrorCode = "PORT_IN_USE"
+	ErrCodeNoAvailablePort     ErrorCode = "NO_AVAILABLE_PORT"
 	ErrCodeNoClientKeys        ErrorCode = "NO_CLIENT_KEYS"
+	ErrCodeDuplicateClientKey  ErrorCode = "DUPLICATE_CLIENT_KEY"
 	ErrCodeInvalidPort         ErrorCode = "INVALID_PORT"
 	ErrCodeInvalidListenHost   ErrorCode = "INVALID_LISTEN_HOST"
+	ErrCodeInvalidListenScope  ErrorCode = "INVALID_LISTEN_SCOPE"
 	ErrCodeInvalidProxyURL     ErrorCode = "INVALID_PROXY_URL"
+	ErrCodeInvalidRouting      ErrorCode = "INVALID_ROUTING_STRATEGY"
+	ErrCodeTLSCertRequired     ErrorCode = "TLS_CERT_REQUIRED"
+	ErrCodeInvalidAuthDir      ErrorCode = "INVALID_AUTH_DIR"
+	ErrCodeServiceNotRunning   ErrorCode = "SERVICE_NOT_RUNNING"
+	ErrCodeServiceAlreadyUp    ErrorCode = "SERVICE_ALREADY_RUNNING"
+	ErrCodeServiceStartFailed  ErrorCode = "SERVICE_START_FAILED"
+	ErrCodeServiceStartTimeout ErrorCode = "SERVICE_START_TIMEOUT"
+	ErrCodeServiceStopTimeout  ErrorCode = "SERVICE_STOP_TIMEOUT"
+
+	// Upstream, network & probe errors
 	ErrCodeRegionBlocked       ErrorCode = "REGION_BLOCKED"
 	ErrCodeGitHubRateLimit     ErrorCode = "GITHUB_RATE_LIMIT"
 	ErrCodeInvalidBaseURL      ErrorCode = "INVALID_BASE_URL"
@@ -31,19 +46,46 @@ const (
 	ErrCodeUpstreamTimeout     ErrorCode = "UPSTREAM_TIMEOUT"
 	ErrCodeTLSError            ErrorCode = "TLS_ERROR"
 	ErrCodeNoModelsDetected    ErrorCode = "NO_MODELS_DETECTED"
+	ErrCodeModelsReadFailed    ErrorCode = "MODELS_READ_FAILED"
 	ErrCodeDuplicateSource     ErrorCode = "DUPLICATE_SOURCE"
-	ErrCodeServiceNotRunning   ErrorCode = "SERVICE_NOT_RUNNING"
-	ErrCodeServiceAlreadyUp    ErrorCode = "SERVICE_ALREADY_RUNNING"
-	ErrCodeServiceStartTimeout ErrorCode = "SERVICE_START_TIMEOUT"
-	ErrCodeInvalidCallback     ErrorCode = "INVALID_CALLBACK"
-	ErrCodeLoginExpired        ErrorCode = "LOGIN_EXPIRED"
-	ErrCodeLoginInProgress     ErrorCode = "LOGIN_IN_PROGRESS"
-	ErrCodeLoginCancelled      ErrorCode = "LOGIN_CANCELLED"
-	ErrCodeNotFound            ErrorCode = "NOT_FOUND"
-	ErrCodeConfigRead          ErrorCode = "CONFIG_READ_FAILED"
-	ErrCodeConfigWrite         ErrorCode = "CONFIG_WRITE_FAILED"
-	ErrCodeCLIInstallFailed    ErrorCode = "CLI_INSTALL_FAILED"
-	ErrCodeUnknown             ErrorCode = "UNKNOWN"
+	ErrCodeUnsupportedProvider ErrorCode = "UNSUPPORTED_PROVIDER"
+	ErrCodeTemplateNotSelected ErrorCode = "TEMPLATE_NOT_SELECTED"
+	ErrCodeTemplateNotProxy    ErrorCode = "TEMPLATE_NOT_PROXYABLE"
+	ErrCodeCatalogUnavailable  ErrorCode = "CATALOG_UNAVAILABLE"
+	ErrCodeKeyValidationFailed ErrorCode = "KEY_VALIDATION_FAILED"
+
+	// Account & login errors
+	ErrCodeInvalidCallback   ErrorCode = "INVALID_CALLBACK"
+	ErrCodeLoginExpired      ErrorCode = "LOGIN_EXPIRED"
+	ErrCodeLoginInProgress   ErrorCode = "LOGIN_IN_PROGRESS"
+	ErrCodeLoginCancelled    ErrorCode = "LOGIN_CANCELLED"
+	ErrCodeLoginFailed       ErrorCode = "LOGIN_FAILED"
+	ErrCodeDeviceCodeExpired ErrorCode = "DEVICE_CODE_EXPIRED"
+	ErrCodeDeviceAuthDenied  ErrorCode = "DEVICE_AUTH_DENIED"
+	ErrCodeAccountMismatch   ErrorCode = "ACCOUNT_MISMATCH"
+	ErrCodeInvalidAccount    ErrorCode = "INVALID_ACCOUNT"
+	ErrCodeAccountReadFailed ErrorCode = "ACCOUNT_READ_FAILED"
+	ErrCodeAccountDelFailed  ErrorCode = "ACCOUNT_DELETE_FAILED"
+	ErrCodeNotFound          ErrorCode = "NOT_FOUND"
+
+	// Quota errors
+	ErrCodeQuotaNoToken        ErrorCode = "QUOTA_NO_TOKEN"
+	ErrCodeQuotaUnavailable    ErrorCode = "QUOTA_UNAVAILABLE"
+	ErrCodeQuotaNoWindows      ErrorCode = "QUOTA_NO_WINDOWS"
+	ErrCodeQuotaParseFailed    ErrorCode = "QUOTA_PARSE_FAILED"
+	ErrCodeSubscriptionExpired ErrorCode = "SUBSCRIPTION_EXPIRED"
+
+	// App, config, CLI & updater errors
+	ErrCodeAppNotReady           ErrorCode = "APP_NOT_READY"
+	ErrCodeInvalidLanguage       ErrorCode = "INVALID_LANGUAGE"
+	ErrCodeInvalidCheckInterval  ErrorCode = "INVALID_CHECK_INTERVAL"
+	ErrCodeUpdateDevBuild        ErrorCode = "UPDATE_DEV_BUILD"
+	ErrCodeUpdateBusy            ErrorCode = "UPDATE_BUSY"
+	ErrCodeUpdateMissingChecksum ErrorCode = "UPDATE_MISSING_CHECKSUM"
+	ErrCodeConfigRead            ErrorCode = "CONFIG_READ_FAILED"
+	ErrCodeConfigWrite           ErrorCode = "CONFIG_WRITE_FAILED"
+	ErrCodeCLIInstallFailed      ErrorCode = "CLI_INSTALL_FAILED"
+	ErrCodeUnknown               ErrorCode = "UNKNOWN"
 )
 
 // FixAction identifies a safe, frontend-triggered recovery action for an AppError.
@@ -110,13 +152,12 @@ func WrapAppError(code ErrorCode, message string, fix string, params map[string]
 	}
 }
 
-var (
-	bindPortPattern   = regexp.MustCompile(`:(\d{1,5})(?:\b|$)`)
-	httpStatusPattern = regexp.MustCompile(`(?:HTTP\s*|返回\s*)(\d{3})`)
-)
+var bindPortPattern = regexp.MustCompile(`:(\d{1,5})(?:\b|$)`)
 
 // ClassifyError converts any Go error into a structured AppError suitable for frontend
-// localization and actionable recovery.
+// localization and actionable recovery. Domain errors constructed as *AppError pass
+// through directly without brittle substring matching; only external OS, network, SDK,
+// and updater errors are classified here.
 func ClassifyError(err error) *AppError {
 	if err == nil {
 		return nil
@@ -129,19 +170,12 @@ func ClassifyError(err error) *AppError {
 	raw := strings.TrimSpace(err.Error())
 	lower := strings.ToLower(raw)
 
-	// Match the provider's specific code before treating an HTTP 403 as a bad key.
-	if strings.Contains(lower, "unsupported_country_region_territory") ||
-		(strings.Contains(lower, "code_exchange_failed") && strings.Contains(lower, "403") &&
-			(strings.Contains(lower, "region") || strings.Contains(lower, "country") || strings.Contains(lower, "territory"))) {
-		return NewAppError(ErrCodeRegionBlocked, "当前地区不受支持，请检查出站代理和节点地区", FixOpenSettingsService, nil)
-	}
-
+	// 1. Typed errors from sibling internal packages
 	var ghRateLimit *updates.RateLimitError
 	if errors.As(err, &ghRateLimit) || errors.Is(err, updates.ErrRateLimited) ||
 		strings.Contains(lower, "api rate limit exceeded") ||
 		strings.Contains(lower, "secondary rate limit") ||
-		strings.Contains(lower, "github rate limit") ||
-		strings.Contains(raw, "GitHub 请求频率受限") {
+		strings.Contains(lower, "github rate limit") {
 		params := map[string]string{}
 		if ghRateLimit != nil && !ghRateLimit.ResetAt.IsZero() {
 			params["resetAt"] = ghRateLimit.ResetAt.Local().Format("15:04")
@@ -155,7 +189,18 @@ func ClassifyError(err error) *AppError {
 		)
 	}
 
-	// 1. OS / network typed errors
+	if errors.Is(err, updates.ErrMissingChecksum) {
+		return WrapAppError(ErrCodeUpdateMissingChecksum, "更新缺少有效的 SHA-256 校验信息", "", nil, err)
+	}
+
+	// 2. External provider / SDK errors
+	if strings.Contains(lower, "unsupported_country_region_territory") ||
+		(strings.Contains(lower, "code_exchange_failed") && strings.Contains(lower, "403") &&
+			(strings.Contains(lower, "region") || strings.Contains(lower, "country") || strings.Contains(lower, "territory"))) {
+		return NewAppError(ErrCodeRegionBlocked, "当前地区不受支持，请检查出站代理和节点地区", FixOpenSettingsService, nil)
+	}
+
+	// 3. OS / network typed errors
 	if errors.Is(err, syscall.EADDRINUSE) ||
 		strings.Contains(lower, "address already in use") ||
 		strings.Contains(lower, "only one usage of each socket address") {
@@ -173,54 +218,18 @@ func ClassifyError(err error) *AppError {
 		return WrapAppError(ErrCodeUpstreamTimeout, raw, "", nil, err)
 	}
 
+	if errors.Is(err, context.Canceled) {
+		return WrapAppError(ErrCodeLoginCancelled, raw, "", nil, err)
+	}
+
 	if strings.Contains(lower, "x509:") || strings.Contains(lower, "tls:") {
 		return WrapAppError(ErrCodeTLSError, raw, "", nil, err)
 	}
 
 	if strings.Contains(lower, "no such host") ||
 		strings.Contains(lower, "connection refused") ||
-		strings.Contains(lower, "network is unreachable") ||
-		strings.Contains(raw, "无法连接到目标地址") ||
-		strings.Contains(raw, "无法读取模型列表") {
+		strings.Contains(lower, "network is unreachable") {
 		return WrapAppError(ErrCodeUpstreamUnreachable, raw, "", nil, err)
-	}
-
-	// 2. Domain / validation errors
-	switch {
-	case strings.Contains(raw, "至少保留一把客户端密钥") || strings.Contains(raw, "没有客户端密钥"):
-		return WrapAppError(ErrCodeNoClientKeys, raw, FixOpenSettingsKeys, nil, err)
-	case strings.Contains(raw, "端口要在") || strings.Contains(raw, "1 到 65535 之间"):
-		return WrapAppError(ErrCodeInvalidPort, raw, FixOpenSettingsService, nil, err)
-	case strings.Contains(raw, "自定义监听地址") || strings.Contains(raw, "服务地址无效"):
-		return WrapAppError(ErrCodeInvalidListenHost, raw, FixOpenSettingsService, nil, err)
-	case strings.Contains(raw, "未探测到可用模型"):
-		return WrapAppError(ErrCodeNoModelsDetected, raw, "", nil, err)
-	case strings.Contains(raw, "Base URL"):
-		return WrapAppError(ErrCodeInvalidBaseURL, raw, "", nil, err)
-	case strings.Contains(raw, "API Key 不能为空") || strings.Contains(raw, "缺少可用 API Key"):
-		return WrapAppError(ErrCodeEmptyAPIKey, raw, "", nil, err)
-	case strings.Contains(raw, "API Key 无效") || strings.Contains(raw, "无权限") || hasHTTPStatus(raw, "401", "403"):
-		return WrapAppError(ErrCodeAuthInvalid, raw, "", nil, err)
-	case strings.Contains(raw, "已添加"):
-		return WrapAppError(ErrCodeDuplicateSource, raw, "", nil, err)
-	case strings.Contains(raw, "服务尚未启动") || strings.Contains(raw, "服务没有在运行"):
-		return WrapAppError(ErrCodeServiceNotRunning, raw, FixStartService, nil, err)
-	case strings.Contains(raw, "服务已经在运行"):
-		return WrapAppError(ErrCodeServiceAlreadyUp, raw, "", nil, err)
-	case strings.Contains(raw, "服务启动超时"):
-		return WrapAppError(ErrCodeServiceStartTimeout, raw, FixOpenSettingsService, nil, err)
-	case strings.Contains(raw, "已经有一个登录在进行"):
-		return WrapAppError(ErrCodeLoginInProgress, raw, "", nil, err)
-	case strings.Contains(raw, "登录已取消") || errors.Is(err, context.Canceled):
-		return WrapAppError(ErrCodeLoginCancelled, raw, "", nil, err)
-	case strings.Contains(raw, "不存在"):
-		return WrapAppError(ErrCodeNotFound, raw, "", nil, err)
-	case strings.Contains(raw, "读取配置失败") || strings.Contains(raw, "解析 API 上游列表失败") || strings.Contains(raw, "读取 API 上游列表失败"):
-		return WrapAppError(ErrCodeConfigRead, raw, "", nil, err)
-	case strings.Contains(raw, "写入") && strings.Contains(raw, "失败") || strings.Contains(raw, "保存") && strings.Contains(raw, "失败"):
-		return WrapAppError(ErrCodeConfigWrite, raw, "", nil, err)
-	case strings.Contains(raw, "akproxy 命令") || strings.Contains(raw, "终端 PATH"):
-		return WrapAppError(ErrCodeCLIInstallFailed, raw, "", nil, err)
 	}
 
 	return &AppError{
@@ -248,19 +257,6 @@ func isNetTimeout(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
-func hasHTTPStatus(raw string, codes ...string) bool {
-	match := httpStatusPattern.FindStringSubmatch(raw)
-	if len(match) != 2 {
-		return false
-	}
-	for _, code := range codes {
-		if match[1] == code {
-			return true
-		}
-	}
-	return false
-}
-
 func nonEmptyParams(params map[string]string) map[string]string {
 	if len(params) == 0 {
 		return nil
@@ -274,4 +270,22 @@ func portInUseError(port int, cause error) *AppError {
 		params["port"] = strconv.Itoa(port)
 	}
 	return WrapAppError(ErrCodePortInUse, "端口已被占用", FixSwitchFreePort, nonEmptyParams(params), cause)
+}
+
+func authStatusError(status int) *AppError {
+	return NewAppError(
+		ErrCodeAuthInvalid,
+		fmt.Sprintf("API Key 无效或无权限（HTTP %d）", status),
+		"",
+		map[string]string{"status": strconv.Itoa(status)},
+	)
+}
+
+func quotaStatusError(status int) *AppError {
+	return NewAppError(
+		ErrCodeQuotaUnavailable,
+		fmt.Sprintf("额度接口返回 %d", status),
+		"",
+		map[string]string{"status": strconv.Itoa(status)},
+	)
 }
