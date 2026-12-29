@@ -262,6 +262,37 @@ export interface LocalImportScanResult {
 }
 
 /**
+ * LocalSubscriptionCandidate is a secret-free summary of one locally discovered
+ * OAuth subscription account that can be imported into akproxy.
+ */
+export interface LocalSubscriptionCandidate {
+    "id": string;
+    "serviceId": string;
+    "provider": string;
+    "source": string;
+    "label": string;
+    "plan": string;
+    "alreadyAdded": boolean;
+}
+
+/**
+ * LocalSubscriptionImportResult reports which selected candidates were imported or skipped.
+ */
+export interface LocalSubscriptionImportResult {
+    "imported": Account[] | null;
+    "skipped": string[] | null;
+}
+
+/**
+ * LocalSubscriptionScanResult reports whether a local Magpie logins store was found
+ * along with all importable, secret-free subscription candidates.
+ */
+export interface LocalSubscriptionScanResult {
+    "found": boolean;
+    "candidates": LocalSubscriptionCandidate[] | null;
+}
+
+/**
  * ProviderTemplate is the frontend-safe summary of a proxyable models.dev provider template.
  */
 export interface ProviderTemplate {

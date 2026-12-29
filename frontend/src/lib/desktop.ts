@@ -12,6 +12,7 @@ import { groupSources } from "./navigation";
 export type {
   Account, AccountUsage, APISource, APISourceModel, AppPrefs, ClientKeyEntry,
   LocalImportBatchResult, LocalImportCandidate, LocalImportItemResult, LocalImportScanResult,
+  LocalSubscriptionCandidate, LocalSubscriptionImportResult, LocalSubscriptionScanResult,
   ProviderTemplate, SubscriptionUsageEntry, UsageWindow,
 } from "../../bindings/akproxy/internal/desktop/models";
 export { UpdateState, type BuildInfo, type UpdatePrefsStatus } from "../../bindings/akproxy/models";
@@ -74,6 +75,8 @@ export const api = {
   quitApp: () => app.QuitApp(),
   resizeTrayWindow: (height: number) => app.ResizeTrayWindow(height),
   deleteAccount: (id: string) => app.DeleteAccount(id),
+  scanLocalSubscriptions: () => app.ScanLocalSubscriptions(),
+  importLocalSubscriptions: (ids: string[]) => app.ImportLocalSubscriptions(ids),
   apiSources: async () => {
     const rows = await app.APISources("all");
     if (!rows) throw new Error("读取 API 上游列表失败");
