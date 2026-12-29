@@ -19,7 +19,7 @@ function openExternalLink(event: MouseEvent<HTMLAnchorElement>) {
 }
 
 export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
-  const { t, locale } = usePresentation();
+  const { t } = usePresentation();
   const client = useQueryClient();
   const status = useQuery({ queryKey: ["update-prefs"], queryFn: api.updatePrefStatus });
   const updates = useUpdateActions();
@@ -75,26 +75,19 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
               ) : null}
             </div>
             <span className="caption soft">{isServer && "Server · "}{current.platform}</span>
-            {isServer ? null : downloading ? (
-              <span className="caption soft">{t("正在更新到 v{version}", { version: current.latestVersion })}</span>
-            ) : current.latestVersion ? (
-              <button
-                type="button"
-                className="cursor-pointer text-left text-sm text-primary underline-offset-4 hover:underline focus-visible:underline"
-                onClick={updates.show}
-              >
-                {t("发现新版本 v{version}，查看详情", { version: current.latestVersion })}
-              </button>
-            ) : current.lastCheckAt ? (
-              <span className="caption soft tabular-nums">
-                {t(current.lastCheckResult || "检查完成")} · {t("上次检查 {time}", { time: new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(new Date(current.lastCheckAt.replace(" ", "T"))) })}
-              </span>
-            ) : null}
           </div>
         </div>
         {isServer ? null : current.readyVersion ? (
           <Button size="sm" loading={updates.pending === "restart"} disabled={save.isPending} onClick={() => updates.run("restart")}>
             {t("重启以更新到 v{version}", { version: current.readyVersion })}
+          </Button>
+        ) : current.state === "available" && current.latestVersion ? (
+          <Button size="sm" loading={updates.pending === "download"} disabled={save.isPending} onClick={() => updates.run("download")}>
+            {t("下载 v{version}", { version: current.latestVersion })}
+          </Button>
+        ) : downloading ? (
+          <Button variant="outline" size="sm" loading disabled>
+            {t("正在更新")}
           </Button>
         ) : (
           <Button
@@ -102,7 +95,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
             size="sm"
             data-sound="refresh"
             loading={updates.pending === "check" || current.state === "checking"}
-            disabled={downloading || save.isPending}
+            disabled={save.isPending}
             onClick={() => updates.run("check")}
           >
             {t("检查更新")}

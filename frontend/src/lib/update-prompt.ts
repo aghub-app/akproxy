@@ -1,13 +1,15 @@
 import type { UpdatePrefsStatus } from "../../bindings/akproxy/models";
 
+const RELEASES_TAG_BASE = "https://github.com/aghub-app/akproxy/releases/tag/";
+
 export type UpdateAction = "check" | "download" | "restart";
 
 export function updatePrompt(state: `${UpdatePrefsStatus["state"]}`) {
   switch (state) {
     case "available":
-      return { title: "发现新版本 v{version}", detail: "下载后可选择重启时间", action: "download", button: "下载", dismiss: "忽略" } as const;
+      return { title: "发现新版本 v{version}", detail: "", action: "download", button: "下载", dismiss: "忽略" } as const;
     case "ready":
-      return { title: "新版本 v{version} 已就绪", detail: "重启即可完成更新，代理将停止运行", action: "restart", button: "重启更新", dismiss: "稍后" } as const;
+      return { title: "新版本 v{version} 已就绪", detail: "重启时代理会暂时停止", action: "restart", button: "重启更新", dismiss: "稍后" } as const;
     case "downloading":
       return { title: "正在更新到 v{version}", detail: "", action: null, button: "", dismiss: "关闭" } as const;
     case "check-failed":
@@ -19,6 +21,24 @@ export function updatePrompt(state: `${UpdatePrefsStatus["state"]}`) {
     default:
       return null;
   }
+}
+
+export function formatVersionTag(version: string) {
+  const trimmed = version.trim();
+  if (!trimmed || trimmed === "dev") return "";
+  return trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
+}
+
+export function releaseTagURL(version: string) {
+  const tag = formatVersionTag(version);
+  return tag ? `${RELEASES_TAG_BASE}${encodeURIComponent(tag)}` : "";
+}
+
+export function versionTransition(currentVersion: string, targetVersion: string) {
+  const from = formatVersionTag(currentVersion);
+  const to = formatVersionTag(targetVersion);
+  if (!from || !to || from === to) return "";
+  return `${from} → ${to}`;
 }
 
 export function downloadPercent(written: number, total: number) {

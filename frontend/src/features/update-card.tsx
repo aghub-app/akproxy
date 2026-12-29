@@ -1,16 +1,15 @@
 import { Events } from "@wailsio/runtime";
+import { ArrowUpRight } from "kubai-icons-react/line";
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { Badge } from "@/components/ui/badge";
+import { ErrorMessage } from "@/components/error-message";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { fixActionLabel, notifyAppError, runErrorFix } from "@/lib/error-toast";
 import { type AppErrorPayload, formatAppError } from "@/lib/errors";
+import { openExternalURL } from "@/lib/runtime";
 import { useUIMotion } from "@/lib/ui-motion";
-import { downloadPercent, type UpdateAction, type updatePrompt } from "@/lib/update-prompt";
+import { downloadPercent, releaseTagURL, type UpdateAction, type updatePrompt, versionTransition } from "@/lib/update-prompt";
 import { usePresentation } from "@/presentation";
 
 function DownloadProgress() {
@@ -43,21 +42,32 @@ function DownloadProgress() {
 type CardProps = {
   prompt: NonNullable<ReturnType<typeof updatePrompt>>;
   version: string;
-  notes: string;
+  currentVersion?: string;
+  showChangelog?: boolean;
   error?: AppErrorPayload | null;
   pending: UpdateAction | null;
   run: (action: UpdateAction) => void;
   dismiss: () => void;
 };
 
-export function UpdateCard({ prompt, version, notes, error, pending, run, dismiss }: CardProps) {
+export function UpdateCard({
+  prompt,
+  version,
+  currentVersion = "",
+  showChangelog = false,
+  error,
+  pending,
+  run,
+  dismiss,
+}: CardProps) {
   const { t, locale } = usePresentation();
   const { reduced, transition } = useUIMotion(0.18);
-  const [expanded, setExpanded] = useState(false);
   const { action } = prompt;
-  const hasNotes = !!notes.trim();
   const formattedError = error && error.code && error.code !== "UNKNOWN" ? formatAppError(error, locale) : null;
-  const detailText = formattedError ? formattedError.title : t(prompt.detail);
+  const errorDetailText = formattedError ? formattedError.title : (prompt.detail ? t(prompt.detail) : "");
+  const span = showChangelog ? versionTransition(currentVersion, version) : "";
+  const subtitleText = [span, prompt.detail ? t(prompt.detail) : ""].filter(Boolean).join(" · ");
+  const changelogURL = showChangelog ? releaseTagURL(version) : "";
   const fix = formattedError?.fix;
 
   return (
@@ -70,35 +80,36 @@ export function UpdateCard({ prompt, version, notes, error, pending, run, dismis
       transition={transition}
     >
       <motion.div key={prompt.title} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={transition} className="flex flex-col gap-1">
-        <div aria-live="polite" className="flex items-center gap-2">
+        <div aria-live="polite">
           <h2 className="card-title wrap-anywhere">{t(prompt.title, { version })}</h2>
-          {version.includes("-rc.") ? <Badge variant="secondary">RC</Badge> : null}
         </div>
-        {action ? <p className="caption soft">{detailText}</p> : <DownloadProgress />}
+        {action ? (
+          error ? (
+            <ErrorMessage
+              error={error}
+              title={errorDetailText}
+              locale={locale}
+              variant="compact"
+              titleClassName="caption soft"
+            />
+          ) : subtitleText ? (
+            <p className="caption soft tabular-nums">{subtitleText}</p>
+          ) : null
+        ) : <DownloadProgress />}
       </motion.div>
-      {hasNotes && expanded ? (
-        <ScrollArea className="h-auto max-h-36 [&_[data-slot=scroll-area-viewport]]:max-h-36" scrollFade scrollbarGutter overscrollContain>
-          <div id="update-notes" className="body-copy wrap-anywhere [&_a]:underline [&_li]:ml-5 [&_ol]:list-decimal [&_p]:my-1 [&_pre]:whitespace-pre-wrap [&_ul]:list-disc">
-            <Markdown
-              remarkPlugins={[remarkGfm]}
-              components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> }}
-            >
-              {notes}
-            </Markdown>
-          </div>
-        </ScrollArea>
-      ) : null}
       <div className="flex flex-wrap items-center justify-end gap-1">
-        {hasNotes ? (
-          <button
-            type="button"
-            className="caption soft mr-auto cursor-pointer py-1 underline-offset-4 hover:underline focus-visible:underline"
-            aria-expanded={expanded}
-            aria-controls={expanded ? "update-notes" : undefined}
-            onClick={() => setExpanded(!expanded)}
+        {changelogURL ? (
+          <a
+            href={changelogURL}
+            className="caption soft focus-outline mr-auto inline-flex items-center gap-0.5 rounded-sm py-1 underline-offset-4 hover:text-foreground hover:underline"
+            onClick={(event) => {
+              event.preventDefault();
+              void openExternalURL(changelogURL).catch((openError: unknown) => notifyAppError(openError, { locale }));
+            }}
           >
-            {expanded ? t("收起更新说明") : t("查看更新说明")}
-          </button>
+            {t("更新日志")}
+            <ArrowUpRight size={13} trigger="auto" />
+          </a>
         ) : null}
         <Button size="sm" variant="ghost" disabled={pending === "restart"} onClick={dismiss}>{t(prompt.dismiss)}</Button>
         {fix ? (
@@ -118,10 +129,7 @@ export function UpdateCard({ prompt, version, notes, error, pending, run, dismis
             size="sm"
             loading={pending === action}
             disabled={!!pending}
-            onClick={() => {
-              setExpanded(false);
-              run(action);
-            }}
+            onClick={() => run(action)}
           >
             {t(prompt.button)}
           </Button>

@@ -11,7 +11,6 @@ import { UpdateCard } from "./update-card";
 type UpdateActions = {
   run: (action: UpdateAction) => void;
   pending: UpdateAction | null;
-  show: () => void;
 };
 
 const UpdateContext = createContext<UpdateActions | null>(null);
@@ -28,6 +27,7 @@ const operations = { check: api.checkUpdates, download: api.downloadPendingUpdat
 // Only dismissal and transient button feedback belong to the main WebView.
 export function UpdateCenter({ children }: { children: ReactNode }) {
   const { data, refetch } = useQuery({ queryKey: ["update-prefs"], queryFn: api.updatePrefStatus });
+  const build = useQuery({ queryKey: ["build-info"], queryFn: api.buildInfo, staleTime: Infinity });
   const [dismissed, setDismissed] = useState(false);
   const action = useMutation({
     mutationFn: (name: UpdateAction) => operations[name](),
@@ -41,9 +41,9 @@ export function UpdateCenter({ children }: { children: ReactNode }) {
     },
   });
   const pending = action.isPending ? action.variables : null;
-  const show = () => setDismissed(false);
   const prompt = data && updatePrompt(data.state);
   const version = data?.readyVersion || data?.latestVersion || "";
+  const showChangelog = data?.state === "available" || data?.state === "ready";
 
   useEffect(() => setDismissed(false), [data?.state, data?.prefs.updateChannel, version]);
   useEffect(() => Events.On("updates:up-to-date", () => {
@@ -51,14 +51,15 @@ export function UpdateCenter({ children }: { children: ReactNode }) {
   }), []);
 
   return (
-    <UpdateContext.Provider value={{ run: action.mutate, pending, show }}>
+    <UpdateContext.Provider value={{ run: action.mutate, pending }}>
       {children}
       {data && prompt && !dismissed ? (
         <UpdateCard
           key={version}
           prompt={prompt}
           version={version}
-          notes={data.state === "available" || data.state === "ready" ? data.releaseNotes : ""}
+          currentVersion={build.data?.version ?? ""}
+          showChangelog={showChangelog}
           error={data.state.endsWith("-failed") ? (data.lastError ?? null) : null}
           pending={pending}
           run={action.mutate}

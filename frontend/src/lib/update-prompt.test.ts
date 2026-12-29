@@ -1,13 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { translate } from "./i18n.ts";
-import { downloadPercent, updatePrompt } from "./update-prompt.ts";
+import { downloadPercent, formatVersionTag, releaseTagURL, updatePrompt, versionTransition } from "./update-prompt.ts";
 
 test("background checks and staging have no prompt", () => {
   for (const state of ["", "checking", "silent"] as const) assert.equal(updatePrompt(state), null);
   assert.equal(updatePrompt("available")?.action, "download");
+  assert.equal(updatePrompt("available")?.detail, "");
   assert.equal(updatePrompt("downloading")?.action, null);
   assert.equal(updatePrompt("ready")?.action, "restart");
+  assert.equal(updatePrompt("ready")?.detail, "重启时代理会暂时停止");
+});
+
+test("version span and release tag URL normalize prefixes and ignore dev builds", () => {
+  assert.equal(formatVersionTag("1.0.2"), "v1.0.2");
+  assert.equal(formatVersionTag("v1.1.0-rc.1"), "v1.1.0-rc.1");
+  assert.equal(formatVersionTag("dev"), "");
+  assert.equal(versionTransition("1.0.2", "1.1.0-rc.1"), "v1.0.2 → v1.1.0-rc.1");
+  assert.equal(versionTransition("dev", "1.1.0"), "");
+  assert.equal(versionTransition("1.1.0", "1.1.0"), "");
+  assert.equal(releaseTagURL("1.1.0-rc.1"), "https://github.com/aghub-app/akproxy/releases/tag/v1.1.0-rc.1");
+  assert.equal(releaseTagURL("dev"), "");
 });
 
 test("retries target the failed operation", () => {
