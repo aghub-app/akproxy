@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"akproxy/internal/plugins"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	sdkapi "github.com/router-for-me/CLIProxyAPI/v8/sdk/api"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -19,6 +21,12 @@ import (
 
 // Runtime owns the saved config and the embedded proxy process.
 type Runtime struct {
+	pluginOnce   sync.Once
+	plugins      *plugins.Service
+	pluginErr    error
+	pluginClient *http.Client
+	pluginRoutes *pluginRoutes
+
 	paths     Paths
 	publicURL string // Advertised server root only. Internal callers use the bound address.
 
@@ -188,12 +196,21 @@ func (r *Runtime) start() error {
 	}
 	listen := SavedListen(cfg)
 	manager := coreauth.NewManager(r.accountStore(), authSelector(cfg), nil)
-	svc, err := cliproxy.NewBuilder().
+	backend, pluginErr := r.Plugins()
+	if pluginErr != nil {
+		r.emit("plugins:status", plugins.Event{Action: "restore", Error: plugins.Storage})
+	}
+	routes := &pluginRoutes{models: r.modelsSync, manager: manager, backend: backend, access: access.NewManager(), routes: map[string]*pluginExecutor{}}
+	builder := cliproxy.NewBuilder().WithRequestAccessManager(routes.access)
+	if !cfg.Plugins.Enabled {
+		builder.WithPluginInterceptorHost(routes)
+	}
+	svc, err := builder.
 		WithConfig(cfg).
 		WithConfigPath(effectivePath).
-		WithHooks(cliproxy.Hooks{OnConfigApplied: func(*cliproxy.Service, *config.Config) { applied() }}).
+		WithHooks(cliproxy.Hooks{OnConfigApplied: func(*cliproxy.Service, *config.Config) { routes.sync(); applied() }}).
 		WithCoreAuthManager(manager).
-		WithServerOptions(sdkapi.WithRouterConfigurator(r.registerOpenAPIRoutes)).
+		WithServerOptions(sdkapi.WithMiddleware(routes.middleware), sdkapi.WithRouterConfigurator(r.registerOpenAPIRoutes)).
 		Build()
 	if err != nil {
 		r.closeProjectionLocked(watcher, effectivePath)
@@ -201,6 +218,10 @@ func (r *Runtime) start() error {
 		return WrapAppError(ErrCodeServiceStartFailed, "服务无法创建", "", map[string]string{"reason": "create"}, err)
 	}
 
+	r.mu.Lock()
+	cliproxy.SetGlobalModelRegistryHook(routes)
+	r.pluginRoutes = routes
+	r.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	runErr := make(chan error, 1)
@@ -213,7 +234,21 @@ func (r *Runtime) start() error {
 			r.editMu.Unlock()
 		}()
 		go r.watchConfig(ctx, watcher)
+		if backend != nil {
+			go backend.WatchUpdates(ctx)
+		}
 		err := svc.Run(ctx)
+		routes.stop()
+		r.mu.Lock()
+		if r.pluginRoutes == routes {
+			r.pluginRoutes = nil
+			if r.modelsSync != nil {
+				cliproxy.SetGlobalModelRegistryHook(r.modelsSync)
+			} else {
+				cliproxy.SetGlobalModelRegistryHook(nil)
+			}
+		}
+		r.mu.Unlock()
 		// The SDK registry is process-wide. Do not carry stopped routes into
 		// the next run if the user changes or deletes a source while stopped.
 		for _, a := range manager.List() {
@@ -379,7 +414,7 @@ func (r *Runtime) Shutdown() {
 		r.catalog.Stop()
 	}
 	if r.modelsSync != nil {
-		cliproxy.SetGlobalModelRegistryHook(nil)
+		defer cliproxy.SetGlobalModelRegistryHook(nil)
 	}
 	r.CancelLogin()
 	r.controlMu.Lock()

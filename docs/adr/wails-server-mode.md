@@ -8,7 +8,7 @@
 
 单独使用 `CGO_ENABLED=0 go build -mod=readonly -tags server .` 能关闭 CGO，但 Wails 3.2.0 的 Linux WebKit 探测仍经 purego 引用动态加载器。镜像和构建任务使用 `CGO_ENABLED=0` 与 `-tags server,gtk3` 同时排除此探测和 CGO 路径，无需安装 GTK。升级 Wails 后须用 `file` 检查 Linux ELF 并在精简镜像启动验证。构建复用仓库内的 TS 绑定，生成绑定时仍使用默认桌面标签，涵盖桌面和远程登录两种调用。
 
-Linux 静态程序在 Alpine 非 root 账户下运行，HOME 和 XDG_CONFIG_HOME 指向 /data。容器通过 AKPROXY_HOST 初始化代理监听，已有 YAML 优先，避免覆盖用户后来选择的监听范围。Compose 仅将两端口发布到宿主回环。健康检查只反映管理 HTTP 存活。
+Scarf 在 Linux 的无 CGO 路径经 purego 使用 glibc 动态加载器。运行层选用 Debian slim，默认镜像不含引擎，plugins 目标按相同架构构建并加入共享库。两者都以非 root 账户运行，HOME 和 XDG_CONFIG_HOME 指向 /data。容器通过 AKPROXY_HOST 初始化代理监听，已有 YAML 优先，避免覆盖用户后来选择的监听范围。Compose 仅将两端口发布到宿主回环。健康检查只反映管理 HTTP 存活。
 
 ## 代理对外地址
 

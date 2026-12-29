@@ -47,3 +47,50 @@ go test -v -count=1 ./internal/plugins -run TestCommunity
 ```
 
 TestCommunity 用原版包做受限初始化和 config 检查，用仓库的 cases.json 校验网关各阶段输出。初始化成功不代表能登录、刷新或完成实际推理。参考 Magpie 80b2e789c065c686a5526a3b380f54eae0a954a1 的公开行为独立实现。社区包与 Magpie 均为 MIT，测试按需读取外部检出，未将源码打入应用。
+
+## 接入已运行的 CPA
+
+可信 Go 调用方在已有 desktop.Runtime 上取同一份服务。下面在调用方已审核指定版本时，加载本地 v0、映射 fast 并登录。key 由调用方安全提供。只有传给该提供商的密钥会进入它的 VM。
+
+```go
+func install(ctx context.Context, rt *desktop.Runtime, root, key string) error {
+    s, err := rt.Plugins()
+    if err != nil { return err }
+    if err := s.InstallLocal(ctx, filepath.Join(root, "v0"), plugins.Grant{
+        Trusted: true, Hosts: []string{"api.v0.dev"},
+    }); err != nil { return err }
+    if err := s.InstallLocal(ctx, filepath.Join(root, "model-map"), plugins.Grant{
+        Trusted: true,
+    }); err != nil { return err }
+    if err := s.Configure(ctx, "@magpie-community/middleware-model-map",
+        map[string]any{"mapping": map[string]string{"fast": "v0-pro"}},
+    ); err != nil { return err }
+    p, ok := s.Snapshot().Provider("v0")
+    if !ok || p.Package != "@magpie-community/opencode-v0-auth" { return plugins.Conflict }
+    _, _, err = p.Login(ctx, 0, key, nil)
+    return err
+}
+```
+
+- 可先 InspectLocal 查看元数据。重新安装同一来源并启用时先试载。已停用的包如要替换代码，先启用。卸载保留设置和凭据，彻底删除凭据用 Forget。代理运行时每小时对已明确授权的 npm 包执行一轮检查。按需刷新 OAuth 时默认提前五分钟，可由 refreshLead 改写。并发共用一次刷新，失败后保留旧登录并退避。尚无后台保活、系统登录导入或设备码界面。
+- 只有已登录且已发现模型的提供商才注册路由。配置模型为空时登录后调用 Discover。对外模型列表不含仅用于改写的别名。代理注册、更新与删除都只操作 CPA 运行时。状态由 plugins:status 通知，Server 仅广播失效信号。没有新增 Wails 绑定。
+- 入口为 POST /v1/chat/completions、/v1/messages 与 /v1/responses。网关在客户端协议上运行，提供商执行端将请求转为 OpenAI Chat，支持自定义 fetch。未实现非 Chat 上游的通用适配、计数、音频、WebSocket、任意 HTTP 透传及多账户切换。若启动时已启用 CPA 自有插件，保留其拦截器，Magpie 的 onAccount 与 onProvider 不执行。
+- 每个网关独立实例，按顺序传 JSON。未改写保留原字节。改写时遵循 JS 数值精度。SSE 按空行分帧，单帧上限 8 MiB，提供商缺少结束符或返回坏 JSON 时中止并报错。普通提供商响应上限 32 MiB，已有执行器超大响应原样透传。网关超时与抛错放行，不能替代鉴权。宿主不会替插件修复其内部的缓冲行为。
+- 测试使用本地临时配置和仅接受指定 URL 的模拟上游。设置上文三个测试变量后执行以下检查。
+
+```sh
+go test -race -count=1 -v ./internal/desktop -run '^TestPlugin'
+go test -race -count=1 ./...
+go test -race -tags server -count=1 ./...
+```
+
+## Server 与容器
+
+Linux 无 CGO 也要求 glibc 加载器。原生编译和运行应使用兼容的 glibc 版本及 CPU 架构。默认镜像没有引擎。可选目标在相同架构构建 Rust 并把库放在应用目录。两种镜像均以 UID 10001 运行。采用原有 /data 私有持久卷与管理面访问控制。不要把插件管理服务映射到公网。
+
+```sh
+docker build -t akproxy-local .
+docker build --target plugins -t akproxy-local:plugins .
+```
+
+引擎目前是可选组件。手动分发需配套交付，桌面常规更新不会单独安装或升级它。通用 macOS 包应对两个目标分别编译，再用 lipo 合并两个 dylib，放入 Frameworks 后逐层签名、公证。CI 原生矩阵验证编译与加载，不代签名。

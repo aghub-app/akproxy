@@ -1,9 +1,11 @@
 package plugins
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -57,22 +59,22 @@ type Snapshot struct {
 	owner     *Service
 }
 type Service struct {
-	dir       string
-	client    *http.Client
-	emit      func(Event)
-	mu        sync.Mutex
-	disk      state
-	loaded    map[string]*instance
-	current   atomic.Pointer[Snapshot]
-	catalogMu sync.Mutex
-	catalog   map[string]Metadata
+	dir              string
+	client           *http.Client
+	emit             func(Event)
+	mu               sync.Mutex
+	disk             state
+	loaded           map[string]*instance
+	current          atomic.Pointer[Snapshot]
+	catalogMu        sync.Mutex
+	catalog, details map[string]Metadata
 }
 
 func New(ctx context.Context, dir string, client *http.Client, emit func(Event)) (*Service, error) {
 	if emit == nil {
 		emit = func(Event) {}
 	}
-	s := &Service{dir: dir, client: client, emit: emit, loaded: map[string]*instance{}, catalog: map[string]Metadata{}}
+	s := &Service{dir: dir, client: client, emit: emit, loaded: map[string]*instance{}, catalog: map[string]Metadata{}, details: map[string]Metadata{}}
 	b, err := os.ReadFile(filepath.Join(dir, "state.json"))
 	if os.IsNotExist(err) {
 		s.disk = state{Version: 1, Salt: make([]byte, 32), Prefer: map[string]string{}}
@@ -84,6 +86,12 @@ func New(ctx context.Context, dir string, client *http.Client, emit func(Event))
 		var catalog map[string]Metadata
 		if json.Unmarshal(b, &catalog) == nil && catalog != nil {
 			s.catalog = catalog
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "details.json")); err == nil {
+		var m map[string]Metadata
+		if json.Unmarshal(b, &m) == nil && m != nil {
+			s.details = m
 		}
 	}
 	for _, e := range s.disk.Entries {
@@ -194,6 +202,14 @@ func (s *Service) publish() {
 				id := a.ID
 				st.Providers = append(st.Providers, id)
 				a.SignedIn = len(e.Credentials[id]) != 0
+				var cred struct {
+					Type    string
+					Expires int64
+				}
+				if a.SignedIn {
+					_ = json.Unmarshal(e.Credentials[id], &cred)
+					a.OAuth = cred.Type == "oauth"
+				}
 				if models, ok := e.Models[id]; ok {
 					a.Models = models
 				}
@@ -203,7 +219,20 @@ func (s *Service) publish() {
 				if held && pref != name && (pref == old.Package || old.v.Meta.Community && !e.Meta.Community && !st.Local) {
 					continue
 				}
-				snap.providers[id] = Provider{ProviderInfo: a, Package: name, v: v, s: s, credential: e.Credentials[id]}
+				p := Provider{ProviderInfo: a, Package: name, v: v, s: s, credential: e.Credentials[id]}
+				if p.OAuth && p.Refresh && cred.Expires > 0 {
+					p.due = max(1, cred.Expires-a.RefreshLead)
+				}
+				if old := s.current.Load(); old != nil {
+					prev := old.providers[id]
+					if prev.v == v && bytes.Equal(prev.credential, p.credential) {
+						p.renewal = prev.renewal
+					}
+				}
+				if p.renewal == nil {
+					p.renewal = &renewal{gate: make(chan struct{}, 1)}
+				}
+				snap.providers[id] = p
 			}
 		}
 		snap.installed = append(snap.installed, st)
@@ -283,6 +312,20 @@ type Grant struct {
 	Hosts   []string
 }
 
+// InspectLocal reads only the package snapshot and never opens the VM.
+func (s *Service) InspectLocal(dir string) (Metadata, error) {
+	f, err := local(dir)
+	if err != nil {
+		return Metadata{}, err
+	}
+	p, err := f.manifest()
+	if err != nil {
+		return Metadata{}, err
+	}
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	return clone(p.meta(s.catalog[p.Name])), nil
+}
 func (s *Service) InstallLocal(ctx context.Context, dir string, g Grant) error {
 	if !g.Trusted {
 		return Denied
@@ -315,6 +358,9 @@ func (s *Service) install(ctx context.Context, f files, src string, g Grant, pin
 		action = "update"
 	}
 	return s.change(ctx, p.Name, action, func(d *state, e *entry) error {
+		if e.Off && !e.Removed && !maps.Equal(e.Files, f) {
+			return Conflict
+		}
 		if previous != nil && (e.Off || e.Pinned || !e.Auto || e.Meta.Version != previous.Meta.Version || !slices.Equal(e.Hosts, previous.Hosts)) {
 			return Conflict
 		}
@@ -385,3 +431,5 @@ func (s *Service) Updates(ctx context.Context, name string, auto, pin bool) erro
 		return nil
 	})
 }
+
+func (s *Snapshot) HasGateways() bool { return len(s.gateways) > 0 }

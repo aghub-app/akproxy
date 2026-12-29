@@ -6,6 +6,9 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"akproxy/internal/plugins/bridge"
+	"ekesti.dev/scarf"
 )
 
 func TestMain(m *testing.M) {
@@ -79,5 +82,18 @@ func TestPackageBoundary(t *testing.T) {
 	check(t, s.call(ctx, object{"op": "hook", "hook": "onRequest"}, &got))
 	if got.Data.Denied != 3 {
 		t.Fatal("unexpected host access", got)
+	}
+}
+
+func TestWrongABI(t *testing.T) {
+	needEngine(t)
+	if _, err := engine(); err != nil {
+		t.Fatal(err)
+	}
+	// Reuse exactly the already resident image, asking for a different contract.
+	l, err := scarf.Open(scarf.LoadOptions{Path: enginePath()}, bridge.DefaultModuleName, bridge.ExpectedProtocolVersion, bridge.ExpectedSchemaHash^1)
+	if err == nil {
+		l.Close()
+		t.Fatal("schema mismatch accepted")
 	}
 }

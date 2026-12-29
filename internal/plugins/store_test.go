@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -234,5 +235,37 @@ func TestRegistry(t *testing.T) {
 	check(t, err)
 	if len(again.Search("demo")) != 1 {
 		t.Fatal("cache")
+	}
+}
+
+func TestConcurrentRenewal(t *testing.T) {
+	needEngine(t)
+	ctx := t.Context()
+	var changes atomic.Int32
+	s, err := New(ctx, t.TempDir(), nil, func(e Event) {
+		if e.Action == "credentials" && e.Error == "" {
+			changes.Add(1)
+		}
+	})
+	check(t, err)
+	path := filepath.Join(t.TempDir(), "renew.js")
+	check(t, os.WriteFile(path, []byte(`export default async()=>({auth:{provider:"renew",methods:[{type:"oauth",authorize:async()=>({access:"old",refresh:"fake",expires:1})}],refresh:async()=>({access:"new",expires:Date.now()+3600000}),usage:async get=>({fresh:(await get()).access==="new"})}})`), 0600))
+	check(t, s.InstallLocal(ctx, path, Grant{Trusted: true}))
+	p, _ := s.Snapshot().Provider("renew")
+	_, _, err = p.Login(ctx, 0, "", nil)
+	check(t, err)
+	p, _ = s.Snapshot().Provider("renew")
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() {
+			b, err := p.ReadUsage(ctx)
+			if err != nil || string(b) != `{"fresh":true}` {
+				t.Error("stale credential", err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := changes.Load(); n != 2 {
+		t.Fatalf("want one login + one refresh, got %d", n)
 	}
 }
