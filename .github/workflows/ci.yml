@@ -1,0 +1,167 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # vendor/ contains a design skill, not the Go module dependencies.
+  GOFLAGS: -mod=readonly
+
+jobs:
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - &checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.0
+        with: &pnpm
+          version: "12.5.1"
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v7.0.0
+        with: &node
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm --dir frontend install --frozen-lockfile
+      - run: node --test frontend/src/lib/*.test.ts frontend/src/lib/*.test.mjs
+      - run: pnpm --dir frontend run build
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  landing:
+    name: Landing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: pnpm/action-setup@v6.1.0
+        with:
+          version: "12.5.1"
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: landing/pnpm-lock.yaml
+      - run: pnpm --dir landing install --frozen-lockfile
+      - run: pnpm --dir landing run build
+
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    needs: frontend
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - &setup-go
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - &renderer
+        uses: actions/download-artifact@v8.0.1
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - &linux-deps
+        name: Install GTK and WebKit
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev pkg-config
+      - name: Match the macOS deployment target
+        if: runner.os == 'macOS'
+        run: echo "MACOSX_DEPLOYMENT_TARGET=12.0" >> "$GITHUB_ENV"
+      # Taste compares the checked-out CSS and canvas byte for byte, plus local font files.
+      - uses: pnpm/action-setup@v6.1.0
+        if: runner.os == 'Windows'
+        with: *pnpm
+      - uses: actions/setup-node@v7.0.0
+        if: runner.os == 'Windows'
+        with: *node
+      - name: Check Taste on the Windows checkout
+        if: runner.os == 'Windows'
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          node tests/taste.mjs
+      - run: go vet ./...
+      - run: go test -v -race -count=1 ./...
+      - name: Build desktop and CLI
+        run: |
+          ext=$(go env GOEXE)
+          go build -tags production -o "build/bin/akproxy$ext" .
+          go build -o "build/bin/akproxy-cli$ext" ./cmd/akproxy
+      - run: git diff --exit-code -- go.mod go.sum
+
+  server:
+    name: Server
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      - *setup-go
+      - *renderer
+      # Race builds enable CGO, including Wails' native asset server dependencies.
+      - *linux-deps
+      - run: go test -race -tags server -count=1 ./...
+      - run: CGO_ENABLED=0 go build -tags server,gtk3 .
+      - run: git diff --exit-code -- go.mod go.sum
+
+  docker:
+    name: Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      - run: docker build .
+
+  codegen:
+    name: Codegen
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check whitespace in the PR merge or latest commit
+        run: git diff --check HEAD^ HEAD
+      - *setup-go
+      - *renderer
+      - *linux-deps
+      - run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+      - run: wails3 task bindings
+      - name: Check generated bindings and Go module files
+        run: |
+          # Include newly generated files in the diff, too.
+          git add --intent-to-add -- frontend/bindings
+          git diff --check
+          git diff --exit-code -- frontend/bindings go.mod go.sum
