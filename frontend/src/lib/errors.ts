@@ -103,6 +103,7 @@ const codeFormatters: Record<KnownErrorCode, CodeFormatter> = {
   },
   DUPLICATE_SOURCE: (params, t) => {
     if (params.kind === "account") return t("该账号已添加");
+    if (params.kind === "account_file") return t("目标账号文件已存在");
     if (params.kind === "custom") return t("该自定义 API 已添加");
     return t("该来源已经添加过了");
   },
@@ -162,14 +163,19 @@ const codeFormatters: Record<KnownErrorCode, CodeFormatter> = {
       ? t("{provider} 授权已拒绝", { provider: params.provider })
       : t("授权已拒绝"),
   ACCOUNT_MISMATCH: (_params, t) => t("重新授权得到的不是所选账号，请在浏览器中选择原账号"),
-  INVALID_ACCOUNT: (params, t) =>
-    params.reason === "empty" ? t("没有指定账号") : t("账号无效"),
+  INVALID_ACCOUNT: (params, t) => {
+    if (params.reason === "empty") return t("没有指定账号");
+    if (params.reason === "empty_import") return t("请先选择要导入的账号");
+    if (params.reason === "invalid_filename") return t("无效的账号文件名");
+    return t("账号无效");
+  },
   ACCOUNT_READ_FAILED: (_params, t) => t("读取账号失败"),
   ACCOUNT_DELETE_FAILED: (_params, t) => t("删除账号失败"),
   NOT_FOUND: (params, t) => {
     if (params.resource === "account") return t("账号不存在");
     if (params.resource === "original_account") return t("原账号已不存在");
     if (params.resource === "source") return t("来源不存在");
+    if (params.resource === "local_scan") return t("本地扫描结果已过期，请重新扫描");
     return t("找不到对应项目");
   },
 
@@ -205,7 +211,11 @@ const codeFormatters: Record<KnownErrorCode, CodeFormatter> = {
     params.resource === "sources"
       ? t("读取 API 上游列表失败")
       : t("读取本地配置失败，请重试"),
-  CONFIG_WRITE_FAILED: (_params, t) => t("保存本地配置失败，请检查磁盘权限"),
+  CONFIG_WRITE_FAILED: (params, t) => {
+    if (params.resource === "auth_dir") return t("创建账号目录失败");
+    if (params.resource === "auth_file") return t("写入账号文件失败");
+    return t("保存本地配置失败，请检查磁盘权限");
+  },
   CLI_INSTALL_FAILED: (params, t) => {
     switch (params.reason) {
       case "home":

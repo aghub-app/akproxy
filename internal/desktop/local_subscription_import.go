@@ -233,7 +233,7 @@ func (r *Runtime) ImportLocalSubscriptions(ids []string) (LocalSubscriptionImpor
 		cleanIDs = append(cleanIDs, id)
 	}
 	if len(cleanIDs) == 0 {
-		return LocalSubscriptionImportResult{}, fmt.Errorf("请先选择要导入的账号")
+		return LocalSubscriptionImportResult{}, NewAppError(ErrCodeInvalidAccount, "请先选择要导入的账号", "", map[string]string{"reason": "empty_import"})
 	}
 
 	r.importMu.Lock()
@@ -242,14 +242,14 @@ func (r *Runtime) ImportLocalSubscriptions(ids []string) (LocalSubscriptionImpor
 		item, ok := r.importCache[id]
 		if !ok {
 			r.importMu.Unlock()
-			return LocalSubscriptionImportResult{}, fmt.Errorf("本地扫描结果已过期，请重新扫描")
+			return LocalSubscriptionImportResult{}, NewAppError(ErrCodeNotFound, "本地扫描结果已过期，请重新扫描", "", map[string]string{"resource": "local_scan"})
 		}
 		selected = append(selected, item)
 	}
 	r.importMu.Unlock()
 
 	if err := os.MkdirAll(r.paths.Auth, 0o700); err != nil {
-		return LocalSubscriptionImportResult{}, fmt.Errorf("创建账号目录失败: %w", err)
+		return LocalSubscriptionImportResult{}, WrapAppError(ErrCodeConfigWrite, "创建账号目录失败", "", map[string]string{"resource": "auth_dir"}, err)
 	}
 
 	existing, err := r.accountRecords()
@@ -269,7 +269,11 @@ func (r *Runtime) ImportLocalSubscriptions(ids []string) (LocalSubscriptionImpor
 		}
 		writtenName, err := writeAuthFileExclusive(r.paths.Auth, item.fileName, item.candidate.ID, item.payload)
 		if err != nil {
-			return result, fmt.Errorf("写入账号文件失败: %w", err)
+			var appErr *AppError
+			if errors.As(err, &appErr) {
+				return result, appErr
+			}
+			return result, WrapAppError(ErrCodeConfigWrite, "写入账号文件失败", "", map[string]string{"resource": "auth_file"}, err)
 		}
 		result.Imported = append(result.Imported, Account{
 			ID:       writtenName,
@@ -1223,7 +1227,7 @@ func isLocalAccountAlreadyAdded(item stagedLocalSubscription, existing []*coreau
 func writeAuthFileExclusive(authDir, baseName, candidateID string, payload map[string]any) (string, error) {
 	baseName = strings.TrimSpace(baseName)
 	if baseName == "" || !filepath.IsLocal(baseName) || strings.ContainsAny(baseName, `/\`) {
-		return "", fmt.Errorf("无效的账号文件名")
+		return "", NewAppError(ErrCodeInvalidAccount, "无效的账号文件名", "", map[string]string{"reason": "invalid_filename"})
 	}
 	raw, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
@@ -1268,7 +1272,7 @@ func writeAuthFileExclusive(authDir, baseName, candidateID string, payload map[s
 		}
 		return name, nil
 	}
-	return "", fmt.Errorf("目标账号文件已存在")
+	return "", NewAppError(ErrCodeDuplicateSource, "目标账号文件已存在", "", map[string]string{"kind": "account_file"})
 }
 
 func deterministicCandidateID(source, serviceID, identityKey string) string {
