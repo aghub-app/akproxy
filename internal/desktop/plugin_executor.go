@@ -8,9 +8,11 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"akproxy/internal/plugins"
+	"github.com/MoeForge/moego/ojson"
 	auth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	tr "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
@@ -49,20 +51,60 @@ func (e *pluginExecutor) send(ctx context.Context, req executor.Request, opts ex
 	p, ok := snap.Provider(e.provider)
 	// CPA can still be reconciling an older route when login publishes.
 	// Never execute against a different login, even for identical models.
-	if !ok || !p.SignedIn || pluginRouteID(p) != e.id || !providerModel(p.Models, req.Model) {
+	if !ok || !p.SignedIn || pluginRouteID(p) != e.id {
 		return nil, nil, plugins.Unavailable
 	}
-	b := tr.TranslateRequest(opts.SourceFormat, tr.FormatOpenAI, req.Model, req.Payload, stream)
+	key, ok := providerModel(p.Models, req.Model)
+	if !ok {
+		return nil, nil, plugins.Unavailable
+	}
+	info.ModelKey = key
+	if key != req.Model {
+		// CPA resolves levels and numeric budgets before dispatch. A literal
+		// registered key must never acquire effort from its spelling.
+		info.ReasoningEffort, _ = opts.Metadata[executor.ReasoningEffortMetadataKey].(string)
+		if info.ReasoningEffort == "" {
+			return nil, nil, plugins.Unavailable
+		}
+	}
+	b := tr.TranslateRequest(opts.SourceFormat, tr.FormatOpenAI, key, req.Payload, stream)
 	body, err := p.ExecuteWithInfo(ctx, b, info)
 	return b, body, err
 }
-func providerModel(models []string, model string) bool {
+
+// Match the provider snapshot once. CPA v8.1.31's suffix parser is internal,
+// and effort metadata alone can also come from the request body.
+func providerModel(models []string, model string) (string, bool) {
 	if slices.Contains(models, model) {
-		return true
+		return model, true
 	}
-	// CPA preserves a requested reasoning suffix on the routed model.
 	i := strings.LastIndexByte(model, '(')
-	return i > 0 && strings.HasSuffix(model, ")") && slices.Contains(models, model[:i])
+	if i <= 0 || !strings.HasSuffix(model, ")") || !slices.Contains(models, model[:i]) {
+		return "", false
+	}
+	suffix := model[i+1 : len(model)-1]
+	switch strings.ToLower(suffix) {
+	case "minimal", "low", "medium", "high", "xhigh", "max", "none", "auto", "-1":
+	default:
+		if budget, err := strconv.Atoi(suffix); err != nil || budget < 0 {
+			return "", false
+		}
+	}
+	return model[:i], true
+}
+
+// A translator can echo either the API ID or the resolved key. Restore the
+// client's full parenthesized name without adding model fields to deltas.
+func pluginResponseModel(data []byte, name string) []byte {
+	if !strings.HasSuffix(name, ")") {
+		return data
+	}
+	if m := ojson.GetBytesNoCopy(data, "model"); m.Type == ojson.String && m.String() != name {
+		if out, err := ojson.SetBytes(data, "model", name); err == nil {
+			return out
+		}
+	}
+	return data
 }
 
 func (e *pluginExecutor) Execute(ctx context.Context, _ *auth.Auth, req executor.Request, opts executor.Options) (executor.Response, error) {
@@ -77,7 +119,7 @@ func (e *pluginExecutor) Execute(ctx context.Context, _ *auth.Auth, req executor
 	}
 	var state any
 	out := tr.TranslateNonStream(ctx, tr.FormatOpenAI, opts.SourceFormat, req.Model, opts.OriginalRequest, b, data, &state)
-	return executor.Response{Payload: out}, nil
+	return executor.Response{Payload: pluginResponseModel(out, req.Model)}, nil
 }
 func (e *pluginExecutor) ExecuteStream(ctx context.Context, _ *auth.Auth, req executor.Request, opts executor.Options) (*executor.StreamResult, error) {
 	b, body, err := e.send(ctx, req, opts, true)
@@ -103,8 +145,11 @@ func (e *pluginExecutor) ExecuteStream(ctx context.Context, _ *auth.Auth, req ex
 				return nil
 			}
 			end := bytes.Equal(data, []byte("[DONE]"))
-			if !end && !json.Valid(data) {
-				return plugins.HTTPError(502)
+			if !end {
+				if !json.Valid(data) {
+					return plugins.HTTPError(502)
+				}
+				data = pluginResponseModel(data, req.Model)
 			}
 			if opts.SourceFormat == tr.FormatOpenAI {
 				if !end {
