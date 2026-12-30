@@ -6,10 +6,28 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
-const appDirName = "akproxy"
+// appDirName can be overridden at link time via -X akproxy/internal/desktop.appDirName=akproxy-dev.
+var appDirName = "akproxy"
+
+// AppName returns the active application profile/command name.
+func AppName() string {
+	if name := strings.TrimSpace(appDirName); name != "" {
+		return name
+	}
+	return "akproxy"
+}
+
+// DefaultPort returns the default local proxy listen port for the active AppName.
+func DefaultPort() int {
+	if AppName() == "akproxy-dev" {
+		return 18317
+	}
+	return 8317
+}
 
 // Paths are the app-owned config and account locations.
 type Paths struct {
@@ -24,12 +42,22 @@ func Resolve() (Paths, error) {
 	if err != nil {
 		return Paths{}, WrapAppError(ErrCodeConfigRead, "找不到用户配置目录", "", nil, err)
 	}
-	root := filepath.Join(base, appDirName)
+	return ResolveDir(filepath.Join(base, AppName())), nil
+}
+
+// ResolveDir builds the app-owned config and account locations under an explicit root
+// without consulting os.UserConfigDir().
+func ResolveDir(root string) Paths {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return Paths{}
+	}
+	root = filepath.Clean(root)
 	return Paths{
 		Root:   root,
 		Config: filepath.Join(root, "config.yaml"),
 		Auth:   filepath.Join(root, "auths"),
-	}, nil
+	}
 }
 
 // Ensure creates the data directories and the first config file.
@@ -71,7 +99,7 @@ func defaultConfig(authDir, clientKey string) string {
 func initialConfig(authDir, clientKey, host string) string {
 	return fmt.Sprintf(`# akproxy 自己的配置。账号目录由应用固定，不要改到别处。
 host: %q
-port: 8317
+port: %d
 auth-dir: %q
 api-keys:
   - %q
@@ -85,5 +113,5 @@ remote-management:
   secret-key: ""
   disable-control-panel: true
 ws-auth: true
-`, host, authDir, clientKey)
+`, host, DefaultPort(), authDir, clientKey)
 }

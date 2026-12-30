@@ -14,7 +14,6 @@ import (
 const (
 	cliPathBegin = "# akproxy cli"
 	cliPathEnd   = "# end akproxy cli"
-	cliMarker    = ".akproxy-cli"
 )
 
 var cliInstall struct {
@@ -90,7 +89,7 @@ func BundledCLI() (string, error) {
 }
 
 func cliCommandPath(home string) string {
-	name := "akproxy"
+	name := AppName()
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
@@ -98,7 +97,7 @@ func cliCommandPath(home string) string {
 }
 
 func cliMarkerPath(home string) string {
-	return filepath.Join(home, ".local", "bin", cliMarker)
+	return filepath.Join(home, ".local", "bin", "."+AppName()+"-cli")
 }
 
 func installedCLIVersion(path string) string {
@@ -114,6 +113,7 @@ func installedCLIVersion(path string) string {
 func syncCLIInstall(home, bundled string, enabled bool, version string) error {
 	if enabled {
 		dest := cliCommandPath(home)
+		cleanupStaleCLIInstall(dest)
 		if version != "dev" && installedCLIVersion(dest) == version {
 			return ensureUserPath(home)
 		}
@@ -150,6 +150,7 @@ func removeInstalledCLI(home string) error {
 	if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"}, err)
 	}
+	cleanupStaleCLIInstall(dest)
 	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"}, err)
 	}

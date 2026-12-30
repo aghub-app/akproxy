@@ -32,30 +32,38 @@ func (r *Runtime) sourcesPath() string { return filepath.Join(r.paths.Root, "sou
 func (r *Runtime) sourceRecords() ([]apiSourceRecord, error) {
 	r.editMu.Lock()
 	defer r.editMu.Unlock()
-	file, err := r.loadSourcesLocked()
+	file, err := r.readSourcesLocked()
 	return file.Sources, err
 }
 
-func (r *Runtime) loadSourcesLocked() (apiSourcesFile, error) {
+// readSourcesLocked decodes sources.json into its v2 in-memory view without
+// writing to disk. Read-only operations must use this path so legacy v1 files
+// are never implicitly mutated.
+func (r *Runtime) readSourcesLocked() (apiSourcesFile, error) {
+	file, _, err := r.decodeSourcesLocked()
+	return file, err
+}
+
+func (r *Runtime) decodeSourcesLocked() (apiSourcesFile, bool, error) {
 	var file apiSourcesFile
 	raw, err := os.ReadFile(r.sourcesPath())
 	if os.IsNotExist(err) {
-		return apiSourcesFile{Version: 2, Sources: []apiSourceRecord{}}, nil
+		return apiSourcesFile{Version: 2, Sources: []apiSourceRecord{}}, false, nil
 	}
 	if err != nil {
-		return file, WrapAppError(ErrCodeConfigRead, "读取 API 上游列表失败", "", map[string]string{"resource": "sources"}, err)
+		return file, false, WrapAppError(ErrCodeConfigRead, "读取 API 上游列表失败", "", map[string]string{"resource": "sources"}, err)
 	}
 	if err := json.Unmarshal(raw, &file); err != nil || file.Sources == nil || file.Version < 0 || file.Version > 2 {
-		return file, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，文件损坏或版本不支持", "", map[string]string{"resource": "sources"})
+		return file, false, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，文件损坏或版本不支持", "", map[string]string{"resource": "sources"})
 	}
 	seen := map[string]bool{}
 	for _, rec := range file.Sources {
 		if rec.ID == "" || seen[rec.ID] || strings.TrimSpace(rec.APIKey) == "" || (file.Version == 2 && rec.Endpoints == nil) {
-			return file, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，来源记录无效", "", map[string]string{"resource": "sources"})
+			return file, false, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，来源记录无效", "", map[string]string{"resource": "sources"})
 		}
 		for _, e := range rec.Endpoints {
 			if !e.valid() {
-				return file, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，来源端点无效", "", map[string]string{"resource": "sources"})
+				return file, false, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，来源端点无效", "", map[string]string{"resource": "sources"})
 			}
 		}
 		seen[rec.ID] = true
@@ -63,14 +71,29 @@ func (r *Runtime) loadSourcesLocked() (apiSourcesFile, error) {
 	if file.Version < 2 {
 		base, err := os.ReadFile(r.paths.Config)
 		if err != nil {
-			return file, err
+			return file, false, err
 		}
 		if _, err := config.ParseConfigBytes(base); err != nil {
-			return file, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+			return file, false, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
 		}
 		if err := file.upgrade(base); err != nil {
-			return file, err
+			return file, false, err
 		}
+		return file, true, nil
+	}
+	return file, false, nil
+}
+
+// loadSourcesLocked decodes sources.json into its v2 view. Only an active
+// runtime projection (Start/reload with effectivePath set) persists a legacy v1
+// upgrade directly; mutating callers (putSource/DeleteAPISource) persist via
+// commitSourcesLocked, while read-only callers never write to disk.
+func (r *Runtime) loadSourcesLocked() (apiSourcesFile, error) {
+	file, upgraded, err := r.decodeSourcesLocked()
+	if err != nil {
+		return file, err
+	}
+	if upgraded && r.effectivePath != "" {
 		return file, r.saveSourcesLocked(file)
 	}
 	return file, nil

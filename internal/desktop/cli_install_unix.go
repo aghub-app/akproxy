@@ -27,3 +27,5 @@ func ensureUserPath(home string) error {
 func removeUserPath(home string) error {
 	return removeShellPath(home)
 }
+
+func cleanupStaleCLIInstall(string) {}

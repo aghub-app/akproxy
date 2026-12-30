@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
@@ -214,5 +216,146 @@ custom: {untouched: value}
 	cfg, err := config.ParseConfigBytes(data)
 	if err != nil || cfg.AuthDir != "/app/auths" || cfg.Port != 8999 || len(cfg.ClaudeKey) != 2 || cfg.ClaudeKey[0].APIKey != "original" || !slices.Equal(cfg.APIKeys, []string{"client", "00123"}) || !bytes.Contains(data, []byte("untouched: value")) {
 		t.Fatalf("v8 projection lost user fields: %v", err)
+	}
+}
+
+func TestSourceReadOnlyLegacyV1DoesNotWrite(t *testing.T) {
+	r := newTestRuntimeWithCatalog(t, nil)
+	usageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		fmt.Fprint(w, `{"plan":"Go","weekly":{"percent":25}}`)
+	}))
+	defer usageSrv.Close()
+	origUsageURL := openCodeGoUsageURL
+	openCodeGoUsageURL = usageSrv.URL
+	t.Cleanup(func() { openCodeGoUsageURL = origUsageURL })
+
+	base := defaultConfig(r.paths.Auth, "client") + `
+openai-compatibility:
+  - name: akproxy-opencode-go-plan
+    base-url: https://opencode.example/openai/v1
+    api-key-entries: [{api-key: plan-fixture}]
+    models: [{name: plan-o1, alias: plan-o1}]
+  - name: akproxy-custom-legacy
+    base-url: https://custom.example/v1
+    api-key-entries: [{api-key: custom-fixture}]
+    models: [{name: custom-m1, alias: custom-m1}, {name: custom-m2, alias: custom-m2}]
+claude-api-key:
+  - api-key: plan-fixture
+    base-url: https://opencode.example/claude
+    models: [{name: plan-c1, alias: plan-c1, is-compat: true}]
+`
+	sourceWrite(t, r.paths.Config, base)
+	legacyV1 := `{"version":1,"sources":[` +
+		`{"id":"legacy-plan","page":"opencode-go","apiKey":"plan-fixture","label":"plan-fixture","bindings":{"openaiNames":["akproxy-opencode-go-plan"],"claudeUrls":["https://opencode.example/claude"]}},` +
+		`{"id":"legacy-custom","page":"custom","apiKey":"custom-fixture","label":"custom.example","baseUrl":"https://custom.example/v1","protocol":"openai","bindings":{"openaiNames":["akproxy-custom-legacy"]}}` +
+		`]}`
+	sourceWrite(t, r.sourcesPath(), legacyV1)
+
+	past := time.Now().Add(-1 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(r.sourcesPath(), past, past); err != nil {
+		t.Fatal(err)
+	}
+	beforeInfo, err := os.Stat(r.sourcesPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeEntries, err := os.ReadDir(r.paths.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Lock down permissions so any attempted write would also fail at the OS layer.
+	if err := os.Chmod(r.sourcesPath(), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(r.paths.Root, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restoreWritable := func() {
+		if runtime.GOOS != "windows" {
+			_ = os.Chmod(r.paths.Root, 0o700)
+		}
+		_ = os.Chmod(r.sourcesPath(), 0o600)
+	}
+	t.Cleanup(restoreWritable)
+
+	// 1. APISources("all") and APISources("custom") return complete v2 views.
+	allSources, err := r.APISources("all")
+	if err != nil || len(allSources) != 2 {
+		t.Fatalf("APISources(all) = %+v, err=%v", allSources, err)
+	}
+	customSources, err := r.APISources("custom")
+	if err != nil || len(customSources) != 1 || customSources[0].ID != "legacy-custom" || customSources[0].ModelCount != 2 {
+		t.Fatalf("APISources(custom) = %+v, err=%v", customSources, err)
+	}
+
+	// 2. APISourceDetail returns v2 models decoded from v1 bindings.
+	customDetail, err := r.APISourceDetail("legacy-custom")
+	if err != nil || !slices.Equal(customDetail.Models, []string{"custom-m1", "custom-m2"}) {
+		t.Fatalf("APISourceDetail = %+v, err=%v", customDetail, err)
+	}
+
+	// 3. SubscriptionAccountDetail returns v2 models decoded from v1 bindings.
+	planDetail, err := r.SubscriptionAccountDetail("opencode-go", "legacy-plan")
+	if err != nil || len(planDetail.ModelDetails) != 2 {
+		t.Fatalf("SubscriptionAccountDetail = %+v, err=%v", planDetail, err)
+	}
+
+	// 4. Home reads v1 sources without writing.
+	home, err := r.Home()
+	if err != nil || !home.HasCredentials {
+		t.Fatalf("Home() = %+v, err=%v", home, err)
+	}
+
+	// 5. Usage read paths (FetchAllSubscriptionUsage, AllSubscriptionUsage, AccountUsage) do not write.
+	usageEntries, err := FetchAllSubscriptionUsage(context.Background(), r.paths, "opencode-go")
+	if err != nil || len(usageEntries) != 1 || len(usageEntries[0].Usage.Windows) != 1 || usageEntries[0].Usage.Windows[0].Used != 25 {
+		t.Fatalf("FetchAllSubscriptionUsage = %+v, err=%v", usageEntries, err)
+	}
+	allUsage, err := r.AllSubscriptionUsage(context.Background())
+	if err != nil || len(allUsage) != 1 {
+		t.Fatalf("AllSubscriptionUsage = %+v, err=%v", allUsage, err)
+	}
+	acctUsage, err := r.AccountUsage("opencode-go")
+	if err != nil || len(acctUsage) != 1 || acctUsage[0].ID != "legacy-plan" {
+		t.Fatalf("AccountUsage = %+v, err=%v", acctUsage, err)
+	}
+
+	// 6. Failed mutation lookup does not mutate legacy v1 file either.
+	if err := r.DeleteAPISource("does-not-exist"); err == nil {
+		t.Fatal("expected NOT_FOUND error for nonexistent source")
+	}
+
+	// Verify ZERO writes occurred: identical bytes, identical mtime, no extra files.
+	if got := string(sourceBytes(t, r.sourcesPath())); got != legacyV1 {
+		t.Fatalf("read-only operations mutated sources.json:\ngot:  %s\nwant: %s", got, legacyV1)
+	}
+	afterInfo, err := os.Stat(r.sourcesPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !afterInfo.ModTime().Equal(beforeInfo.ModTime()) {
+		t.Fatalf("sources.json mtime changed on read: before=%v after=%v", beforeInfo.ModTime(), afterInfo.ModTime())
+	}
+	afterEntries, err := os.ReadDir(r.paths.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterEntries) != len(beforeEntries) {
+		t.Fatalf("directory entry count changed on read: before=%d after=%d", len(beforeEntries), len(afterEntries))
+	}
+
+	// 7. A real mutating write path persists the v2 upgrade cleanly.
+	restoreWritable()
+	if err := r.DeleteAPISource("legacy-custom"); err != nil {
+		t.Fatalf("DeleteAPISource failed: %v", err)
+	}
+	persisted := sourceBytes(t, r.sourcesPath())
+	var upgraded apiSourcesFile
+	if err := json.Unmarshal(persisted, &upgraded); err != nil || upgraded.Version != 2 || len(upgraded.Sources) != 1 ||
+		upgraded.Sources[0].ID != "legacy-plan" || len(upgraded.Sources[0].Endpoints) != 2 || bytes.Contains(persisted, []byte("bindings")) {
+		t.Fatalf("mutating write did not persist v2 upgrade: %s (err=%v)", persisted, err)
 	}
 }
