@@ -1028,3 +1028,187 @@ func TestP1aPrePRPolishInvariants(t *testing.T) {
 		t.Fatalf("FixSwitchFreePort ZH hint = %q", hintZH)
 	}
 }
+
+func TestP1aMargoPolishInvariants(t *testing.T) {
+	t.Setenv("AKPROXY_LANG", "en")
+	t.Setenv("AKPROXY_PORT", "")
+	t.Setenv("AKPROXY_PUBLIC_URL", "")
+	t.Setenv("AKPROXY_CONFIG_DIR", "")
+
+	// 1. validateListenHostFlag normalizes both "::" and "[::]" to "[::]".
+	for _, raw := range []string{"::", "[::]"} {
+		got, err := validateListenHostFlag(raw, "")
+		if err != nil || got != "[::]" {
+			t.Fatalf("validateListenHostFlag(%q) = (%q, %v), want \"[::]\"", raw, got, err)
+		}
+	}
+
+	// 2. init --migrate-lock idempotence: second run reports migrated: false and "already migrated";
+	//    normal init on legacy profile reports migrated: true!
+	legacy1 := setupIsolatedProfile(t, 8317, []string{"sk-mig-idemp-111111"}, nil)
+	var out, errOut bytes.Buffer
+	if err := Execute(&out, &errOut, []string{"init", "--migrate-lock", "--json"}, WithPaths(legacy1)); err != nil {
+		t.Fatalf("first migrate-lock failed: %v", err)
+	}
+	var dto InitDTO
+	if err := json.Unmarshal(out.Bytes(), &dto); err != nil || !dto.Migrated {
+		t.Fatalf("first migrate-lock DTO = %+v err=%v", dto, err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"init", "--migrate-lock", "--json"}, WithPaths(legacy1)); err != nil {
+		t.Fatalf("second migrate-lock failed: %v", err)
+	}
+	dto = InitDTO{}
+	if err := json.Unmarshal(out.Bytes(), &dto); err != nil || dto.Migrated || dto.OwnershipProtocol != 1 {
+		t.Fatalf("second migrate-lock DTO = %+v (want migrated=false)", dto)
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"init", "--migrate-lock"}, WithPaths(legacy1)); err != nil {
+		t.Fatalf("second migrate-lock human failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "already migrated") {
+		t.Fatalf("second migrate-lock human = %q, want 'already migrated'", out.String())
+	}
+
+	legacy2 := setupIsolatedProfile(t, 8317, []string{"sk-mig-init-222222"}, nil)
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"init", "--json"}, WithPaths(legacy2)); err != nil {
+		t.Fatalf("normal init on legacy profile failed: %v", err)
+	}
+	dto = InitDTO{}
+	if err := json.Unmarshal(out.Bytes(), &dto); err != nil || dto.Created || !dto.Migrated || dto.OwnershipProtocol != 1 {
+		t.Fatalf("normal init on legacy DTO = %+v (want created=false, migrated=true)", dto)
+	}
+
+	// 3. localIPCBackend.Status honors --port and AKPROXY_PORT parity.
+	healthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"status":"ok"}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(healthSrv.Close)
+	altPort := healthSrv.Listener.Addr().(*net.TCPAddr).Port
+	deadPort := pickFreePort(t)
+
+	ipcPaths := setupIsolatedProfile(t, 18100, []string{"sk-ipc-port-parity-1"}, nil)
+	prevProbe := probeLiveControl
+	t.Cleanup(func() { probeLiveControl = prevProbe })
+	probeLiveControl = func(context.Context, desktop.Paths) (*control.Client, *control.StatusPayload, error) {
+		return &control.Client{}, &control.StatusPayload{
+			AppName:      desktop.AppName(),
+			Version:      "1.0.0",
+			Initialized:  true,
+			ConfigDir:    ipcPaths.Root,
+			ProxyRunning: true,
+			ProxyAddr:    "http://127.0.0.1:18200",
+			SavedAddress: "http://127.0.0.1:18100",
+			Port:         18200,
+			Capabilities: control.Capabilities{Mode: "local-ipc", CanControlService: true},
+		}, nil
+	}
+
+	// --port pointing at healthy alternate server -> reports that bound address.
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--port", strconv.Itoa(altPort), "status", "--json"}, WithPaths(ipcPaths)); err != nil {
+		t.Fatalf("ipc status --port healthy failed: %v (stderr=%q)", err, errOut.String())
+	}
+	var stDTO StatusDTO
+	if err := json.Unmarshal(out.Bytes(), &stDTO); err != nil || !stDTO.ProxyRunning || stDTO.BoundAddress != fmt.Sprintf("http://127.0.0.1:%d", altPort) {
+		t.Fatalf("ipc status --port healthy DTO = %+v err=%v", stDTO, err)
+	}
+
+	// --port pointing at unused port -> reports ProxyRunning=false and empty BoundAddress.
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--port", strconv.Itoa(deadPort), "status", "--json"}, WithPaths(ipcPaths)); err != nil {
+		t.Fatalf("ipc status --port dead failed: %v", err)
+	}
+	stDTO = StatusDTO{}
+	if err := json.Unmarshal(out.Bytes(), &stDTO); err != nil || stDTO.ProxyRunning || stDTO.BoundAddress != "" {
+		t.Fatalf("ipc status --port dead DTO = %+v err=%v", stDTO, err)
+	}
+
+	// Invalid AKPROXY_PORT without --port fails with exit 2; with --port emits warning.
+	t.Setenv("AKPROXY_PORT", "invalid")
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"status", "--json"}, WithPaths(ipcPaths)); err == nil || ExitCode(err) != 2 {
+		t.Fatalf("ipc status invalid AKPROXY_PORT expected exit 2, got err=%v exit=%d", err, ExitCode(err))
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--port", strconv.Itoa(altPort), "status", "--json"}, WithPaths(ipcPaths)); err != nil {
+		t.Fatalf("ipc status --port overriding bad AKPROXY_PORT failed: %v", err)
+	}
+	stDTO = StatusDTO{}
+	if err := json.Unmarshal(out.Bytes(), &stDTO); err != nil || len(stDTO.Warnings) == 0 {
+		t.Fatalf("ipc status expected invalid AKPROXY_PORT warning, got %+v", stDTO)
+	}
+	t.Setenv("AKPROXY_PORT", "")
+
+	// 4. Honest outcomes for StartService / StopService / RestartService / PortFix AppErrors.
+	outcomeCases := []struct {
+		action string
+		code   desktop.ErrorCode
+		want   Outcome
+	}{
+		{"start", desktop.ErrCodePortInUse, OutcomeUnchanged},
+		{"stop", desktop.ErrCodeServiceStopTimeout, OutcomeUnknown},
+		{"stop", desktop.ErrCodeServiceNotRunning, OutcomeUnchanged},
+		{"restart", desktop.ErrCodeServiceNotRunning, OutcomeUnchanged},
+		{"restart", desktop.ErrCodeAppNotReady, OutcomeUnchanged},
+		{"restart", desktop.ErrCodeServiceStopTimeout, OutcomeUnknown},
+		{"restart", desktop.ErrCodePortInUse, OutcomePartial},
+		{"restart", desktop.ErrCodeServiceStartFailed, OutcomePartial},
+		{"port-fix", desktop.ErrCodeNoAvailablePort, OutcomeUnchanged},
+		{"port-fix", desktop.ErrCodeAppNotReady, OutcomeUnchanged},
+		{"port-fix", desktop.ErrCodeServiceStopTimeout, OutcomeUnknown},
+		{"port-fix", desktop.ErrCodePortInUse, OutcomePersisted},
+		{"port-fix", desktop.ErrCodeServiceStartFailed, OutcomePersisted},
+	}
+	for _, tc := range outcomeCases {
+		gotErr := mapServiceControlError(context.Background(), tc.action, desktop.NewAppError(tc.code, "", "", nil))
+		var ce *CLIError
+		if !errors.As(gotErr, &ce) || ce.Outcome != tc.want {
+			t.Fatalf("action=%s code=%s outcome=%v want=%v", tc.action, tc.code, ce.Outcome, tc.want)
+		}
+	}
+
+	// 5. localOfflineBackend.Status warns when runtime.json exists but control plane is unreachable.
+	probeLiveControl = prevProbe
+	unreachablePaths := setupIsolatedProfile(t, pickFreePort(t), []string{"sk-unreach-key-111111"}, nil)
+	deadCtrlPort := pickFreePort(t)
+	disc, err := desktop.NewRuntimeDiscovery("1.0.0", desktop.RuntimeModeHeadless, fmt.Sprintf("127.0.0.1:%d", deadCtrlPort), "dead-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := desktop.WriteRuntimeDiscovery(unreachablePaths, disc); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"status", "--json"}, WithPaths(unreachablePaths)); err != nil {
+		t.Fatalf("status with unreachable runtime.json failed: %v (stderr=%q)", err, errOut.String())
+	}
+	stDTO = StatusDTO{}
+	if err := json.Unmarshal(out.Bytes(), &stDTO); err != nil || stDTO.BackendMode != BackendModeLocalOffline {
+		t.Fatalf("unreachable status DTO = %+v err=%v", stDTO, err)
+	}
+	foundWarn := false
+	for _, w := range stDTO.Warnings {
+		if strings.Contains(w, "runtime.json") {
+			foundWarn = true
+			break
+		}
+	}
+	if !foundWarn {
+		t.Fatalf("expected unreachable runtime.json warning in StatusDTO.Warnings, got %+v", stDTO.Warnings)
+	}
+}

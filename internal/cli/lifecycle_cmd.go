@@ -70,6 +70,9 @@ func runInit(reqCtx context.Context, ctx *cliContext, rawHost string, hostChange
 	}
 	lang := ctx.lang(false, "", false, "")
 
+	prevProto, _ := desktop.ReadOwnershipProtocol(paths)
+	wasInitialized, _ := desktop.IsProfileInitialized(paths)
+
 	if migrateLock {
 		if err := desktop.MigrateProfileLock(paths); err != nil {
 			if errors.Is(err, desktop.ErrProfileLocked) {
@@ -89,23 +92,35 @@ func runInit(reqCtx context.Context, ctx *cliContext, rawHost string, hostChange
 		if proto <= 0 {
 			proto = desktop.OwnershipProtocolVersion
 		}
+		migrated := prevProto < desktop.OwnershipProtocolVersion
+		outOutcome := OutcomeUnchanged
+		if migrated {
+			outOutcome = OutcomeApplied
+		}
 		dto := InitDTO{
 			SchemaVersion:     cliSchemaVersion,
 			ConfigDir:         paths.Root,
 			ConfigPath:        paths.Config,
 			Initialized:       true,
 			Created:           false,
-			Migrated:          true,
+			Migrated:          migrated,
 			OwnershipProtocol: proto,
 		}
 		if ctx.flags.jsonOut {
-			return wrapPostMutationOutputError(writeJSONOut(ctx.stdout, dto), OutcomeApplied)
+			return wrapPostMutationOutputError(writeJSONOut(ctx.stdout, dto), outOutcome)
+		}
+		if migrated {
+			_, writeErr := fmt.Fprintln(ctx.stdout, tr(lang,
+				fmt.Sprintf("已迁移配置目录所有权协议（ownershipProtocol=%d）：%s", proto, termsafe.Line(paths.Root)),
+				fmt.Sprintf("Migrated profile ownership protocol (ownershipProtocol=%d): %s", proto, termsafe.Line(paths.Root)),
+			))
+			return wrapPostMutationOutputError(writeErr, outOutcome)
 		}
 		_, writeErr := fmt.Fprintln(ctx.stdout, tr(lang,
-			fmt.Sprintf("已迁移配置目录所有权协议（ownershipProtocol=%d）：%s", proto, termsafe.Line(paths.Root)),
-			fmt.Sprintf("Migrated profile ownership protocol (ownershipProtocol=%d): %s", proto, termsafe.Line(paths.Root)),
+			fmt.Sprintf("配置目录所有权协议已是最新（ownershipProtocol=%d）：%s", proto, termsafe.Line(paths.Root)),
+			fmt.Sprintf("Profile ownership protocol is already migrated (ownershipProtocol=%d): %s", proto, termsafe.Line(paths.Root)),
 		))
-		return wrapPostMutationOutputError(writeErr, OutcomeApplied)
+		return wrapPostMutationOutputError(writeErr, outOutcome)
 	}
 
 	created, err := desktop.InitializeProfile(paths, initialHost)
@@ -132,18 +147,19 @@ func runInit(reqCtx context.Context, ctx *cliContext, rawHost string, hostChange
 		savedHost = "127.0.0.1"
 	}
 
+	migrated := !created && wasInitialized && prevProto < desktop.OwnershipProtocolVersion && proto >= desktop.OwnershipProtocolVersion
 	dto := InitDTO{
 		SchemaVersion:     cliSchemaVersion,
 		ConfigDir:         paths.Root,
 		ConfigPath:        paths.Config,
 		Initialized:       true,
 		Created:           created,
-		Migrated:          false,
+		Migrated:          migrated,
 		OwnershipProtocol: proto,
 		Host:              savedHost,
 	}
 	outOutcome := OutcomeUnchanged
-	if created {
+	if created || migrated {
 		outOutcome = OutcomeApplied
 	}
 	if ctx.flags.jsonOut {
@@ -153,6 +169,13 @@ func runInit(reqCtx context.Context, ctx *cliContext, rawHost string, hostChange
 		_, writeErr := fmt.Fprintln(ctx.stdout, tr(lang,
 			fmt.Sprintf("已初始化配置目录（host=%s，ownershipProtocol=%d）：%s", termsafe.Line(savedHost), proto, termsafe.Line(paths.Root)),
 			fmt.Sprintf("Initialized profile (host=%s, ownershipProtocol=%d): %s", termsafe.Line(savedHost), proto, termsafe.Line(paths.Root)),
+		))
+		return wrapPostMutationOutputError(writeErr, outOutcome)
+	}
+	if migrated {
+		_, writeErr := fmt.Fprintln(ctx.stdout, tr(lang,
+			fmt.Sprintf("配置目录已初始化并已迁移所有权协议（ownershipProtocol=%d）：%s", proto, termsafe.Line(paths.Root)),
+			fmt.Sprintf("Profile already initialized; migrated ownership protocol (ownershipProtocol=%d): %s", proto, termsafe.Line(paths.Root)),
 		))
 		return wrapPostMutationOutputError(writeErr, outOutcome)
 	}
@@ -326,9 +349,15 @@ func runServe(reqCtx context.Context, ctx *cliContext, opts serveOpts) error {
 		}
 	}
 
-	// 2. Acquire host-lifetime exclusive .akproxy.lock.
-	lock, err := desktop.AcquireProfileLock(paths.Root)
+	// 2. Acquire host-lifetime exclusive .akproxy.lock (with brief bounded retry to avoid
+	// false startup conflicts from transient sub-millisecond CLI lock probes).
+	lockCtx, lockCancel := context.WithTimeout(reqCtx, 250*time.Millisecond)
+	lock, err := desktop.AcquireProfileLockContext(lockCtx, paths.Root)
+	lockCancel()
 	if err != nil {
+		if reqCtx.Err() != nil {
+			return interruptedError(reqCtx.Err())
+		}
 		if errors.Is(err, desktop.ErrProfileLocked) {
 			return newCLIError(ErrCodeCLIDaemonConflict, OutcomeUnchanged, 1, "", nil, err)
 		}
@@ -809,11 +838,11 @@ func validateListenHostFlag(raw, envKey string) (string, error) {
 	if containsControlRune(host) || strings.Contains(host, "://") || strings.ContainsAny(host, " \t\r\n/@?#\\") {
 		return "", bad()
 	}
-	if host == "0.0.0.0" || host == "::" || host == "[::]" {
-		if host == "[::]" {
-			return "::", nil
-		}
+	if host == "0.0.0.0" {
 		return host, nil
+	}
+	if host == "::" || host == "[::]" {
+		return "[::]", nil
 	}
 	if strings.HasPrefix(host, "[") || strings.HasSuffix(host, "]") {
 		if !strings.HasPrefix(host, "[") || !strings.HasSuffix(host, "]") {

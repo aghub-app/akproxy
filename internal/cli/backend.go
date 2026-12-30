@@ -311,6 +311,13 @@ func (b *localOfflineBackend) Status(reqCtx context.Context, lang Lang) (StatusD
 		}
 	}
 
+	if _, exists, _ := desktop.ReadRuntimeDiscovery(paths); exists {
+		dto.Warnings = append(dto.Warnings, tr(lang,
+			"检测到 runtime.json 但本机控制面不可达，已回退至离线状态检查",
+			"runtime.json is present but the local control plane was unreachable; fell back to offline status",
+		))
+	}
+
 	portFlagSet := b.ctx.flagChanged("port")
 	envPort, envPortSet, envPortErr := desktop.EnvPort()
 
@@ -727,6 +734,47 @@ func (b *localIPCBackend) Status(reqCtx context.Context, lang Lang) (StatusDTO, 
 			dto.PublicURL = pub
 		}
 	}
+
+	// Parity with localOfflineBackend.Status: honor explicit --port / AKPROXY_PORT overrides.
+	portFlagSet := b.ctx.flagChanged("port")
+	envPort, envPortSet, envPortErr := desktop.EnvPort()
+	if portFlagSet {
+		if envPortSet && envPortErr != nil {
+			dto.Warnings = append(dto.Warnings, tr(lang,
+				"AKPROXY_PORT 格式无效，已由 --port 覆盖",
+				"AKPROXY_PORT is invalid and was overridden by --port",
+			))
+		}
+	} else if envPortSet {
+		if envPortErr != nil {
+			return StatusDTO{}, usageError("invalid_port", map[string]string{
+				"env":   desktop.EnvPortKey,
+				"value": safeScalarFlagValue(os.Getenv(desktop.EnvPortKey)),
+			}, nil)
+		}
+		if envSaved, addrErr := clientOriginURL(desktop.Listen{Host: "127.0.0.1", Port: envPort, TLSEnabled: live.ProxyTLS}); addrErr == nil {
+			dto.SavedAddress = envSaved
+		}
+	}
+	if portFlagSet || envPortSet {
+		overridePort := envPort
+		if portFlagSet {
+			overridePort = int(b.ctx.flags.port)
+		}
+		dto.ProxyRunning = false
+		dto.BoundAddress = ""
+		if probeAddr, addrErr := clientOriginURL(desktop.Listen{Host: "127.0.0.1", Port: overridePort, TLSEnabled: live.ProxyTLS}); addrErr == nil {
+			healthy, _, probeErr := probeHealthURL(reqCtx, probeAddr+"/healthz", 1500*time.Millisecond, true)
+			if probeErr != nil && isInterruptError(probeErr) {
+				return StatusDTO{}, probeErr
+			}
+			if healthy {
+				dto.ProxyRunning = true
+				dto.BoundAddress = probeAddr
+			}
+		}
+	}
+
 	for _, w := range live.Warnings {
 		switch w {
 		case "sources.json could not be decoded":
@@ -760,7 +808,7 @@ func (b *localIPCBackend) ValidateSettings(reqCtx context.Context, lang Lang) (S
 func (b *localIPCBackend) StartService(reqCtx context.Context) (*control.StatusPayload, error) {
 	st, err := b.client.StartService(reqCtx)
 	if err != nil {
-		return nil, mapControlError(reqCtx, err, OutcomeUnknown)
+		return nil, mapServiceControlError(reqCtx, "start", err)
 	}
 	b.status = st
 	return st, nil
@@ -769,7 +817,7 @@ func (b *localIPCBackend) StartService(reqCtx context.Context) (*control.StatusP
 func (b *localIPCBackend) StopService(reqCtx context.Context) (*control.StatusPayload, error) {
 	st, err := b.client.StopService(reqCtx)
 	if err != nil {
-		return nil, mapControlError(reqCtx, err, OutcomeUnknown)
+		return nil, mapServiceControlError(reqCtx, "stop", err)
 	}
 	b.status = st
 	return st, nil
@@ -778,7 +826,7 @@ func (b *localIPCBackend) StopService(reqCtx context.Context) (*control.StatusPa
 func (b *localIPCBackend) RestartService(reqCtx context.Context) (*control.StatusPayload, error) {
 	st, err := b.client.RestartService(reqCtx)
 	if err != nil {
-		return nil, mapControlError(reqCtx, err, OutcomeUnknown)
+		return nil, mapServiceControlError(reqCtx, "restart", err)
 	}
 	b.status = st
 	return st, nil
@@ -787,13 +835,74 @@ func (b *localIPCBackend) RestartService(reqCtx context.Context) (*control.Statu
 func (b *localIPCBackend) PortFix(reqCtx context.Context) (*control.StatusPayload, error) {
 	st, err := b.client.PortFix(reqCtx)
 	if err != nil {
-		return nil, mapControlError(reqCtx, err, OutcomeUnknown)
+		return nil, mapServiceControlError(reqCtx, "port-fix", err)
 	}
 	b.status = st
 	return st, nil
 }
 
+func mapServiceControlError(reqCtx context.Context, action string, err error) error {
+	return mapControlErrorWithOutcome(reqCtx, err, OutcomeUnknown, func(appErr *desktop.AppError) Outcome {
+		return serviceAppErrorOutcome(action, appErr)
+	})
+}
+
+func serviceAppErrorOutcome(action string, appErr *desktop.AppError) Outcome {
+	if appErr == nil {
+		return OutcomeUnknown
+	}
+	switch action {
+	case "start", "stop":
+		if appErr.Code == desktop.ErrCodeServiceStopTimeout {
+			return OutcomeUnknown
+		}
+		return OutcomeUnchanged
+	case "restart":
+		switch appErr.Code {
+		case desktop.ErrCodeServiceNotRunning,
+			desktop.ErrCodeAppNotReady,
+			desktop.ErrCodeLoginInProgress:
+			return OutcomeUnchanged
+		case desktop.ErrCodeServiceStopTimeout:
+			return OutcomeUnknown
+		default:
+			return OutcomePartial
+		}
+	case "port-fix":
+		switch appErr.Code {
+		case desktop.ErrCodeConfigRead,
+			desktop.ErrCodeConfigWrite,
+			desktop.ErrCodeNoAvailablePort,
+			desktop.ErrCodeAppNotReady,
+			desktop.ErrCodeInvalidPort,
+			desktop.ErrCodeInvalidListenHost,
+			desktop.ErrCodeInvalidListenScope,
+			desktop.ErrCodeInvalidProxyURL,
+			desktop.ErrCodeInvalidRouting,
+			desktop.ErrCodeNoClientKeys,
+			desktop.ErrCodeDuplicateClientKey,
+			desktop.ErrCodeInvalidAuthDir,
+			desktop.ErrCodeTLSCertRequired:
+			return OutcomeUnchanged
+		case desktop.ErrCodeServiceStopTimeout:
+			return OutcomeUnknown
+		case desktop.ErrCodePortInUse,
+			desktop.ErrCodeServiceStartFailed,
+			desktop.ErrCodeServiceStartTimeout:
+			return OutcomePersisted
+		default:
+			return OutcomeUnknown
+		}
+	default:
+		return OutcomeUnchanged
+	}
+}
+
 func mapControlError(reqCtx context.Context, err error, transportOutcome Outcome) error {
+	return mapControlErrorWithOutcome(reqCtx, err, transportOutcome, nil)
+}
+
+func mapControlErrorWithOutcome(reqCtx context.Context, err error, transportOutcome Outcome, appOutcomeFn func(*desktop.AppError) Outcome) error {
 	if err == nil {
 		return nil
 	}
@@ -808,7 +917,13 @@ func mapControlError(reqCtx context.Context, err error, transportOutcome Outcome
 	}
 	var appErr *desktop.AppError
 	if errors.As(err, &appErr) && appErr != nil {
-		return wrapWithOutcome(appErr, OutcomeUnchanged)
+		outcome := OutcomeUnchanged
+		if appOutcomeFn != nil {
+			if computed := appOutcomeFn(appErr); computed != "" {
+				outcome = computed
+			}
+		}
+		return wrapWithOutcome(appErr, outcome)
 	}
 	if transportOutcome == "" {
 		transportOutcome = OutcomeUnknown
