@@ -1,6 +1,6 @@
 # ADR: 命令行整体架构、控制面与安全边界
 
-状态：已接受（Final v3，分阶段落地：P0a 已交付，P0b 在当前 PR 实施，P1 / P2 / P3 依次演进）
+状态：已接受（Final v3，分阶段落地：P0a、P0b 已交付，P1a 在当前 PR 实施，P1b / P2 / P3 依次演进）
 
 ## 背景
 
@@ -46,25 +46,26 @@
 
 ### 5. 三层 `Backend`、宿主生命周期独占锁与旧配置迁移（Q1、Q2、Q4、Q11）
 
-- **统一 `Backend` 与 `Capabilities` 接口（P0b 起落地）**：所有命令面向统一 `Backend` 接口与 `Capabilities` 能力描述编程，P0b 提供本机只读与实时探测实现，P1/P2 平滑接入 Tier 1 本机回环 IPC 与 Tier 3 远程 Server HTTP，收口三层传输模式并消除散落在命令里的条件分支。
-- **Q1（宿主生命周期独占锁 `.akproxy.lock`）**：Desktop GUI、`akproxy-server` 与 `akproxy serve` 在调用 `Ensure()` 和加载配置之前即获取 OS 级独占锁 `<root>/.akproxy.lock`（Unix `flock` / Windows `LockFileEx`），并持续持有至优雅退出释放全部资源；Tier 2 离线写命令获取同一把锁。若离线写入取锁失败且 `runtime.json` 不可达，直接返回 `CLI_DAEMON_CONFLICT`（`outcome: "unchanged"`），绝不降级直写，彻底消除 TOCTOU 竞态。跨机共享网络文件系统（NFS/SMB）明确不受支持。
-- **Q11（遗留无锁配置显式迁移协议）**：P1+ 宿主在持锁期间写入 `<root>/profile.json`（`{"ownershipProtocol": 1}`）。当离线 CLI 写入遇到已初始化但缺少 `ownershipProtocol >= 1` 的旧配置时，以 `CLI_MIGRATION_REQUIRED`（退出码 `2`、`outcome: "unchanged"`）拒绝写入，要求用户启动一次 P1+ 宿主或在确认关闭旧版宿主后运行 `akproxy init --migrate-lock` 完成一次性迁移。`/healthz` 探针仅作正向冲突提示，绝不用其失败反推「无旧宿主运行」；不提供 `--force-offline` 绕过参数。
-- **Q2（无宿主时 `start` 快速失败）**：无运行中宿主时 `start` 立即返回 `SERVICE_NOT_RUNNING` 并提示打开桌面应用或执行 `<AppName> serve`，不隐式拉起桌面或派生后台守护进程。
-- **Q4（专用版本化控制面协议）**：Tier 1（`/_akproxy/v1/*`）与 Tier 3（`/api/v1/*`）共享 `internal/control` 版本化 JSON 接口，由真实 Wails Server Mode 集成测试覆盖，绝不耦合 Wails v3 未公开的 `/wails/runtime` 内部 RPC。
-- **多键核心设置与去冗余监听**：精简 9 项核心点分键收口至共享 `internal/desktop/settings_schema.go`，支持 `setting set k1=v1 k2=v2` 联合校验、每文件至多一写与至多一次监听重启；由宿主独占锁与 Tier 1 IPC 统筹全部变更，无需额外增加 `sources.json` 文件系统 watcher。
+- **统一 `Backend` 与 `Capabilities` 接口（P0b 起落地，P1a 接入 `localIPCBackend`）**：所有命令面向统一 `Backend` 接口与 `Capabilities` 能力描述编程，P0b 提供本机只读与实时探测实现，P1a 接入 Tier 1 本机回环 IPC（`localIPCBackend`），P1b/P2 平滑补齐 Tier 2 离线锁定写入与 Tier 3 远程 Server HTTP，收口三层传输模式并消除散落在命令里的条件分支。
+- **Q1（宿主生命周期独占锁 `.akproxy.lock`，P1a 已落地）**：Desktop GUI、`akproxy-server` 与 `akproxy serve` 在任何目录创建、初始化或配置写入之前即获取 OS 级独占锁 `<root>/.akproxy.lock`（Unix `flock` / Windows `LockFileEx`；取锁前允许零写入只读预检，并在持锁后复核状态），并持续持有至优雅退出释放全部资源；后续 P1b Tier 2 离线写命令获取同一把锁。若取锁失败且 `runtime.json` 不可达，直接返回 `CLI_DAEMON_CONFLICT`（`outcome: "unchanged"`），绝不降级直写，彻底消除 TOCTOU 竞态。跨机共享网络文件系统（NFS/SMB）明确不受支持。
+- **Q11（遗留无锁配置显式迁移协议，P1a 落地协议与 `init --migrate-lock`）**：P1a+ 宿主在持锁期间写入 `<root>/profile.json`（`{"ownershipProtocol": 1}`），用户也可在确认关闭旧版宿主后运行 `akproxy init --migrate-lock` 完成一次性迁移；`init` 按有效配置状态而非空目录存在与否判定初始化（适配 Docker 空挂载卷）。后续 P1b 离线 CLI 写入遇到已初始化但缺少 `ownershipProtocol >= 1` 的旧配置时，将以 `CLI_MIGRATION_REQUIRED`（退出码 `2`、`outcome: "unchanged"`）拒绝写入。`/healthz` 探针仅作正向冲突提示，绝不用其失败反推「无旧宿主运行」；不提供 `--force-offline` 绕过参数。
+- **Q2（无宿主时 `start` 快速失败，P1a 已落地）**：无运行中宿主时 `start` 立即返回 `SERVICE_NOT_RUNNING` 并提示打开桌面应用或执行 `<AppName> serve`，不隐式拉起桌面或派生后台守护进程。
+- **Q4（专用版本化控制面协议，P1a 落地 Tier 1）**：Tier 1（`/_akproxy/v1/*`，P1a 已落地 `status` 及 `service/{start,stop,restart,port-fix}`）与 Tier 3（`/api/v1/*`，P2 规划）共享 `internal/control` 版本化 JSON 接口，由真实 Wails Server Mode 集成测试覆盖，绝不耦合 Wails v3 未公开的 `/wails/runtime` 内部 RPC。
+- **多键核心设置与去冗余监听（P1b 规划）**：精简 9 项核心点分键收口至共享 `internal/desktop/settings_schema.go`，支持 `setting set k1=v1 k2=v2` 联合校验、每文件至多一写与至多一次监听重启；由宿主独占锁与 Tier 1 IPC 统筹全部变更，无需额外增加 `sources.json` 文件系统 watcher。
 
-### 6. 最小不可变 `runtime.json` 与加固本机回环控制面（Q1）
+### 6. 最小不可变 `runtime.json` 与加固本机回环控制面（Q1，P1a 已落地）
 
 - 运行中宿主启动时在 `<root>/runtime.json` 原子创建发现文件，**在创建瞬间即施加仅属主可读写权限**（Unix `0600`；Windows 通过 `CreateFile` 属主 `SECURITY_ATTRIBUTES` DACL 创建，绝不递归改写用户传入的 `--config-dir` ACL）。
-- 文件仅记录启动期不可变元数据：`{version, protocolVersion, appName, mode, pid, host, startedAt, controlAddr, controlToken}`（`host` 用于隔离共享卷场景下的容器 PID 1 冲突；退出时仅在 `{pid, startedAt, host}` 匹配自身时删除）。所有可变状态（`proxyRunning`、`proxyAddr`、`publicUrl`、`pluginEngine`、`cpaPluginsConflict`、`capabilities`）实时查询 `GET /_akproxy/v1/status`，避免陈旧快照。
-- 控制面监听 `127.0.0.1:0`（临时端口零冲突），强制常时比较 256-bit 每启动随机 Bearer token，拒绝带 `Origin`/`Referer`/`Sec-Fetch-*` 头或非回环 `Host` 的请求；CLI 客户端强制独立传输 `Proxy: nil` 与禁止重定向，防止环境变量代理截获回环流量或泄露 `controlToken`；响应携带 `X-Akproxy-Control-Version` / `X-Akproxy-Version` 识别 `CLI_STALE_DAEMON`。
-- 代理地址解析优先级：`--server`/`--proxy-url`/`--port` > 对应环境变量 > 经活体校验的 `runtime.json` + `status`（`0.0.0.0`/`::`/空主机改写为 `127.0.0.1`） > `config.yaml` 监听配置（默认端口 `desktop.DefaultPort()`）。
+- 文件仅记录启动期不可变元数据：`{version, protocolVersion, appName, mode, pid, host, startedAt, controlAddr, controlToken}`（`host` 用于隔离共享卷场景下的容器 PID 1 冲突；退出时通过 `mine()` 守卫仅在 `{pid, startedAt, host}` 匹配自身时删除）。所有可变状态（`proxyRunning`、`proxyAddr`、`proxyTls`、`savedAddress`、`publicUrl`、`listenMode`、`proxyMode`、`routingStrategy`、`counts`、`capabilities`，以及 P2 将接入的 `pluginEngine`、`cpaPluginsConflict`）实时查询 `GET /_akproxy/v1/status`，避免陈旧快照。
+- 控制面监听 `127.0.0.1:0`（临时端口零冲突），强制常时比较 256-bit 每启动随机 Bearer token（`401`），拒绝带 `Origin`/`Referer`/`Sec-Fetch-*` 头（`403`）或非回环 `Host` 的请求，并返回 `Cache-Control: no-store`；CLI 客户端强制独立传输 `Proxy: nil` 与禁止重定向，防止环境变量代理截获回环流量或泄露 `controlToken`；响应携带 `X-Akproxy-Control-Version: 1` / `X-Akproxy-Version` 识别 `CLI_STALE_DAEMON`。
+- 代理地址解析优先级：`--server`/`--proxy-url`（P2）或 `--port` > 对应环境变量 > 经活体校验的 `runtime.json` + `status`（`0.0.0.0`/`::`/空主机改写为 `127.0.0.1`） > `config.yaml` 监听配置（默认端口 `desktop.DefaultPort()`）。
 
-### 7. Server 二进制 CLI 分发、无头 `serve` 与 `ParsePublicURL` 共享（Q8）
+### 7. Server 二进制 CLI 分发、无头 `serve`、`log` 与 `ParsePublicURL` 共享（Q8，P1a 已落地）
 
-- **`main_server.go` CLI 分发**：保留 `len(os.Args) == 3 && os.Args[1] == "--device-login"` 最高优先级（维持 Codex/Grok 隔离设备登录工作进程）；当 `len(os.Args) > 1` 时直接调用 `cli.Execute(os.Stdout, os.Stderr, os.Args[1:])` 并按结构化退出码退出；零参数启动维持原有 Wails Server 模式。由此 Docker 镜像仅打包单份二进制即可原生支持 `docker exec akproxy akproxy ...`。
-- **无头 `serve` 与健康端点分界**：`akproxy serve` 仅运行前台代理与 Tier 1 本机控制面，不内嵌前端 Web 资源（不提供 `--web`）；收到 `SIGTERM` 时立即将自有 `/healthz` 切为 `503` 并按确定性 `--drain` / `AKPROXY_DRAIN`（默认 `7s`，不含环境推断魔法）排空在途请求。Wails Server Mode 的 `:8080/health` 由 Wails v3.2.0 接管于 `AssetOptions.Middleware` 之外，不伪造 503 预切。
+- **`main_server.go` CLI 分发**：保留 `len(os.Args) == 3 && os.Args[1] == "--device-login"` 最高优先级（维持 Codex/Grok 隔离设备登录工作进程）；当 `len(os.Args) > 1` 时直接调用 `cli.Execute(os.Stdout, os.Stderr, os.Args[1:])` 并按结构化退出码退出；零参数启动维持原有 Wails Server 模式（在 CLI 分发之后才获取 `.akproxy.lock`、写入 `profile.json` 与启动 Tier 1 控制面）。由此 Docker 镜像仅打包单份二进制即可原生支持 `docker exec akproxy akproxy ...`。
+- **无头 `serve` 与健康端点分界**：`akproxy serve` 仅运行前台代理与 Tier 1 本机控制面，不内嵌前端 Web 资源（不提供 `--web`）；收到 `SIGTERM` 时立即将自有 `/healthz` 切为 `503`（`{"status":"draining"}`）并按确定性 `--drain` / `AKPROXY_DRAIN`（默认 `7s`，不含环境推断魔法）排空在途请求。Wails Server Mode 的 `:8080/health` 由 Wails v3.2.0 接管于 `AssetOptions.Middleware` 之外，不伪造 503 预切。
 - **共享 `ParsePublicURL`**：将 `parsePublicURL` 移出 `//go:build server` 成为非构建标签隔离的 `desktop.ParsePublicURL`，使 Server 模式与无头 `serve --public-url` 共享同一校验规则（仅 HTTP(S)、剥离末尾 `/v1`、禁凭据/查询/片段、错误不回显原始输入）。
+- **运维日志读取 `log` / `logs`**：由 `internal/desktop` 提供统一日志文件路径与安全尾部读取（缺失文件安全处理，每行经 `termsafe` 净化），CLI 以纯本机离线只读方式提供 `log [--path] [-n <lines>]`（薄复数快捷命令 `logs`；`-f` 实时跟踪延后至 P3）。
 
 ### 8. Tier 3 远程控制面安全边界与插件审批隔离（Q3、Q6、Q10、Q12）
 
@@ -105,5 +106,6 @@
 ## 验证
 
 - **P0a 验证门禁（已交付）**：`internal/termsafe` 转义净化单测；`desktop.AppName()`/`DefaultPort()`/`ResolveDir()`/`ParsePublicURL()` 单测；遗留 v1 `sources.json` 只读夹具零写入测试；Windows 运行中占用可执行文件替换与 promote 失败回滚测试；`contract_test.go` 覆盖 `pflag` 预拆分全矩阵、全命令树未知参数零写入、双语 `ErrorCode` 无中文泄漏与 `internal/cli` AST 守卫；`usage --json` 与裸 `--version` 兼容测试；macOS/Windows/Linux CI 与 Server 构建检查。
-- **P0b 验证门禁（当前 PR）**：统一 `Backend`/`Capabilities` 与解耦 CLI JSON DTO 单测；`models`、`agent`/`agents`/`agent inspect`、`status`、`doctor`（`0`/`1`/`2` 退出码、默认脱敏、`--offline` 零联网）、`connect`、`env`（无 `--reveal` 不输出占位密钥与多 Shell 转义）、`healthcheck`（显式 `--url`/`--port`/`--admin` 快路径零 `UserConfigDir`、`--admin` 组合 `--port` 覆盖管理端口、`--wait`/`--timeout`）、`setting validate`、`version` 与 `completion` 契约测试；未初始化目录与遗留 v1 `sources.json` 零写入测试；全命令树未知参数零写入、`akproxy-dev` 实例隔离与双语/AST 守卫验证。
-- **P1–P3 验证门禁（后续阶段）**：`-race` 宿主与离线 CLI 并发锁测试、旧配置迁移测试、空 Docker 挂载卷 `init`/`serve --init` 测试、真实 Wails Server Mode 集成测试（无口令 `403`、Basic Auth、HTTPS 默认、远程插件二次解析拦截、远程缓存配额、`--target plugins` 容器内 `docker exec`）及冷目录/审批绑定/扩权门禁/导入不泄密测试。
+- **P0b 验证门禁（已交付）**：统一 `Backend`/`Capabilities` 与解耦 CLI JSON DTO 单测；`models`、`agent`/`agents`/`agent inspect`、`status`、`doctor`（`0`/`1`/`2` 退出码、默认脱敏、`--offline` 零联网）、`connect`、`env`（无 `--reveal` 不输出占位密钥与多 Shell 转义）、`healthcheck`（显式 `--url`/`--port`/`--admin` 快路径零 `UserConfigDir`、`--admin` 组合 `--port` 覆盖管理端口、`--wait`/`--timeout`）、`setting validate`、`version` 与 `completion` 契约测试；未初始化目录与遗留 v1 `sources.json` 零写入测试；全命令树未知参数零写入、`akproxy-dev` 实例隔离与双语/AST 守卫验证。
+- **P1a 验证门禁（当前 PR）**：`.akproxy.lock` 并发争用与 `CLI_DAEMON_CONFLICT` 测试；`InitializeProfile`（空目录、有效配置幂等、损坏配置拒覆写）与 `init --migrate-lock` 测试；`runtime.json` 属主创建权限（Unix `0600` / Windows `CreateFile` DACL）与 `mine()` 守卫测试；Tier 1 控制面（`Origin`/`Referer`/`Sec-Fetch-*` 拒绝、非回环 `Host` 拒绝、常时 Bearer 校验、`X-Akproxy-Control-Version: 1` 与 `CLI_STALE_DAEMON`、`Proxy: nil` 禁重定向）测试；`localIPCBackend` 无缝发现测试；`serve` `/healthz` `503` 排空与 `start`/`stop`（含 `-y`/`--yes`）/`restart`/`port-fix`/`log`/`logs` 契约测试；`main_server.go` `--device-login`/CLI 分发与宿主锁接线验证。
+- **P1b–P3 验证门禁（后续阶段）**：`-race` 离线 CRUD 与宿主并发锁测试、旧配置 `CLI_MIGRATION_REQUIRED` 拦截测试、多键 `setting set` 与 `key` 稳定引用测试、真实 Wails Server Mode 集成测试（无口令 `403`、Basic Auth、HTTPS 默认、远程插件二次解析拦截、远程缓存配额、`--target plugins` 容器内 `docker exec`）及冷目录/审批绑定/扩权门禁/导入不泄密测试。

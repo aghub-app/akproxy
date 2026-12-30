@@ -19,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"akproxy/internal/control"
 	"akproxy/internal/desktop"
 	"akproxy/internal/termsafe"
 )
@@ -72,7 +73,7 @@ type DoctorOptions struct {
 }
 
 // Backend is the unified capability-scoped interface consumed by CLI commands.
-// P0b ships localOfflineBackend; P1 plugs in Tier 1 localIPCBackend and P2 plugs
+// P0b ships localOfflineBackend; P1a plugs in Tier 1 localIPCBackend and P2 plugs
 // in Tier 3 remoteHTTPBackend without rewriting any command handlers.
 type Backend interface {
 	Capabilities() Capabilities
@@ -83,13 +84,18 @@ type Backend interface {
 	Doctor(ctx context.Context, opts DoctorOptions) (DoctorDTO, error)
 	Connect(ctx context.Context, opts ConnectOptions) (ConnectDTO, error)
 	ValidateSettings(ctx context.Context, lang Lang) (SettingsValidateDTO, error)
+	StartService(ctx context.Context) (*control.StatusPayload, error)
+	StopService(ctx context.Context) (*control.StatusPayload, error)
+	RestartService(ctx context.Context) (*control.StatusPayload, error)
+	PortFix(ctx context.Context) (*control.StatusPayload, error)
 }
 
-// Test hooks for local inspection helpers.
+// Test hooks for local inspection and Tier 1 discovery helpers.
 var (
-	probeHealthURL = probeHTTPHealth
-	findAgentBin   = desktop.FindBinaryOffline
-	userHomeDir    = os.UserHomeDir
+	probeHealthURL   = probeHTTPHealth
+	probeLiveControl = control.ProbeLive
+	findAgentBin     = desktop.FindBinaryOffline
+	userHomeDir      = os.UserHomeDir
 )
 
 type localOfflineBackend struct {
@@ -113,6 +119,10 @@ func (b *localOfflineBackend) Capabilities() Capabilities {
 }
 
 func (b *localOfflineBackend) ListModels(reqCtx context.Context) (ModelsSnapshot, error) {
+	return b.listModelsWithLive(reqCtx, nil)
+}
+
+func (b *localOfflineBackend) listModelsWithLive(reqCtx context.Context, live *control.StatusPayload) (ModelsSnapshot, error) {
 	if reqCtx == nil {
 		reqCtx = context.Background()
 	}
@@ -123,11 +133,11 @@ func (b *localOfflineBackend) ListModels(reqCtx context.Context) (ModelsSnapshot
 	if err != nil {
 		return ModelsSnapshot{}, err
 	}
-	base, key, err := b.ctx.proxyClient(paths)
+	client, err := b.ctx.proxyClientDetailedWithLive(paths, live)
 	if err != nil {
 		return ModelsSnapshot{}, err
 	}
-	models, err := fetchModelsWithContext(reqCtx, base, key)
+	models, err := fetchModelsWithContext(reqCtx, client.BaseURL, client.Key.Key)
 	if err != nil {
 		return ModelsSnapshot{}, wrapWithOutcome(err, OutcomeUnchanged)
 	}
@@ -136,7 +146,7 @@ func (b *localOfflineBackend) ListModels(reqCtx context.Context) (ModelsSnapshot
 	}
 	saved, _ := ReadModelID(filepath.Join(paths.Root, "cli.json"))
 	return ModelsSnapshot{
-		ProxyURL:     base,
+		ProxyURL:     client.BaseURL,
 		DefaultModel: saved,
 		Models:       models,
 	}, nil
@@ -157,6 +167,10 @@ func (b *localOfflineBackend) ListAgents(_ context.Context) ([]AgentInfoDTO, err
 }
 
 func (b *localOfflineBackend) InspectAgent(reqCtx context.Context, agent string, opts AgentInspectOptions) (AgentInspectDTO, error) {
+	return b.inspectAgentWithLive(reqCtx, agent, opts, nil)
+}
+
+func (b *localOfflineBackend) inspectAgentWithLive(reqCtx context.Context, agent string, opts AgentInspectOptions, live *control.StatusPayload) (AgentInspectDTO, error) {
 	if reqCtx == nil {
 		reqCtx = context.Background()
 	}
@@ -167,7 +181,7 @@ func (b *localOfflineBackend) InspectAgent(reqCtx context.Context, agent string,
 	if err != nil {
 		return AgentInspectDTO{}, err
 	}
-	client, err := b.ctx.proxyClientDetailed(paths)
+	client, err := b.ctx.proxyClientDetailedWithLive(paths, live)
 	if err != nil {
 		return AgentInspectDTO{}, err
 	}
@@ -295,6 +309,13 @@ func (b *localOfflineBackend) Status(reqCtx context.Context, lang Lang) (StatusD
 		} else {
 			dto.PublicURL = pub
 		}
+	}
+
+	if _, exists, _ := desktop.ReadRuntimeDiscovery(paths); exists {
+		dto.Warnings = append(dto.Warnings, tr(lang,
+			"检测到 runtime.json 但本机控制面不可达，已回退至离线状态检查",
+			"runtime.json is present but the local control plane was unreachable; fell back to offline status",
+		))
 	}
 
 	portFlagSet := b.ctx.flagChanged("port")
@@ -444,12 +465,16 @@ func (b *localOfflineBackend) Status(reqCtx context.Context, lang Lang) (StatusD
 	return dto, nil
 }
 
-func (b *localOfflineBackend) Connect(_ context.Context, opts ConnectOptions) (ConnectDTO, error) {
+func (b *localOfflineBackend) Connect(reqCtx context.Context, opts ConnectOptions) (ConnectDTO, error) {
+	return b.connectWithLive(reqCtx, opts, nil)
+}
+
+func (b *localOfflineBackend) connectWithLive(_ context.Context, opts ConnectOptions, live *control.StatusPayload) (ConnectDTO, error) {
 	paths, err := b.ctx.requireApp()
 	if err != nil {
 		return ConnectDTO{}, err
 	}
-	client, err := b.ctx.proxyClientDetailed(paths)
+	client, err := b.ctx.proxyClientDetailedWithLive(paths, live)
 	if err != nil {
 		return ConnectDTO{}, err
 	}
@@ -475,6 +500,14 @@ func (b *localOfflineBackend) Connect(_ context.Context, opts ConnectOptions) (C
 			publicURL = parsed
 			origin = parsed
 			originSource = "AKPROXY_PUBLIC_URL"
+		}
+	} else if live != nil && strings.TrimSpace(live.PublicURL) != "" &&
+		client.ProxySource != "--port" && client.ProxySource != desktop.EnvPortKey {
+		parsed, pubErr := desktop.ParsePublicURL(live.PublicURL)
+		if pubErr == nil && parsed != "" {
+			publicURL = parsed
+			origin = parsed
+			originSource = "public-url"
 		}
 	}
 
@@ -525,7 +558,377 @@ func (b *localOfflineBackend) ValidateSettings(_ context.Context, lang Lang) (Se
 }
 
 func (b *localOfflineBackend) Doctor(reqCtx context.Context, opts DoctorOptions) (DoctorDTO, error) {
-	return runLocalDoctor(reqCtx, b.ctx, opts)
+	return runLocalDoctor(reqCtx, b.ctx, opts, nil)
+}
+
+func (b *localOfflineBackend) noLiveHostError() error {
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return err
+	}
+	// Only probe .akproxy.lock if the lock file already exists on disk so
+	// uninitialized or missing directories suffer zero disk writes.
+	lockPath := desktop.ProfileLockPath(paths.Root)
+	if lockPath != "" {
+		if _, statErr := os.Stat(lockPath); statErr == nil {
+			lock, lockErr := desktop.AcquireProfileLock(paths.Root)
+			if lockErr != nil {
+				if errors.Is(lockErr, desktop.ErrProfileLocked) {
+					return newCLIError(ErrCodeCLIDaemonConflict, OutcomeUnchanged, 1, "", nil, lockErr)
+				}
+				return wrapWithOutcome(lockErr, OutcomeUnchanged)
+			}
+			_ = lock.Release()
+		}
+	}
+	return newCLIError(desktop.ErrCodeServiceNotRunning, OutcomeUnchanged, 1, "", map[string]string{"reason": "no_host"}, nil)
+}
+
+func (b *localOfflineBackend) StartService(_ context.Context) (*control.StatusPayload, error) {
+	return nil, b.noLiveHostError()
+}
+
+func (b *localOfflineBackend) StopService(_ context.Context) (*control.StatusPayload, error) {
+	return nil, b.noLiveHostError()
+}
+
+func (b *localOfflineBackend) RestartService(_ context.Context) (*control.StatusPayload, error) {
+	return nil, b.noLiveHostError()
+}
+
+func (b *localOfflineBackend) PortFix(_ context.Context) (*control.StatusPayload, error) {
+	return nil, b.noLiveHostError()
+}
+
+// --- Tier 1 local loopback IPC backend ---
+
+type localIPCBackend struct {
+	ctx     *cliContext
+	offline *localOfflineBackend
+	client  *control.Client
+	status  *control.StatusPayload
+}
+
+func newLocalIPCBackend(ctx *cliContext, client *control.Client, status *control.StatusPayload) *localIPCBackend {
+	return &localIPCBackend{
+		ctx:     ctx,
+		offline: &localOfflineBackend{ctx: ctx},
+		client:  client,
+		status:  status,
+	}
+}
+
+func (b *localIPCBackend) Close() {
+	if b != nil && b.client != nil {
+		b.client.CloseIdleConnections()
+	}
+}
+
+func (b *localIPCBackend) Capabilities() Capabilities {
+	if b == nil || b.status == nil {
+		return Capabilities{Mode: BackendModeLocalIPC, CanControlService: true}
+	}
+	c := b.status.Capabilities
+	return Capabilities{
+		Mode:                  BackendModeLocalIPC,
+		CanControlService:     c.CanControlService,
+		CanManagePlugins:      c.CanManagePlugins,
+		CanRunLivePluginUsage: c.CanRunLivePluginUsage,
+		CanImportLocal:        c.CanImportLocal,
+		CanMutateOffline:      c.CanMutateOffline,
+		SupportsRemoteLogin:   c.SupportsRemoteLogin,
+	}
+}
+
+func (b *localIPCBackend) ListModels(reqCtx context.Context) (ModelsSnapshot, error) {
+	return b.offline.listModelsWithLive(reqCtx, b.status)
+}
+
+func (b *localIPCBackend) ListAgents(reqCtx context.Context) ([]AgentInfoDTO, error) {
+	return b.offline.ListAgents(reqCtx)
+}
+
+func (b *localIPCBackend) InspectAgent(reqCtx context.Context, agent string, opts AgentInspectOptions) (AgentInspectDTO, error) {
+	return b.offline.inspectAgentWithLive(reqCtx, agent, opts, b.status)
+}
+
+func (b *localIPCBackend) Status(reqCtx context.Context, lang Lang) (StatusDTO, error) {
+	if reqCtx == nil {
+		reqCtx = context.Background()
+	}
+	if reqCtx.Err() != nil {
+		return StatusDTO{}, interruptedError(reqCtx.Err())
+	}
+	live := b.status
+	if live == nil && b.client != nil {
+		var err error
+		live, err = b.client.Status(reqCtx)
+		if err != nil {
+			return StatusDTO{}, mapControlError(reqCtx, err, OutcomeUnchanged)
+		}
+		b.status = live
+	}
+	if live == nil {
+		return b.offline.Status(reqCtx, lang)
+	}
+
+	caps := b.Capabilities()
+	appName := strings.TrimSpace(live.AppName)
+	if appName == "" {
+		appName = desktop.AppName()
+	}
+	ver := strings.TrimSpace(live.Version)
+	if ver == "" {
+		ver = effectiveVersion()
+	}
+	cfgDir := live.ConfigDir
+	if cfgDir == "" {
+		if p, err := b.ctx.paths(); err == nil {
+			cfgDir = p.Root
+		}
+	}
+
+	boundAddr := strings.TrimSpace(live.ProxyAddr)
+	if boundAddr != "" {
+		if norm, _, err := normalizeLiveProxyOrigin(boundAddr, live.ProxyTLS); err == nil {
+			boundAddr = norm
+		}
+	}
+
+	dto := StatusDTO{
+		SchemaVersion:   cliSchemaVersion,
+		AppName:         appName,
+		Version:         ver,
+		Initialized:     live.Initialized,
+		ConfigDir:       cfgDir,
+		BackendMode:     BackendModeLocalIPC,
+		Capabilities:    caps,
+		ProxyRunning:    live.ProxyRunning,
+		BoundAddress:    boundAddr,
+		SavedAddress:    live.SavedAddress,
+		PublicURL:       live.PublicURL,
+		ListenMode:      live.ListenMode,
+		ProxyMode:       live.ProxyMode,
+		RoutingStrategy: live.RoutingStrategy,
+		Counts: StatusCountsDTO{
+			ClientKeys:      live.Counts.ClientKeys,
+			APISources:      live.Counts.APISources,
+			OAuthAccounts:   live.Counts.OAuthAccounts,
+			KeyPlanAccounts: live.Counts.KeyPlanAccounts,
+			TotalAccounts:   live.Counts.TotalAccounts,
+		},
+	}
+
+	if rawPub := strings.TrimSpace(os.Getenv("AKPROXY_PUBLIC_URL")); rawPub != "" {
+		if containsControlRune(rawPub) {
+			dto.Warnings = append(dto.Warnings, tr(lang,
+				"AKPROXY_PUBLIC_URL 格式无效，已忽略",
+				"AKPROXY_PUBLIC_URL is invalid and was ignored",
+			))
+		} else if pub, pubErr := desktop.ParsePublicURL(rawPub); pubErr != nil {
+			dto.Warnings = append(dto.Warnings, tr(lang,
+				"AKPROXY_PUBLIC_URL 格式无效，已忽略",
+				"AKPROXY_PUBLIC_URL is invalid and was ignored",
+			))
+		} else if pub != "" {
+			dto.PublicURL = pub
+		}
+	}
+
+	// Parity with localOfflineBackend.Status: honor explicit --port / AKPROXY_PORT overrides.
+	portFlagSet := b.ctx.flagChanged("port")
+	envPort, envPortSet, envPortErr := desktop.EnvPort()
+	if portFlagSet {
+		if envPortSet && envPortErr != nil {
+			dto.Warnings = append(dto.Warnings, tr(lang,
+				"AKPROXY_PORT 格式无效，已由 --port 覆盖",
+				"AKPROXY_PORT is invalid and was overridden by --port",
+			))
+		}
+	} else if envPortSet {
+		if envPortErr != nil {
+			return StatusDTO{}, usageError("invalid_port", map[string]string{
+				"env":   desktop.EnvPortKey,
+				"value": safeScalarFlagValue(os.Getenv(desktop.EnvPortKey)),
+			}, nil)
+		}
+		if envSaved, addrErr := clientOriginURL(desktop.Listen{Host: "127.0.0.1", Port: envPort, TLSEnabled: live.ProxyTLS}); addrErr == nil {
+			dto.SavedAddress = envSaved
+		}
+	}
+	if portFlagSet || envPortSet {
+		overridePort := envPort
+		if portFlagSet {
+			overridePort = int(b.ctx.flags.port)
+		}
+		dto.ProxyRunning = false
+		dto.BoundAddress = ""
+		if probeAddr, addrErr := clientOriginURL(desktop.Listen{Host: "127.0.0.1", Port: overridePort, TLSEnabled: live.ProxyTLS}); addrErr == nil {
+			healthy, _, probeErr := probeHealthURL(reqCtx, probeAddr+"/healthz", 1500*time.Millisecond, true)
+			if probeErr != nil && isInterruptError(probeErr) {
+				return StatusDTO{}, probeErr
+			}
+			if healthy {
+				dto.ProxyRunning = true
+				dto.BoundAddress = probeAddr
+			}
+		}
+	}
+
+	for _, w := range live.Warnings {
+		switch w {
+		case "sources.json could not be decoded":
+			dto.Warnings = append(dto.Warnings, tr(lang, "sources.json 无法读取或已损坏", w))
+		case "accounts directory could not be read":
+			dto.Warnings = append(dto.Warnings, tr(lang, "账号目录无法读取", w))
+		default:
+			if strings.TrimSpace(w) != "" {
+				dto.Warnings = append(dto.Warnings, w)
+			}
+		}
+	}
+	return dto, nil
+}
+
+func (b *localIPCBackend) Doctor(reqCtx context.Context, opts DoctorOptions) (DoctorDTO, error) {
+	if opts.Offline {
+		return runLocalDoctor(reqCtx, b.ctx, opts, nil)
+	}
+	return runLocalDoctor(reqCtx, b.ctx, opts, b.status)
+}
+
+func (b *localIPCBackend) Connect(reqCtx context.Context, opts ConnectOptions) (ConnectDTO, error) {
+	return b.offline.connectWithLive(reqCtx, opts, b.status)
+}
+
+func (b *localIPCBackend) ValidateSettings(reqCtx context.Context, lang Lang) (SettingsValidateDTO, error) {
+	return b.offline.ValidateSettings(reqCtx, lang)
+}
+
+func (b *localIPCBackend) StartService(reqCtx context.Context) (*control.StatusPayload, error) {
+	st, err := b.client.StartService(reqCtx)
+	if err != nil {
+		return nil, mapServiceControlError(reqCtx, "start", err)
+	}
+	b.status = st
+	return st, nil
+}
+
+func (b *localIPCBackend) StopService(reqCtx context.Context) (*control.StatusPayload, error) {
+	st, err := b.client.StopService(reqCtx)
+	if err != nil {
+		return nil, mapServiceControlError(reqCtx, "stop", err)
+	}
+	b.status = st
+	return st, nil
+}
+
+func (b *localIPCBackend) RestartService(reqCtx context.Context) (*control.StatusPayload, error) {
+	st, err := b.client.RestartService(reqCtx)
+	if err != nil {
+		return nil, mapServiceControlError(reqCtx, "restart", err)
+	}
+	b.status = st
+	return st, nil
+}
+
+func (b *localIPCBackend) PortFix(reqCtx context.Context) (*control.StatusPayload, error) {
+	st, err := b.client.PortFix(reqCtx)
+	if err != nil {
+		return nil, mapServiceControlError(reqCtx, "port-fix", err)
+	}
+	b.status = st
+	return st, nil
+}
+
+func mapServiceControlError(reqCtx context.Context, action string, err error) error {
+	return mapControlErrorWithOutcome(reqCtx, err, OutcomeUnknown, func(appErr *desktop.AppError) Outcome {
+		return serviceAppErrorOutcome(action, appErr)
+	})
+}
+
+func serviceAppErrorOutcome(action string, appErr *desktop.AppError) Outcome {
+	if appErr == nil {
+		return OutcomeUnknown
+	}
+	switch action {
+	case "start", "stop":
+		if appErr.Code == desktop.ErrCodeServiceStopTimeout {
+			return OutcomeUnknown
+		}
+		return OutcomeUnchanged
+	case "restart":
+		switch appErr.Code {
+		case desktop.ErrCodeServiceNotRunning,
+			desktop.ErrCodeAppNotReady,
+			desktop.ErrCodeLoginInProgress:
+			return OutcomeUnchanged
+		case desktop.ErrCodeServiceStopTimeout:
+			return OutcomeUnknown
+		default:
+			return OutcomePartial
+		}
+	case "port-fix":
+		switch appErr.Code {
+		case desktop.ErrCodeConfigRead,
+			desktop.ErrCodeConfigWrite,
+			desktop.ErrCodeNoAvailablePort,
+			desktop.ErrCodeAppNotReady,
+			desktop.ErrCodeInvalidPort,
+			desktop.ErrCodeInvalidListenHost,
+			desktop.ErrCodeInvalidListenScope,
+			desktop.ErrCodeInvalidProxyURL,
+			desktop.ErrCodeInvalidRouting,
+			desktop.ErrCodeNoClientKeys,
+			desktop.ErrCodeDuplicateClientKey,
+			desktop.ErrCodeInvalidAuthDir,
+			desktop.ErrCodeTLSCertRequired:
+			return OutcomeUnchanged
+		case desktop.ErrCodeServiceStopTimeout:
+			return OutcomeUnknown
+		case desktop.ErrCodePortInUse,
+			desktop.ErrCodeServiceStartFailed,
+			desktop.ErrCodeServiceStartTimeout:
+			return OutcomePersisted
+		default:
+			return OutcomeUnknown
+		}
+	default:
+		return OutcomeUnchanged
+	}
+}
+
+func mapControlError(reqCtx context.Context, err error, transportOutcome Outcome) error {
+	return mapControlErrorWithOutcome(reqCtx, err, transportOutcome, nil)
+}
+
+func mapControlErrorWithOutcome(reqCtx context.Context, err error, transportOutcome Outcome, appOutcomeFn func(*desktop.AppError) Outcome) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, control.ErrStaleDaemon) {
+		return newCLIError(ErrCodeCLIStaleDaemon, OutcomeUnchanged, 1, "", nil, err)
+	}
+	if (reqCtx != nil && reqCtx.Err() != nil) || isInterruptError(err) {
+		if transportOutcome != "" && transportOutcome != OutcomeUnchanged {
+			return newCLIError(ErrCodeCLIInterrupted, transportOutcome, 130, "", nil, err)
+		}
+		return interruptedError(err)
+	}
+	var appErr *desktop.AppError
+	if errors.As(err, &appErr) && appErr != nil {
+		outcome := OutcomeUnchanged
+		if appOutcomeFn != nil {
+			if computed := appOutcomeFn(appErr); computed != "" {
+				outcome = computed
+			}
+		}
+		return wrapWithOutcome(appErr, outcome)
+	}
+	if transportOutcome == "" {
+		transportOutcome = OutcomeUnknown
+	}
+	return wrapWithOutcome(err, transportOutcome)
 }
 
 func containsControlRune(s string) bool {

@@ -48,7 +48,11 @@ func envCommand(ctx *cliContext, lang Lang) *cobra.Command {
 }
 
 func runConnect(reqCtx context.Context, ctx *cliContext, opts ConnectOptions) error {
-	dto, err := ctx.backend().Connect(reqCtx, opts)
+	b, err := ctx.resolveBackend(reqCtx, true)
+	if err != nil {
+		return err
+	}
+	dto, err := b.Connect(reqCtx, opts)
 	if err != nil {
 		return err
 	}
@@ -111,7 +115,11 @@ func runEnv(reqCtx context.Context, ctx *cliContext, reveal bool, rawShell, rawF
 		}, nil)
 	}
 
-	conn, err := ctx.backend().Connect(reqCtx, ConnectOptions{Reveal: reveal})
+	b, err := ctx.resolveBackend(reqCtx, true)
+	if err != nil {
+		return err
+	}
+	conn, err := b.Connect(reqCtx, ConnectOptions{Reveal: reveal})
 	if err != nil {
 		return err
 	}

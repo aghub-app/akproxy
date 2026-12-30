@@ -255,7 +255,11 @@ func runModelsList(reqCtx context.Context, ctx *cliContext, rawFilter string) er
 	if err != nil {
 		return err
 	}
-	snap, err := ctx.backend().ListModels(reqCtx)
+	b, err := ctx.resolveBackend(reqCtx, true)
+	if err != nil {
+		return err
+	}
+	snap, err := b.ListModels(reqCtx)
 	if err != nil {
 		return err
 	}
@@ -382,7 +386,7 @@ func runModelInteractive(reqCtx context.Context, ctx *cliContext) error {
 	if err != nil {
 		return err
 	}
-	base, key, err := ctx.proxyClient(paths)
+	base, key, err := ctx.proxyClientWithLive(reqCtx, paths)
 	if err != nil {
 		return err
 	}
@@ -508,7 +512,7 @@ func runModelGet(reqCtx context.Context, ctx *cliContext, effective bool, rawAge
 	if err != nil {
 		return err
 	}
-	base, key, err := ctx.proxyClient(paths)
+	base, key, err := ctx.proxyClientWithLive(reqCtx, paths)
 	if err != nil {
 		return err
 	}
@@ -558,7 +562,7 @@ func runModelSet(reqCtx context.Context, ctx *cliContext, rawID string, force bo
 		return err
 	}
 	if !force {
-		base, key, err := ctx.proxyClient(paths)
+		base, key, err := ctx.proxyClientWithLive(reqCtx, paths)
 		if err != nil {
 			return err
 		}
