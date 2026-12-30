@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowRight, Plus, XIcon } from "kubai-icons-react/line";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,7 +17,11 @@ function objectValue(json: string) {
   return {};
 }
 
-export function OptionsEditor({ item, onChange }: { item: Listing; onChange: (text: string | null) => void }) {
+export function OptionsEditor({ item, onChange, children }: {
+  item: Listing;
+  onChange: (text: string | null) => void;
+  children?: ReactNode;
+}) {
   const { t } = usePresentation();
   const slug = pluginSlug(item.package);
   const [start] = useState(() => objectValue(item.options));
@@ -108,6 +112,8 @@ export function OptionsEditor({ item, onChange }: { item: Listing; onChange: (te
   return (
     <details className="mt-4">
       <summary className="field-label cursor-pointer">{t("高级配置")}</summary>
+      {children}
+      {children && <div className="field-label mt-4">{t("插件配置")}</div>}
       <Textarea
         className="font-mono mt-2"
         rows={5}

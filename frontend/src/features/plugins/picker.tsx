@@ -8,6 +8,16 @@ import { choiceName, contains, providerChoices, usePlugins, type Choice } from "
 import { PluginLogo, SearchBox } from "./common";
 
 type BuiltIn = ReturnType<typeof useDirectory>["services"][number];
+
+function ServiceLabel({ name, source }: { name: string; source?: string }) {
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="field-label block truncate">{name}</span>
+      {source && <span className="caption soft block wrap-anywhere">{source}</span>}
+    </span>
+  );
+}
+
 export function ServicePicker({
   active,
   loginActive,
@@ -41,6 +51,17 @@ export function ServicePicker({
       ? pending
       : choices.filter((c) => c.service?.active);
   const status = local.isError ? local : catalog;
+  const nativeNames = new Set(native.map((s) => s.label.toLowerCase()));
+  const pluginCounts = new Map<string, number>();
+  for (const choice of matches) {
+    const name = choiceName(choice).toLowerCase();
+    pluginCounts.set(name, (pluginCounts.get(name) ?? 0) + 1);
+  }
+  function pluginSource(c: Choice) {
+    const name = choiceName(c).toLowerCase();
+    if ((pluginCounts.get(name) ?? 0) > 1) return c.item.package;
+    if (nativeNames.has(name)) return c.item.local ? t("本地") : t("Magpie 社区");
+  }
   return (
     <>
       <DialogHeader className="pb-4">
@@ -66,7 +87,7 @@ export function ServicePicker({
                 <span aria-hidden className="picker-icon-tile">
                   <Icon size={20} />
                 </span>
-                <span className="field-label min-w-0 flex-1 truncate">{label}</span>
+                <ServiceLabel name={label} source={pluginCounts.has(label.toLowerCase()) ? t("内置") : undefined} />
                 {count > 0 && (
                   <span className="caption soft shrink-0 tabular-nums">{t("已接入 {count} 个", { count })}</span>
                 )}
@@ -83,7 +104,7 @@ export function ServicePicker({
               onClick={() => pick(c)}
             >
               <PluginLogo item={c.item} size={20} />
-              <span className="field-label min-w-0 flex-1 truncate">{choiceName(c)}</span>
+              <ServiceLabel name={choiceName(c)} source={pluginSource(c)} />
               {!c.service?.active ? (
                 <span className="caption soft flex items-center gap-1 shrink-0">
                   {c.item.installed ? (

@@ -46,6 +46,7 @@ type LoginMethod struct {
 	Type    string `json:"type"`
 	Label   string `json:"label"`
 	Prompts string `json:"prompts"`
+	Keyless bool   `json:"keyless"`
 }
 
 func listing(m Metadata) Listing {
@@ -82,7 +83,7 @@ func (s *Service) Directory() []Listing {
 				a, ok := snap.providers[p.ID]
 				item := ServiceInfo{ID: p.ID, Name: p.Name, Active: ok && a.Package == name, Models: slices.Clone(p.Models), Usage: p.Usage}
 				for _, m := range p.Methods {
-					item.Methods = append(item.Methods, LoginMethod{m.Type, m.Label, string(m.Prompts)})
+					item.Methods = append(item.Methods, LoginMethod{Type: m.Type, Label: m.Label, Prompts: string(m.Prompts), Keyless: m.Keyless})
 				}
 				x.Services = append(x.Services, item)
 			}

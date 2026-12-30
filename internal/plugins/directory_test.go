@@ -16,7 +16,15 @@ func TestDesktopDirectory(t *testing.T) {
 	archive := tarball(t, files{"package.json": encode(manifest), "p.js": `
  export default {server:async()=>({
    config(c){c.provider.demo={api:"https://api.demo.org/v1",models:{first:{}}}},
-   auth:{provider:"demo",methods:[{type:"api",label:"Key"}]}
+   auth:{provider:"demo",methods:[
+     {type:"api",label:"Key"},
+     {type:"api",keyless:true,authorize:async()=>({type:"success",key:"test-public"})},
+     {type:"api",prompts:[{key:"access",type:"password",message:"Token"}],
+      authorize:async input=>({type:"success",key:input.access})},
+     {type:"api",prompts:[{key:"session",type:"password",message:"Cookie"}]},
+     {type:"api",keyless:false,prompts:[{key:"alias",type:"input",message:"Alias"}],
+      authorize:async()=>({type:"success"})}
+   ]}
  })}
  `})
 	digest := sha512.Sum512(archive)
@@ -70,6 +78,19 @@ func TestDesktopDirectory(t *testing.T) {
 		if !ok {
 			t.Fatal("missing provider")
 		}
+		methods := s.Directory()[0].Services[0].Methods
+		for i, want := range []bool{false, true, true, false, false} {
+			if len(methods) <= i || methods[i].Keyless != want {
+				t.Fatalf("method %d: expected keyless=%t, got %+v", i, want, methods)
+			}
+		}
+		if _, _, err := p.Login(ctx, 2, "", map[string]string{"access": "dummy-token-abcd"}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(s.Directory()[0].Services[0].Account, "abcd") {
+			t.Fatal("custom login did not use its own token field")
+		}
+		p, _ = s.Snapshot().Provider("demo")
 		_, _, err := p.Login(ctx, 0, "do-not-expose-keys-w9a2", nil)
 		check(t, err)
 		info := s.Directory()

@@ -27,6 +27,7 @@ import {
 } from "@/lib/plugins";
 import { UsageBars, defaultUsageOptions } from "../usage";
 import { CardActions } from "../card-actions";
+import { SubscriptionDetailLayout } from "../subscription-details";
 import { ModelList } from "../model-list";
 import { PluginLogo } from "./common";
 import { ConfirmChange, Review } from "./manage";
@@ -38,21 +39,40 @@ function accountLabel(p: ServiceInfo, privateMode: boolean) {
     : maskAccountLabel(p.account, privateMode);
 }
 
-export function PluginAccount({ item, service }: { item: Listing; service: ServiceInfo }) {
-  const { t } = usePresentation();
+function usePluginUsage(item: Listing, service: ServiceInfo) {
   const { prefs } = useDirectory();
-  const [mode, setMode] = useState<"details" | "delete" | "resume" | null>(null);
   const show = service.active && service.usage && !!prefs.data?.prefs.usageEnabled;
   const usage = useQuery({
     queryKey: [...pluginUsageKey, item.package, service.id],
     queryFn: () => pluginAPI.PluginAccountUsage(item.package, service.id),
     enabled: show,
+    staleTime: 60000,
     refetchInterval: 60000,
     meta: { suppressErrorToast: true },
   });
+  return {
+    plan: show ? usage.data?.plan : undefined,
+    bars: show && (
+      <UsageBars
+        usage={usage.data}
+        loading={usage.isLoading}
+        failed={usage.isError}
+        options={prefs.data?.prefs ?? defaultUsageOptions}
+      />
+    ),
+  };
+}
+
+export function PluginAccount({ item, service }: { item: Listing; service: ServiceInfo }) {
+  const { t } = usePresentation();
+  const { prefs } = useDirectory();
+  const [mode, setMode] = useState<"details" | "delete" | "resume" | null>(null);
+  const { plan, bars } = usePluginUsage(item, service);
   const title = accountLabel(service, prefs.data?.prefs.livestream ?? true);
   const name = choiceName({ item, service });
-  const caption = [title !== name ? name : "", show ? usage.data?.plan : ""].filter(Boolean).join(" · ");
+  const count = service.models?.length ?? 0;
+  const modelCount = count === 1 ? t("1 个模型") : t("{count} 个模型", { count });
+  const caption = [title !== name ? name : "", bars || !service.active ? plan : modelCount].filter(Boolean).join(" · ");
   const close = () => setMode(null);
   return (
     <li className="flex min-w-0">
@@ -76,7 +96,7 @@ export function PluginAccount({ item, service }: { item: Listing; service: Servi
               {title}
             </div>
             <div className="caption soft mt-0.5 truncate">
-              {caption || t("{count} 个模型", { count: service.models?.length ?? 0 })}
+              {caption || modelCount}
             </div>
           </div>
           <div className="card-head-action-optical" data-slot="card-action">
@@ -92,14 +112,7 @@ export function PluginAccount({ item, service }: { item: Listing; service: Servi
               </Button>
             )}
           </div>
-        ) : show ? (
-          <UsageBars
-            usage={usage.data}
-            loading={usage.isLoading}
-            failed={usage.isError}
-            options={prefs.data?.prefs ?? defaultUsageOptions}
-          />
-        ) : null}
+        ) : bars}
       </Card>
       <Dialog
         open={!!mode}
@@ -107,7 +120,7 @@ export function PluginAccount({ item, service }: { item: Listing; service: Servi
           if (!v) close();
         }}
       >
-        <DialogPopup className="max-w-md" closeProps={{ "aria-label": t("关闭") }}>
+        <DialogPopup className="plugin-dialog max-w-md" closeProps={{ "aria-label": t("关闭") }}>
           {mode && <ProviderFlow choice={{ item, service }} initial={mode} back={close} close={close} />}
         </DialogPopup>
       </Dialog>
@@ -141,13 +154,6 @@ export function ProviderFlow({
     onSuccess: async () => {
       close();
       client.removeQueries({ queryKey: [...pluginUsageKey, item.package, service!.id] });
-      await reload();
-    },
-  });
-  const discover = useMutation({
-    meta: { suppressErrorToast: true },
-    mutationFn: () => pluginAPI.DiscoverPluginModels(item.package, service!.id),
-    onSuccess: async () => {
       await reload();
     },
   });
@@ -222,7 +228,16 @@ export function ProviderFlow({
     );
   if ((step === "resume" && !service.account && service.active) || reauth)
     return <Login item={item} service={service} back={reauth ? () => setReauth(false) : back} close={close} />;
-  const models = discover.data ?? service.models ?? [];
+  if (service.active)
+    return (
+      <ActiveDetails
+        item={item}
+        service={service}
+        name={name}
+        onReauthorize={() => setReauth(true)}
+        onDelete={() => go("delete")}
+      />
+    );
   return (
     <>
       <DialogHeader>
@@ -233,41 +248,74 @@ export function ProviderFlow({
         <DialogDescription>{accountLabel(service, prefs.data?.prefs.livestream ?? true)}</DialogDescription>
       </DialogHeader>
       <div className="dialog-body">
-        {service.active ? (
-          <>
-            <RefreshButton
-              refreshing={discover.isPending}
-              failed={discover.isError}
-              variant="ghost"
-              onClick={() => discover.mutate()}
-            >
-              {t("刷新模型")}
-            </RefreshButton>
-            <ModelList
-              kind="subscription"
-              models={models.map((id) => ({ id }))}
-              livestream={prefs.data?.prefs.livestream ?? true}
-              loading={discover.isPending}
-              error={discover.error}
-              retry={() => discover.mutate()}
-            />
-          </>
-        ) : (
-          <p className="body-copy soft">
-            {item.installed ? (item.enabled ? t("服务暂不可用") : t("插件已停用")) : t("插件已卸载")}
-          </p>
-        )}
+        <p className="body-copy soft">
+          {item.installed ? (item.enabled ? t("服务暂不可用") : t("插件已停用")) : t("插件已卸载")}
+        </p>
       </div>
       <DialogFooter className="sm:justify-between">
         <Button variant="destructive" onClick={() => go("delete")}>
           {t("删除")}
         </Button>
-        {service.active ? (
-          <Button onClick={() => setReauth(true)}>{t("重新授权")}</Button>
-        ) : !item.enabled && (!item.local || item.installed) ? (
+        {!item.enabled && (!item.local || item.installed) ? (
           <Button onClick={() => go("resume")}>{item.installed ? t("启用") : t("重新安装")}</Button>
         ) : null}
       </DialogFooter>
     </>
+  );
+}
+
+function ActiveDetails({ item, service, name, onReauthorize, onDelete }: {
+  item: Listing;
+  service: ServiceInfo;
+  name: string;
+  onReauthorize: () => void;
+  onDelete: () => void;
+}) {
+  const { t } = usePresentation();
+  const { prefs } = useDirectory();
+  const livestream = prefs.data?.prefs.livestream ?? true;
+  const { plan, bars } = usePluginUsage(item, service);
+  const reload = useReloadPlugins();
+  const discover = useMutation({
+    meta: { suppressErrorToast: true },
+    mutationFn: () => pluginAPI.DiscoverPluginModels(item.package, service.id),
+    onSuccess: async () => {
+      await reload();
+    },
+  });
+  const models = discover.data ?? service.models ?? [];
+  return (
+    <SubscriptionDetailLayout
+      icon={<PluginLogo item={item} tile={false} size={24} />}
+      displayLabel={accountLabel(service, livestream)}
+      isKeySub={service.account.startsWith("••••")}
+      service={name}
+      plan={plan}
+      usage={bars}
+      actions={
+        <Button size="sm" variant="outline" onClick={onReauthorize}>{t("重新授权")}</Button>
+      }
+      onDelete={onDelete}
+    >
+      <ModelList
+        kind="subscription"
+        action={
+          <RefreshButton
+            size="icon-sm"
+            variant="ghost"
+            aria-label={t("刷新模型")}
+            title={t("刷新模型")}
+            refreshing={discover.isPending}
+            failed={discover.isError}
+            onClick={() => discover.mutate()}
+          />
+        }
+        models={models.map((id) => ({ id }))}
+        livestream={livestream}
+        loading={discover.isPending}
+        error={discover.error}
+        retry={() => discover.mutate()}
+      />
+    </SubscriptionDetailLayout>
   );
 }

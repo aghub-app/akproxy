@@ -1,30 +1,67 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Shield } from "kubai-icons-react/duotone";
 import { ArrowLeft } from "kubai-icons-react/line";
 import { Button } from "@/components/ui/button";
 import { DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { Tooltip, TooltipTrigger, TooltipPopup } from "@/components/ui/tooltip";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ReadStatus } from "@/components/page";
 import { usePresentation } from "@/presentation";
 import { pluginAPI, useReloadPlugins, type Listing } from "@/lib/plugins";
-import { PluginLogo, useSummary } from "./common";
+import { PluginError, PluginLogo, useSummary } from "./common";
 import { OptionsEditor } from "./options";
 
-function Heading({ item, title }: { item: Listing; title: string }) {
+function PluginDetails({ item, title, children }: { item: Listing; title: string; children: ReactNode }) {
   const desc = useSummary(item);
   return (
-    <DialogHeader>
-      <DialogTitle className="flex items-center gap-3">
-        <PluginLogo item={item} />
-        {title}
-      </DialogTitle>
-      {desc && <DialogDescription>{desc}</DialogDescription>}
-    </DialogHeader>
+    <>
+      <DialogHeader className={desc ? "pb-2" : undefined}>
+        <DialogTitle className="flex items-center gap-3">
+          <PluginLogo item={item} />
+          {title}
+        </DialogTitle>
+      </DialogHeader>
+      <div className="dialog-body">
+        {desc && <DialogDescription className="mb-6">{desc}</DialogDescription>}
+        {children}
+      </div>
+    </>
   );
 }
-function Source({ item, version }: { item: Listing; version: string }) {
+function HostList({ hosts }: { hosts: string[] }) {
+  const { t } = usePresentation();
+  const ref = useRef<HTMLElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  const text = hosts.join(", ") || t("不允许联网");
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const measure = () => setOverflow(el.scrollWidth > el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+  return (
+    <Tooltip disabled={!overflow}>
+      <TooltipTrigger
+        render={<code ref={ref} />}
+        className="block truncate"
+        tabIndex={overflow ? 0 : undefined}
+      >
+        {text}
+      </TooltipTrigger>
+      <TooltipPopup>
+        <div className="max-h-[min(45vh,var(--available-height)-1rem)] w-max max-w-80 overflow-auto overscroll-contain py-1 font-mono whitespace-pre-line text-wrap wrap-anywhere">
+          {hosts.join("\n")}
+        </div>
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
+function Source({ item, version, hosts }: { item: Listing; version: string; hosts?: string[] }) {
   const { t } = usePresentation();
   return (
     <dl className="plugin-source">
@@ -36,30 +73,26 @@ function Source({ item, version }: { item: Listing; version: string }) {
       <dd>
         <code>{item.package}</code>
       </dd>
+      {hosts && (
+        <>
+          <dt>{t("访问范围")}</dt>
+          <dd><HostList hosts={hosts} /></dd>
+        </>
+      )}
     </dl>
   );
 }
-function Hosts({ hosts, change }: { hosts: string[]; change: (v: string) => void }) {
+
+function HostEditor({ hosts, change }: { hosts: string[]; change: (v: string) => void }) {
   const { t } = usePresentation();
-  const [editing, edit] = useState(false);
-  if (!editing)
-    return (
-      <div className="plugin-hosts">
-        <span>{t("允许访问")}</span>
-        <code>{hosts.length ? hosts.join(", ") : t("不允许联网")}</code>
-        <button type="button" className="caption soft hover:underline" onClick={() => edit(true)}>
-          {t("编辑")}
-        </button>
-      </div>
-    );
   return (
     <label className="plugin-option field-label">
       {t("允许访问")}
       <Textarea
-        autoFocus
-        rows={Math.min(4, Math.max(1, hosts.length))}
+        rows={Math.min(4, Math.max(2, hosts.length))}
         defaultValue={hosts.join("\n")}
         className="font-mono"
+        spellCheck={false}
         placeholder="api.example.com"
         onChange={(e) => change(e.target.value)}
       />
@@ -83,15 +116,17 @@ export function Review({
   back,
   done,
   add = false,
+  fromGateway = false,
 }: {
   item: Listing;
   back: () => void;
   done: (v: Listing) => void;
   add?: boolean;
+  fromGateway?: boolean;
 }) {
   const { t } = usePresentation();
   const reload = useReloadPlugins();
-  const [hosts, setHosts] = useState<string>();
+  const [hosts, setHosts] = useState<string[]>();
   const review = useQuery({
     queryKey: ["plugin-review", item.package],
     queryFn: () => pluginAPI.ReviewPlugin(item.package),
@@ -108,7 +143,7 @@ export function Review({
       if (!grant) throw new Error(t("请重新确认安装信息"));
       await pluginAPI.InstallPlugin({
         ...grant,
-        hosts: hosts === undefined ? grant.hosts : splitHosts(hosts),
+        hosts: hosts ?? grant.hosts,
       });
       const found = (await reload()).find((x) => x.package === item.package && x.installed);
       if (!found) throw new Error(t("请重新读取插件状态"));
@@ -126,20 +161,28 @@ export function Review({
   const gateway = grant?.kind === "middleware" || grant?.kind === "dual";
   return (
     <>
-      <Heading item={item} title={t("安装 {name}？", { name: item.name })} />
-      <div className="dialog-body">
+      <PluginDetails item={item} title={t("安装 {name}？", { name: item.name })}>
         {review.isError ? (
-          <ReadStatus error={review.error} retry={() => void review.refetch()} />
+          <PluginError error={review.error} retry={() => void review.refetch()} />
         ) : !grant ? (
           <ReadStatus>{t("正在核对插件信息…")}</ReadStatus>
         ) : (
           <>
-            <Source item={item} version={grant.version} />
+            <Source
+              item={item}
+              version={grant.version}
+              hosts={unsupported || grant.kind === "middleware" ? undefined : hosts ?? grant.hosts ?? []}
+            />
             {unsupported ? (
               <p className="plugin-advice">{unsupported}</p>
             ) : (
               <>
-                {grant.kind !== "middleware" && <Hosts hosts={grant.hosts ?? []} change={setHosts} />}
+                {!fromGateway && grant.kind !== "middleware" && !grant.hosts?.length && (
+                  <details className="mt-4">
+                    <summary className="field-label cursor-pointer">{t("高级配置")}</summary>
+                    <HostEditor hosts={[]} change={(value) => setHosts(splitHosts(value))} />
+                  </details>
+                )}
                 <div className="plugin-advice">
                   <Shield size={18} trigger="none" />
                   <span>
@@ -152,8 +195,8 @@ export function Review({
             )}
           </>
         )}
-        {install.isError && <ReadStatus error={install.error} />}
-      </div>
+        {install.isError && <PluginError error={install.error} />}
+      </PluginDetails>
       <DialogFooter className={add ? "sm:justify-between" : undefined}>
         <Button variant="outline" disabled={install.isPending} onClick={back}>
           {add && <ArrowLeft />}
@@ -175,7 +218,7 @@ export function Configure({ item, remove, close }: { item: Listing; remove: () =
   const { t } = usePresentation();
   const reload = useReloadPlugins();
   const [auto, setAuto] = useState(item.auto);
-  const [hosts, setHosts] = useState<string>();
+  const [hosts, setHosts] = useState<string[]>();
   const [options, setOptions] = useState<string | null>(item.options);
   const save = useMutation({
     meta: inline,
@@ -194,7 +237,7 @@ export function Configure({ item, remove, close }: { item: Listing; remove: () =
       await pluginAPI.SavePlugin(
         item.package,
         options.trim(),
-        hosts === undefined ? item.hosts : splitHosts(hosts),
+        hosts ?? item.hosts,
         auto,
       );
       await reload();
@@ -203,12 +246,18 @@ export function Configure({ item, remove, close }: { item: Listing; remove: () =
   });
   return (
     <>
-      <Heading item={item} title={item.name} />
-      <div className="dialog-body">
-        <Source item={item} version={item.version} />
-        {item.error && <ReadStatus error={{ code: "PLUGIN_ERROR", params: { reason: item.error } }} />}
-        {item.kind !== "middleware" && <Hosts hosts={item.hosts ?? []} change={setHosts} />}
-        <OptionsEditor item={item} onChange={setOptions} />
+      <PluginDetails item={item} title={item.name}>
+        <Source
+          item={item}
+          version={item.version}
+          hosts={item.kind === "middleware" ? undefined : hosts ?? item.hosts ?? []}
+        />
+        {item.error && <PluginError error={{ code: "PLUGIN_ERROR", params: { reason: item.error } }} />}
+        <OptionsEditor item={item} onChange={setOptions}>
+          {item.kind !== "middleware" && (
+            <HostEditor hosts={item.hosts ?? []} change={(value) => setHosts(splitHosts(value))} />
+          )}
+        </OptionsEditor>
         {!item.local && (
           <>
             <div className="plugin-option field-label flex-row items-center justify-between">
@@ -225,8 +274,8 @@ export function Configure({ item, remove, close }: { item: Listing; remove: () =
             )}
           </>
         )}
-        {save.isError && <ReadStatus error={save.error} />}
-      </div>
+        {save.isError && <PluginError error={save.error} />}
+      </PluginDetails>
       <DialogFooter className="sm:justify-between">
         <Button variant="destructive" disabled={save.isPending} onClick={remove}>
           {t("卸载")}
@@ -279,7 +328,7 @@ export function ConfirmChange({
       </DialogHeader>
       {action.isError && (
         <div className="dialog-body">
-          <ReadStatus error={action.error} />
+          <PluginError error={action.error} />
         </div>
       )}
       <DialogFooter>

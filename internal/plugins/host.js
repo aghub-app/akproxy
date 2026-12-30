@@ -82,7 +82,13 @@
     provider = providers.get(a.provider)
     credential = a.credential
     return Array.from(providers.values(),p=>({id:p.id,name:p.config.name ?? p.id,
-      models:Object.keys(p.config.models ?? {}),methods:(p.auth.methods??[]).map(({type,label,prompts})=>({type,label,prompts})),
+      models:Object.keys(p.config.models ?? {}),methods:(p.auth.methods??[]).map(({type,label,prompts,authorize,keyless})=>({
+        type,label,prompts,
+        // Legacy API methods can collect the credential in their own prompts.
+        // Without authorize, inputs are metadata and the host still needs a key.
+        keyless:type==="api" && typeof authorize==="function" &&
+          (keyless ?? (Array.isArray(prompts) && prompts.some(q=>["password","input","text"].includes(q?.type))))
+      })),
       refreshLead:Number.isFinite(p.auth.refreshLead)&&p.auth.refreshLead>=0?Math.min(86400000,Math.floor(p.auth.refreshLead)):300000,
       usage:typeof p.auth.usage==="function", refresh:typeof p.auth.refresh==="function"}))
   }
