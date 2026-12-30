@@ -1,8 +1,11 @@
 package desktop
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +15,8 @@ func TestReadConfigQuietMatchesSDKValidation(t *testing.T) {
 	dir := t.TempDir()
 	paths := ResolveDir(dir)
 
-	valid := "host: \"127.0.0.1\"\nport: 8317\nauth-dir: \"" + filepath.ToSlash(paths.Auth) + "\"\napi-keys:\n  - \"sk-valid-key-123456\"\n---\nextra: ignored\n"
+	const wantKey = "sk-valid-key-123456"
+	valid := "host: \"127.0.0.1\"\nport: 8317\nauth-dir: \"" + filepath.ToSlash(paths.Auth) + "\"\napi-keys:\n  - \"" + wantKey + "\"\n---\nextra: ignored\n"
 	if err := os.WriteFile(paths.Config, []byte(valid), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +24,7 @@ func TestReadConfigQuietMatchesSDKValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadConfigQuiet valid failed: %v", err)
 	}
-	if cfg.Port != 8317 || len(cfg.APIKeys) != 1 || cfg.APIKeys[0] != "sk-valid-key-123456" {
+	if cfg.Port != 8317 || len(cfg.APIKeys) != 1 || cfg.APIKeys[0] != wantKey {
 		t.Fatalf("unexpected cfg: port=%d keys=%v", cfg.Port, cfg.APIKeys)
 	}
 
@@ -46,6 +50,40 @@ func TestReadConfigQuietMatchesSDKValidation(t *testing.T) {
 	if _, err := ParseConfigBytesQuiet([]byte(goodSecret)); err != nil {
 		t.Fatalf("expected valid 60-char bcrypt secret-key to pass, got %v", err)
 	}
+
+	// YAML type mismatch MUST NOT leak raw scalar secret in error detail.
+	scalarSecretYAML := "host: \"127.0.0.1\"\nport: 8317\napi-keys: 'myKey98765'\n"
+	_, err = ParseConfigBytesQuiet([]byte(scalarSecretYAML))
+	if err == nil {
+		t.Fatal("expected scalar api-keys to fail")
+	}
+	appErr := ClassifyError(err)
+	if strings.Contains(appErr.Detail, "myKey98765") || strings.Contains(err.Error(), "myKey98765") {
+		t.Fatalf("YAML unmarshal error leaked raw scalar secret: err=%q detail=%q", err.Error(), appErr.Detail)
+	}
+
+	// Duplicate mapping keys in trailing document, cross-doc alias, and aliased float credential weight must fail;
+	// non-credential payload parameter named `weight` must remain allowed.
+	dupTrailing := "host: \"127.0.0.1\"\nport: 8317\napi-keys:\n  - \"sk-valid\"\n---\nextra: 1\nextra: 2\n"
+	if _, err := ParseConfigBytesQuiet([]byte(dupTrailing)); err == nil {
+		t.Fatal("expected duplicate mapping keys in trailing YAML doc to fail")
+	}
+	crossDocAlias := "host: &h \"127.0.0.1\"\nport: 8317\napi-keys:\n  - \"sk-valid\"\n---\nx: *h\n"
+	if _, err := ParseConfigBytesQuiet([]byte(crossDocAlias)); err == nil {
+		t.Fatal("expected cross-document YAML alias to fail")
+	}
+	floatWeight := "host: \"127.0.0.1\"\nport: 8317\napi-keys:\n  - \"sk-valid\"\ncodex-api-key:\n  - api-key: \"k1\"\n    weight: 1.5\n"
+	if _, err := ParseConfigBytesQuiet([]byte(floatWeight)); err == nil {
+		t.Fatal("expected float weight: 1.5 to fail")
+	}
+	aliasedFloatWeight := "x-float: &fw 1.5\nhost: \"127.0.0.1\"\nport: 8317\napi-keys:\n  - \"sk-valid\"\ncodex-api-key:\n  - api-key: \"k1\"\n    weight: *fw\n"
+	if _, err := ParseConfigBytesQuiet([]byte(aliasedFloatWeight)); err == nil {
+		t.Fatal("expected aliased float credential weight to fail")
+	}
+	payloadWeight := "host: \"127.0.0.1\"\nport: 8317\napi-keys:\n  - \"sk-valid\"\npayload:\n  default:\n    - models:\n        - name: \"*\"\n      params:\n        weight: 1.5\n"
+	if _, err := ParseConfigBytesQuiet([]byte(payloadWeight)); err != nil {
+		t.Fatalf("expected non-credential payload param named weight to pass, got %v", err)
+	}
 }
 
 func TestValidateSavedConfigInvariants(t *testing.T) {
@@ -58,9 +96,14 @@ func TestValidateSavedConfigInvariants(t *testing.T) {
 		wantCode ErrorCode
 	}{
 		{
-			name:     "valid ipv6 bare host",
-			yaml:     "host: \"::1\"\nport: 8317\nauth-dir: \"" + filepath.ToSlash(paths.Auth) + "\"\napi-keys:\n  - \"sk-key-1\"\n",
+			name:     "valid bracketed ipv6 host",
+			yaml:     "host: \"[::1]\"\nport: 8317\nauth-dir: \"" + filepath.ToSlash(paths.Auth) + "\"\napi-keys:\n  - \"sk-key-1\"\n",
 			wantCode: "",
+		},
+		{
+			name:     "bare ipv6 host rejected for SDK bind parity",
+			yaml:     "host: \"::1\"\nport: 8317\nauth-dir: \"" + filepath.ToSlash(paths.Auth) + "\"\napi-keys:\n  - \"sk-key-1\"\n",
+			wantCode: ErrCodeInvalidListenHost,
 		},
 		{
 			name:     "missing auth-dir",
@@ -107,6 +150,23 @@ func TestValidateSavedConfigInvariants(t *testing.T) {
 				t.Fatalf("expected code %s, got %v", tc.wantCode, gotErr)
 			}
 		})
+	}
+}
+
+func TestFindBinaryOfflineNeverExecutesLoginShell(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "shell-executed")
+	fakeShell := filepath.Join(t.TempDir(), "fake-shell.sh")
+	if err := os.WriteFile(fakeShell, []byte("#!/bin/sh\necho ran > "+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", fakeShell)
+	t.Setenv("PATH", t.TempDir())
+
+	if p, ok := FindBinaryOffline("definitely-nonexistent-agent-xyz-999"); ok || p != "" {
+		t.Fatalf("expected not found, got (%q, %v)", p, ok)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("FindBinaryOffline invoked login shell! marker err=%v", err)
 	}
 }
 
@@ -223,19 +283,34 @@ func TestValidateAppPrefsAndClientKeysFiles(t *testing.T) {
 		t.Fatalf("missing client_keys.json = (%v, %v)", present, err)
 	}
 
-	// Corrupt JSON must fail.
+	// Corrupt JSON and out-of-range/null checkIntervalHours must fail.
 	if err := os.WriteFile(filepath.Join(dir, "app.json"), []byte("{bad"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if present, _, err := ValidateAppPrefsFile(dir); err == nil || !present {
 		t.Fatalf("corrupt app.json should fail: present=%v err=%v", present, err)
 	}
+	for _, badInterval := range []string{`{"checkIntervalHours":0}`, `{"checkIntervalHours":999}`, `{"checkIntervalHours":null}`} {
+		if err := os.WriteFile(filepath.Join(dir, "app.json"), []byte(badInterval), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := ValidateAppPrefsFile(dir); err == nil || ClassifyError(err).Code != ErrCodeInvalidCheckInterval {
+			t.Fatalf("bad interval %s expected %s, got %v", badInterval, ErrCodeInvalidCheckInterval, err)
+		}
+	}
 
+	// Invalid client_keys.json (missing keys map or non-SHA-256 key) must fail.
 	if err := os.WriteFile(filepath.Join(dir, "client_keys.json"), []byte(`{"wrong":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if present, _, err := ValidateClientKeysFile(dir); err == nil || !present {
 		t.Fatalf("invalid client_keys.json without keys map should fail: present=%v err=%v", present, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "client_keys.json"), []byte(`{"keys":{"not-a-sha256":{"label":"work"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if present, _, err := ValidateClientKeysFile(dir); err == nil || !present {
+		t.Fatalf("client_keys.json with non-64-hex key should fail: present=%v err=%v", present, err)
 	}
 
 	// Valid files pass.
@@ -245,10 +320,50 @@ func TestValidateAppPrefsAndClientKeysFiles(t *testing.T) {
 	if present, prefs, err := ValidateAppPrefsFile(dir); err != nil || !present || prefs.Language != "en" {
 		t.Fatalf("valid app.json = (%v, %+v, %v)", present, prefs, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "client_keys.json"), []byte(`{"keys":{"abc":{"label":"work"}}}`), 0o600); err != nil {
+	sum := sha256.Sum256([]byte("sk-valid-key"))
+	validHash := hex.EncodeToString(sum[:])
+	if err := os.WriteFile(filepath.Join(dir, "client_keys.json"), []byte(`{"keys":{"`+validHash+`":{"label":"work"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if present, count, err := ValidateClientKeysFile(dir); err != nil || !present || count != 1 {
 		t.Fatalf("valid client_keys.json = (%v, %d, %v)", present, count, err)
+	}
+}
+
+func TestInspectCLIInstallShadowedAndExecutable(t *testing.T) {
+	home := t.TempDir()
+	binDir := filepath.Join(home, ".local", "bin")
+	shadowDir := filepath.Join(t.TempDir(), "shadow")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(shadowDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binName := AppName()
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	installedPath := filepath.Join(binDir, binName)
+	shadowPath := filepath.Join(shadowDir, binName)
+	if err := os.WriteFile(installedPath, []byte("installed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shadowPath, []byte("shadow"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Shadowed earlier on PATH.
+	t.Setenv("PATH", shadowDir+string(os.PathListSeparator)+binDir)
+	snap := InspectCLIInstall(home)
+	if !snap.Installed || !snap.Shadowed || !snap.InPATH {
+		t.Fatalf("expected shadowed install snap, got %+v", snap)
+	}
+
+	// Non-shadowed when binDir is first on PATH.
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+shadowDir)
+	snap = InspectCLIInstall(home)
+	if !snap.Installed || snap.Shadowed || !snap.InPATH {
+		t.Fatalf("expected clean install snap, got %+v", snap)
 	}
 }

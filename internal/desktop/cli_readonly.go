@@ -10,12 +10,26 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	"gopkg.in/yaml.v3"
 )
+
+var reYAMLBacktickScalar = regexp.MustCompile("`[^`]*`")
+
+// sanitizeYAMLDecodeError strips backtick-quoted scalar values emitted by
+// yaml.v3 (e.g. `cannot unmarshal !!str `myKey98765` into []string`) so raw
+// config secrets never leak into CLI details or JSON diagnostic envelopes.
+func sanitizeYAMLDecodeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(reYAMLBacktickScalar.ReplaceAllString(err.Error(), "`<redacted>`"))
+}
 
 // looksLikeBcrypt mirrors the SDK's bcrypt format check (60-char $2a$/$2b$/$2y$
 // hash with cost 04..31 and valid bcrypt base64 alphabet) without adding an
@@ -36,6 +50,118 @@ func looksLikeBcrypt(s string) bool {
 	return true
 }
 
+var credentialWeightSections = map[string]bool{
+	"api-keys":             true,
+	"openai-compatibility": true,
+	"gemini-api-key":       true,
+	"interactions-api-key": true,
+	"claude-api-key":       true,
+	"vertex-api-key":       true,
+	"codex-api-key":        true,
+	"xai-api-key":          true,
+	"meta-api-key":         true,
+}
+
+func derefYAMLAlias(node *yaml.Node) *yaml.Node {
+	seen := map[*yaml.Node]bool{}
+	for node != nil && node.Kind == yaml.AliasNode {
+		if seen[node] || node.Alias == nil {
+			return node
+		}
+		seen[node] = true
+		node = node.Alias
+	}
+	return node
+}
+
+// validateConfigAnchors enforces single-document anchor scoping (rejecting
+// cross-document aliases retained by yaml.v3's stream Decoder).
+func validateConfigAnchors(node *yaml.Node, anchors map[string]*yaml.Node) error {
+	if node == nil {
+		return nil
+	}
+	if node.Kind == yaml.AliasNode {
+		if target, ok := anchors[node.Value]; !ok || target != node.Alias {
+			return errors.New("undefined or cross-document YAML alias")
+		}
+		return nil
+	}
+	if node.Anchor != "" {
+		anchors[node.Anchor] = node
+	}
+	for _, child := range node.Content {
+		if err := validateConfigAnchors(child, anchors); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateRawWeightNodes enforces that any explicit non-null `weight` mapping
+// value inside top-level credential sections is an integer scalar (dereferencing
+// YAML aliases so `weight: *floatWeight` fails while unrelated `payload` fields
+// named `weight` remain allowed).
+func validateRawWeightNodes(root *yaml.Node) error {
+	root = derefYAMLAlias(root)
+	if root == nil || root.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		keyNode := derefYAMLAlias(root.Content[i])
+		if keyNode != nil && keyNode.Kind == yaml.ScalarNode && credentialWeightSections[keyNode.Value] {
+			if err := validateWeightSubtree(root.Content[i+1], map[*yaml.Node]bool{}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateWeightSubtree(node *yaml.Node, visiting map[*yaml.Node]bool) error {
+	node = derefYAMLAlias(node)
+	if node == nil || visiting[node] {
+		return nil
+	}
+	visiting[node] = true
+	defer delete(visiting, node)
+
+	switch node.Kind {
+	case yaml.DocumentNode, yaml.SequenceNode:
+		for _, child := range node.Content {
+			if err := validateWeightSubtree(child, visiting); err != nil {
+				return err
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			keyNode := derefYAMLAlias(node.Content[i])
+			valNode := derefYAMLAlias(node.Content[i+1])
+			if keyNode != nil && keyNode.Kind == yaml.ScalarNode && keyNode.Value == "weight" {
+				if valNode == nil || valNode.Kind != yaml.ScalarNode || (valNode.Tag != "!!int" && valNode.Tag != "!!null") {
+					return errors.New("weight must be an integer")
+				}
+			}
+			if err := validateWeightSubtree(valNode, visiting); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// validateYAMLDocumentShape rejects cross-document anchors, duplicate mapping
+// keys, alias cycles, and invalid anchor references within a single YAML doc.
+func validateYAMLDocumentShape(doc *yaml.Node) error {
+	if err := validateConfigAnchors(doc, map[string]*yaml.Node{}); err != nil {
+		return err
+	}
+	var shape any
+	if err := doc.Decode(&shape); err != nil {
+		return sanitizeYAMLDecodeError(err)
+	}
+	return nil
+}
+
 // ParseConfigBytesQuiet parses and validates config.yaml in a single pass using
 // the SDK's multi-doc YAML and non-logging startup semantic checks, without
 // invoking config.ParseConfigBytes (which logs warnings to stderr) and without
@@ -44,10 +170,16 @@ func ParseConfigBytesQuiet(raw []byte) (*config.Config, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
-		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, sanitizeYAMLDecodeError(err))
 	}
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, NewAppError(ErrCodeConfigRead, "配置无法读取", "", nil)
+	}
+	if err := validateYAMLDocumentShape(&doc); err != nil {
+		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+	}
+	if err := validateRawWeightNodes(doc.Content[0]); err != nil {
+		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
 	}
 	for {
 		var extra yaml.Node
@@ -56,6 +188,9 @@ func ParseConfigBytesQuiet(raw []byte) (*config.Config, error) {
 			break
 		}
 		if err != nil {
+			return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, sanitizeYAMLDecodeError(err))
+		}
+		if err := validateYAMLDocumentShape(&extra); err != nil {
 			return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
 		}
 	}
@@ -73,7 +208,7 @@ func ParseConfigBytesQuiet(raw []byte) (*config.Config, error) {
 	cfg.CredentialInFlight.StagingRetention = "1m"
 
 	if err := doc.Content[0].Decode(&cfg); err != nil {
-		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, sanitizeYAMLDecodeError(err))
 	}
 	for _, entry := range cfg.TrustedProxies {
 		if entry == "" || strings.TrimSpace(entry) != entry {
@@ -154,6 +289,9 @@ func ValidateSavedConfig(cfg *config.Config, authDir string) error {
 	return nil
 }
 
+// validateListenHostSyntax checks the custom host syntax saved in config.yaml.
+// Because the embedded SDK binds `fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)`,
+// IPv6 literals must be bracketed (e.g. "[::1]").
 func validateListenHostSyntax(raw string) error {
 	host := strings.TrimSpace(raw)
 	if host == "" {
@@ -172,7 +310,7 @@ func validateListenHostSyntax(raw string) error {
 		}
 		return nil
 	}
-	if strings.Contains(host, ":") && net.ParseIP(host) == nil {
+	if strings.Contains(host, ":") {
 		return NewAppError(ErrCodeInvalidListenHost, "监听地址无效", FixOpenSettingsService, nil)
 	}
 	return nil
@@ -204,6 +342,106 @@ func SupportedCodingAgents() []string {
 	return out
 }
 
+// FindBinaryOffline locates an executable across process PATH and common static
+// user/system installation directories without spawning a login shell.
+func FindBinaryOffline(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", false
+	}
+	if path, err := exec.LookPath(name); err == nil {
+		return path, true
+	}
+	return findExecutableInDirs(name, offlineAgentSearchDirs())
+}
+
+func offlineAgentSearchDirs() []string {
+	seen := make(map[string]struct{})
+	var dirs []string
+	add := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			return
+		}
+		clean := filepath.Clean(dir)
+		if !filepath.IsAbs(clean) {
+			return
+		}
+		if _, ok := seen[clean]; ok {
+			return
+		}
+		seen[clean] = struct{}{}
+		dirs = append(dirs, clean)
+	}
+
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		add(dir)
+	}
+
+	home, _ := os.UserHomeDir()
+	if runtime.GOOS == "windows" {
+		if appData := os.Getenv("APPDATA"); appData != "" {
+			add(filepath.Join(appData, "npm"))
+		}
+		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+			add(filepath.Join(localAppData, "pnpm"))
+			add(filepath.Join(localAppData, "Programs", "GitHub CLI"))
+		}
+		if programFiles := os.Getenv("ProgramFiles"); programFiles != "" {
+			add(filepath.Join(programFiles, "GitHub CLI"))
+		}
+		if home != "" {
+			add(filepath.Join(home, ".bun", "bin"))
+			add(filepath.Join(home, ".volta", "bin"))
+			add(filepath.Join(home, ".local", "bin"))
+			add(filepath.Join(home, ".claude", "local"))
+			add(filepath.Join(home, ".opencode", "bin"))
+		}
+		return dirs
+	}
+
+	if home != "" {
+		for _, rel := range []string{
+			filepath.Join(".local", "bin"),
+			filepath.Join(".opencode", "bin"),
+			filepath.Join(".claude", "local"),
+			filepath.Join(".bun", "bin"),
+			filepath.Join(".volta", "bin"),
+			filepath.Join(".npm-global", "bin"),
+			filepath.Join("Library", "pnpm"),
+			filepath.Join(".local", "share", "pnpm"),
+			filepath.Join(".asdf", "shims"),
+			filepath.Join(".local", "share", "mise", "shims"),
+			filepath.Join(".nix-profile", "bin"),
+		} {
+			add(filepath.Join(home, rel))
+		}
+		if matches, err := filepath.Glob(filepath.Join(home, ".nvm", "versions", "node", "*", "bin")); err == nil {
+			for _, m := range matches {
+				add(m)
+			}
+		}
+		if matches, err := filepath.Glob(filepath.Join(home, ".fnm", "node-versions", "*", "installation", "bin")); err == nil {
+			for _, m := range matches {
+				add(m)
+			}
+		}
+	}
+	if user := strings.TrimSpace(os.Getenv("USER")); user != "" {
+		add(filepath.Join("/etc/profiles/per-user", user, "bin"))
+	}
+	for _, sysDir := range []string{
+		"/run/current-system/sw/bin",
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+		"/usr/bin",
+		"/bin",
+	} {
+		add(sysDir)
+	}
+	return dirs
+}
+
 // SourcesReadOnlySnapshot describes sources.json without mutating disk (even on legacy v1).
 type SourcesReadOnlySnapshot struct {
 	Present      bool
@@ -214,7 +452,8 @@ type SourcesReadOnlySnapshot struct {
 	TotalCount   int
 }
 
-// ReadSourcesSnapshot decodes sources.json into its in-memory v2 view with zero writes.
+// ReadSourcesSnapshot decodes sources.json into its in-memory v2 view with a
+// single file read and zero disk writes.
 func ReadSourcesSnapshot(paths Paths) (SourcesReadOnlySnapshot, error) {
 	sourcesPath := filepath.Join(paths.Root, "sources.json")
 	raw, err := os.ReadFile(sourcesPath)
@@ -225,23 +464,43 @@ func ReadSourcesSnapshot(paths Paths) (SourcesReadOnlySnapshot, error) {
 		return SourcesReadOnlySnapshot{Present: true}, WrapAppError(ErrCodeConfigRead, "读取 API 上游列表失败", "", map[string]string{"resource": "sources"}, err)
 	}
 
-	var header struct {
-		Version int `json:"version"`
+	var file apiSourcesFile
+	if err := json.Unmarshal(raw, &file); err != nil || file.Sources == nil || file.Version < 0 || file.Version > 2 {
+		return SourcesReadOnlySnapshot{Present: true}, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，文件损坏或版本不支持", "", map[string]string{"resource": "sources"})
 	}
-	_ = json.Unmarshal(raw, &header)
+	rawVersion := file.Version
 
-	rt := &Runtime{paths: paths}
-	file, upgraded, decErr := rt.decodeSourcesLocked()
-	if decErr != nil {
-		return SourcesReadOnlySnapshot{
-			Present:    true,
-			RawVersion: header.Version,
-		}, decErr
+	seen := map[string]bool{}
+	for _, rec := range file.Sources {
+		if rec.ID == "" || seen[rec.ID] || strings.TrimSpace(rec.APIKey) == "" || (file.Version == 2 && rec.Endpoints == nil) {
+			return SourcesReadOnlySnapshot{Present: true, RawVersion: rawVersion}, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，来源记录无效", "", map[string]string{"resource": "sources"})
+		}
+		for _, e := range rec.Endpoints {
+			if !e.valid() {
+				return SourcesReadOnlySnapshot{Present: true, RawVersion: rawVersion}, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，来源端点无效", "", map[string]string{"resource": "sources"})
+			}
+		}
+		seen[rec.ID] = true
+	}
+
+	upgraded := false
+	if file.Version < 2 {
+		base, baseErr := os.ReadFile(paths.Config)
+		if baseErr != nil {
+			return SourcesReadOnlySnapshot{Present: true, RawVersion: rawVersion}, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, baseErr)
+		}
+		if _, parseErr := ParseConfigBytesQuiet(base); parseErr != nil {
+			return SourcesReadOnlySnapshot{Present: true, RawVersion: rawVersion}, parseErr
+		}
+		if upErr := file.upgrade(base); upErr != nil {
+			return SourcesReadOnlySnapshot{Present: true, RawVersion: rawVersion}, upErr
+		}
+		upgraded = true
 	}
 
 	snap := SourcesReadOnlySnapshot{
 		Present:    true,
-		RawVersion: header.Version,
+		RawVersion: rawVersion,
 		LegacyV1:   upgraded,
 		TotalCount: len(file.Sources),
 	}
@@ -389,7 +648,9 @@ type CLIInstallSnapshot struct {
 	CommandPath    string
 	MarkerPath     string
 	Installed      bool
+	NotExecutable  bool
 	BrokenSymlink  bool
+	Shadowed       bool
 	MarkerPresent  bool
 	InPATH         bool
 	ResolvedOnPATH string
@@ -415,7 +676,16 @@ func InspectCLIInstall(home string) CLIInstallSnapshot {
 
 	if linfo, err := os.Lstat(snap.CommandPath); err == nil {
 		if info, statErr := os.Stat(snap.CommandPath); statErr == nil && !info.IsDir() {
-			snap.Installed = true
+			if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+				snap.NotExecutable = true
+			} else {
+				snap.Installed = true
+				if snap.ResolvedOnPATH != "" {
+					if pathInfo, pathErr := os.Stat(snap.ResolvedOnPATH); pathErr == nil && !os.SameFile(info, pathInfo) {
+						snap.Shadowed = true
+					}
+				}
+			}
 		} else if linfo.Mode()&os.ModeSymlink != 0 {
 			snap.BrokenSymlink = true
 		}
@@ -440,14 +710,33 @@ func ValidateAppPrefsFile(root string) (present bool, prefs AppPrefs, err error)
 	if jsonErr := json.Unmarshal(body, &obj); jsonErr != nil || obj == nil {
 		return true, DefaultAppPrefs(), WrapAppError(ErrCodeConfigRead, "配置无法读取", "", map[string]string{"resource": "app_prefs"}, jsonErr)
 	}
+	if rawInterval, ok := obj["checkIntervalHours"]; ok && strings.TrimSpace(string(rawInterval)) == "null" {
+		return true, DefaultAppPrefs(), NewAppError(ErrCodeInvalidCheckInterval, "检查间隔无效", "", map[string]string{"maxHours": strconv.Itoa(MaxCheckIntervalHours)})
+	}
 	parsed := DefaultAppPrefs()
 	if jsonErr := json.Unmarshal(body, &parsed); jsonErr != nil {
 		return true, DefaultAppPrefs(), WrapAppError(ErrCodeConfigRead, "配置无法读取", "", map[string]string{"resource": "app_prefs"}, jsonErr)
+	}
+	if parsed.CheckIntervalHours < 1 || parsed.CheckIntervalHours > MaxCheckIntervalHours {
+		return true, DefaultAppPrefs(), NewAppError(ErrCodeInvalidCheckInterval, "检查间隔无效", "", map[string]string{"maxHours": strconv.Itoa(MaxCheckIntervalHours)})
 	}
 	if parsed.Language != "" && parsed.Language != "system" && parsed.Language != "zh-CN" && parsed.Language != "en" {
 		return true, DefaultAppPrefs(), NewAppError(ErrCodeInvalidLanguage, "界面语言无效", "", nil)
 	}
 	return true, NormalizeAppPrefs(parsed), nil
+}
+
+func isLowerHexSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidateClientKeysFile validates client_keys.json read-only without silently swallowing corrupt JSON.
@@ -463,6 +752,11 @@ func ValidateClientKeysFile(root string) (present bool, count int, err error) {
 	var store clientKeysStore
 	if jsonErr := json.Unmarshal(body, &store); jsonErr != nil || store.Keys == nil {
 		return true, 0, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", map[string]string{"resource": "client_keys"}, jsonErr)
+	}
+	for hash := range store.Keys {
+		if !isLowerHexSHA256(hash) {
+			return true, 0, NewAppError(ErrCodeConfigRead, "配置无法读取", "", map[string]string{"resource": "client_keys"})
+		}
 	}
 	return true, len(store.Keys), nil
 }
