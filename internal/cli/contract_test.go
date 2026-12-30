@@ -485,7 +485,15 @@ func TestEveryCommandRefusesUnknownFlags(t *testing.T) {
 	// Also test key command aliases explicitly.
 	paths = append(paths,
 		[]string{"settings", "validate"},
+		[]string{"settings", "list"},
+		[]string{"settings", "get"},
+		[]string{"settings", "set"},
+		[]string{"settings", "reset"},
 		[]string{"config", "validate"},
+		[]string{"config", "list"},
+		[]string{"config", "get"},
+		[]string{"config", "set"},
+		[]string{"config", "reset"},
 		[]string{"completions"},
 	)
 

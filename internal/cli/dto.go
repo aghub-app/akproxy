@@ -257,3 +257,197 @@ type LogDTO struct {
 	Count          int      `json:"count,omitempty"`
 	Lines          []string `json:"lines,omitempty"`
 }
+
+// --- P1b CLI-owned versioned DTOs ---
+
+// SettingItemDTO represents one canonical dot-key setting in CLI --json output.
+type SettingItemDTO struct {
+	Key             string   `json:"key"`
+	Value           string   `json:"value"`
+	Default         string   `json:"default"`
+	IsDefault       bool     `json:"isDefault"`
+	Store           string   `json:"store"`
+	Type            string   `json:"type"`
+	Choices         []string `json:"choices,omitempty"`
+	RequiresRestart bool     `json:"requiresRestart,omitempty"`
+	Redacted        bool     `json:"redacted,omitempty"`
+}
+
+// SettingsListDTO is the CLI-owned JSON output for `setting list --json`.
+type SettingsListDTO struct {
+	SchemaVersion int              `json:"schemaVersion"`
+	BackendMode   BackendMode      `json:"backendMode"`
+	Settings      []SettingItemDTO `json:"settings"`
+}
+
+// SettingGetDTO is the CLI-owned JSON output for `setting get <key> --json`.
+type SettingGetDTO struct {
+	SchemaVersion int            `json:"schemaVersion"`
+	BackendMode   BackendMode    `json:"backendMode"`
+	Setting       SettingItemDTO `json:"setting"`
+}
+
+// SettingsApplyDTO is the CLI-owned JSON output for `setting set` and `setting reset` (`--json`).
+type SettingsApplyDTO struct {
+	SchemaVersion int              `json:"schemaVersion"`
+	Action        string           `json:"action"` // "set" or "reset"
+	BackendMode   BackendMode      `json:"backendMode"`
+	ChangedKeys   []string         `json:"changedKeys"`
+	Restarted     bool             `json:"restarted"`
+	Outcome       Outcome          `json:"outcome"`
+	Settings      []SettingItemDTO `json:"settings"`
+}
+
+// ClientKeyItemDTO represents one managed client API key in CLI --json output.
+// APIKey is populated ONLY when --reveal is set or returned once by `key add` / `key rotate`.
+type ClientKeyItemDTO struct {
+	Index     int    `json:"index"`
+	ID        string `json:"id"`
+	Label     string `json:"label,omitempty"`
+	KeyMask   string `json:"keyMask"`
+	APIKey    string `json:"apiKey,omitempty"`
+	CreatedAt string `json:"createdAt,omitempty"`
+}
+
+// ClientKeyListDTO is the CLI-owned JSON output for `key list --json` / `keys --json`.
+type ClientKeyListDTO struct {
+	SchemaVersion int                `json:"schemaVersion"`
+	BackendMode   BackendMode        `json:"backendMode"`
+	Revealed      bool               `json:"revealed"`
+	Keys          []ClientKeyItemDTO `json:"keys"`
+}
+
+// ClientKeyMutationDTO is the CLI-owned JSON output for `key add|label|rotate|rm --json`.
+type ClientKeyMutationDTO struct {
+	SchemaVersion int              `json:"schemaVersion"`
+	Action        string           `json:"action"` // "add", "label", "rotate", "rm"
+	BackendMode   BackendMode      `json:"backendMode"`
+	Key           ClientKeyItemDTO `json:"key"`
+}
+
+// SourceModelDTO describes one model in a local read-only source or account detail snapshot.
+type SourceModelDTO struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name,omitempty"`
+	ContextLimit    int      `json:"contextLimit,omitempty"`
+	OutputLimit     int      `json:"outputLimit,omitempty"`
+	Reasoning       bool     `json:"reasoning,omitempty"`
+	InputModalities []string `json:"inputModalities,omitempty"`
+}
+
+// SourceItemDTO represents one managed custom API source in CLI --json output.
+type SourceItemDTO struct {
+	ID         string `json:"id"`
+	TemplateID string `json:"templateId,omitempty"`
+	Label      string `json:"label"`
+	KeyMask    string `json:"keyMask"`
+	BaseURL    string `json:"baseUrl"`
+	Protocol   string `json:"protocol"`
+	ModelCount int    `json:"modelCount"`
+	UpdatedAt  string `json:"updatedAt,omitempty"`
+}
+
+// SourceListDTO is the CLI-owned JSON output for `source list --json` / `sources --json`.
+type SourceListDTO struct {
+	SchemaVersion int             `json:"schemaVersion"`
+	BackendMode   BackendMode     `json:"backendMode"`
+	Search        string          `json:"search,omitempty"`
+	Redacted      bool            `json:"redacted,omitempty"`
+	Sources       []SourceItemDTO `json:"sources"`
+}
+
+// SourceShowDTO is the CLI-owned JSON output for `source show <id> --json`.
+type SourceShowDTO struct {
+	SchemaVersion int              `json:"schemaVersion"`
+	BackendMode   BackendMode      `json:"backendMode"`
+	Redacted      bool             `json:"redacted,omitempty"`
+	Source        SourceItemDTO    `json:"source"`
+	Doc           string           `json:"doc,omitempty"`
+	Models        []string         `json:"models"`
+	ModelDetails  []SourceModelDTO `json:"modelDetails,omitempty"`
+}
+
+// ProviderTemplateItemDTO describes one proxyable models.dev template in CLI --json output.
+type ProviderTemplateItemDTO struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	BaseURL        string `json:"baseUrl"`
+	Doc            string `json:"doc,omitempty"`
+	KeyPlaceholder string `json:"keyPlaceholder,omitempty"`
+	ModelCount     int    `json:"modelCount"`
+}
+
+// ProviderTemplateListDTO is the CLI-owned JSON output for `source templates --json`.
+type ProviderTemplateListDTO struct {
+	SchemaVersion int                       `json:"schemaVersion"`
+	BackendMode   BackendMode               `json:"backendMode"`
+	Refreshed     bool                      `json:"refreshed"`
+	Search        string                    `json:"search,omitempty"`
+	Templates     []ProviderTemplateItemDTO `json:"templates"`
+}
+
+// SourceMutationDTO is the CLI-owned JSON output for `source add|refresh --json`.
+type SourceMutationDTO struct {
+	SchemaVersion int           `json:"schemaVersion"`
+	Action        string        `json:"action"` // "add", "refresh"
+	BackendMode   BackendMode   `json:"backendMode"`
+	Source        SourceItemDTO `json:"source"`
+}
+
+// SourceDeleteDTO is the CLI-owned JSON output for `source rm --json`.
+type SourceDeleteDTO struct {
+	SchemaVersion int         `json:"schemaVersion"`
+	Action        string      `json:"action"` // "rm"
+	BackendMode   BackendMode `json:"backendMode"`
+	ID            string      `json:"id"`
+	Deleted       bool        `json:"deleted"`
+}
+
+// AccountCapabilitiesDTO reports per-operation capabilities for a subscription account.
+type AccountCapabilitiesDTO struct {
+	CanReauth  bool `json:"canReauth"`
+	CanRefresh bool `json:"canRefresh"`
+	CanDelete  bool `json:"canDelete"`
+}
+
+// AccountItemDTO represents one built-in subscription account (OAuth, device, or key plan).
+type AccountItemDTO struct {
+	ID                   string                 `json:"id"`
+	Service              string                 `json:"service"`
+	ServiceName          string                 `json:"serviceName"`
+	Provider             string                 `json:"provider"`
+	Label                string                 `json:"label"`
+	AuthKind             string                 `json:"authKind"`
+	NeedsReauthorization bool                   `json:"needsReauthorization,omitempty"`
+	KeyMask              string                 `json:"keyMask,omitempty"`
+	UpdatedAt            string                 `json:"updatedAt,omitempty"`
+	ModelCount           int                    `json:"modelCount,omitempty"`
+	Capabilities         AccountCapabilitiesDTO `json:"capabilities"`
+}
+
+// AccountListDTO is the CLI-owned JSON output for `account list --json` / `accounts --json`.
+type AccountListDTO struct {
+	SchemaVersion int              `json:"schemaVersion"`
+	BackendMode   BackendMode      `json:"backendMode"`
+	Service       string           `json:"service,omitempty"`
+	Redacted      bool             `json:"redacted,omitempty"`
+	Accounts      []AccountItemDTO `json:"accounts"`
+}
+
+// AccountShowDTO is the CLI-owned JSON output for `account show <id> --json`.
+type AccountShowDTO struct {
+	SchemaVersion int              `json:"schemaVersion"`
+	BackendMode   BackendMode      `json:"backendMode"`
+	Redacted      bool             `json:"redacted,omitempty"`
+	Account       AccountItemDTO   `json:"account"`
+	Models        []string         `json:"models"`
+	ModelDetails  []SourceModelDTO `json:"modelDetails,omitempty"`
+}
+
+// AccountMutationDTO is the CLI-owned JSON output for `login` and `account login|reauth|refresh|rm --json`.
+type AccountMutationDTO struct {
+	SchemaVersion int            `json:"schemaVersion"`
+	Action        string         `json:"action"` // "login", "reauth", "refresh", "rm"
+	BackendMode   BackendMode    `json:"backendMode"`
+	Account       AccountItemDTO `json:"account"`
+}

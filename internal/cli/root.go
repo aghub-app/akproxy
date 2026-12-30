@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -105,6 +106,7 @@ type cliContext struct {
 	activeBackend   Backend
 	probedLive      bool
 	ipcBackend      *localIPCBackend
+	stdinBuf        *bufio.Reader
 }
 
 func (c *cliContext) stdinReader() io.Reader {
@@ -112,6 +114,17 @@ func (c *cliContext) stdinReader() io.Reader {
 		return c.cfg.stdin
 	}
 	return os.Stdin
+}
+
+func (c *cliContext) stdinBufReader() *bufio.Reader {
+	if c.stdinBuf == nil {
+		r := c.stdinReader()
+		if r == nil {
+			r = strings.NewReader("")
+		}
+		c.stdinBuf = bufio.NewReader(r)
+	}
+	return c.stdinBuf
 }
 
 func (c *cliContext) close() {
@@ -518,6 +531,13 @@ func newRoot(ctx *cliContext, lang Lang) *cobra.Command {
 		connectCommand(ctx, lang),
 		envCommand(ctx, lang),
 		settingCommand(ctx, lang),
+		keyCommand(ctx, lang),
+		keysCommand(ctx, lang),
+		sourceCommand(ctx, lang),
+		sourcesCommand(ctx, lang),
+		loginCommand(ctx, lang),
+		accountCommand(ctx, lang),
+		accountsCommand(ctx, lang),
 		versionCommand(ctx, lang),
 		completionCommand(ctx, lang),
 		providerCommand(lang, "claude"),

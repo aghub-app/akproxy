@@ -244,6 +244,9 @@ func formatErrorMessage(appErr *desktop.AppError, lang Lang) string {
 	case ErrCodeCLIUsage:
 		return formatUsageErrorMessage(p, lang)
 	case ErrCodeCLINonInteractive:
+		if paramSafe(p, "reason") == "secret_required" {
+			return tr(lang, "当前为非交互终端或启用了 --json，无法提示输入密钥", "Cannot prompt for secret in non-interactive or --json mode")
+		}
 		return tr(lang, "当前为非交互终端或启用了 --json，无法打开交互选择器", "Interactive picker is unavailable in non-interactive or --json mode")
 	case ErrCodeCLIConfirmRequired:
 		return tr(lang, "此操作需要确认，请在非交互模式下传入 --yes", "Confirmation is required; pass --yes in non-interactive mode")
@@ -381,8 +384,11 @@ func formatErrorMessage(appErr *desktop.AppError, lang Lang) string {
 			return tr(lang, "该来源已经添加过了", "This source has already been added")
 		}
 	case desktop.ErrCodeUnsupportedProvider:
-		if paramSafe(p, "reason") == "browser_login" {
+		switch paramSafe(p, "reason") {
+		case "browser_login":
 			return tr(lang, "该提供商不支持浏览器登录", "This provider does not support browser sign-in")
+		case "refresh":
+			return tr(lang, "该账号类型不支持目录刷新", "This account type does not support catalog refresh")
 		}
 		if provider := paramSafe(p, "provider"); provider != "" {
 			return tr(lang, fmt.Sprintf("不支持的提供商: %s", provider), fmt.Sprintf("Unsupported provider: %s", provider))
@@ -451,6 +457,9 @@ func formatErrorMessage(appErr *desktop.AppError, lang Lang) string {
 		}
 		return tr(lang, "授权已拒绝", "Authorization was denied")
 	case desktop.ErrCodeAccountMismatch:
+		if paramSafe(p, "reason") == "legacy_kimi_timestamp" {
+			return tr(lang, "旧版 Kimi 时间戳账号缺少稳定身份标识，无法原地重新授权", "Legacy timestamp-based Kimi account lacks a stable identity and cannot be reauthorized in place")
+		}
 		return tr(lang, "重新授权得到的不是所选账号，请在浏览器中选择原账号", "Signed-in account does not match the original account")
 	case desktop.ErrCodeInvalidAccount:
 		if paramSafe(p, "reason") == "empty" {
@@ -469,6 +478,13 @@ func formatErrorMessage(appErr *desktop.AppError, lang Lang) string {
 			return tr(lang, "原账号已不存在", "Original account no longer exists")
 		case "source":
 			return tr(lang, "来源不存在", "Source not found")
+		case "client_key":
+			return tr(lang, "找不到匹配的客户端密钥", "Client key not found")
+		case "setting":
+			if k := paramSafe(p, "key"); k != "" {
+				return tr(lang, fmt.Sprintf("未知的设置项: %s", k), fmt.Sprintf("Unknown setting key: %s", k))
+			}
+			return tr(lang, "未知的设置项", "Unknown setting key")
 		case "model":
 			if m := paramSafe(p, "model"); m != "" {
 				return tr(lang, fmt.Sprintf("实时模型列表中不存在模型: %s", m), fmt.Sprintf("Model not found in live catalog: %s", m))
@@ -743,6 +759,79 @@ func formatUsageErrorMessage(p map[string]string, lang Lang) string {
 		return tr(lang, "公开地址无效（需为不含凭据、查询参数与片段的绝对 http(s) URL）", "Invalid public URL (must be an absolute http(s) URL without credentials, query, or fragment)")
 	case "completion_json":
 		return tr(lang, "completion 命令输出 Shell 补全脚本，不支持 --json", "The completion command outputs a shell script and does not support --json")
+	case "unknown_setting_key":
+		if k := paramSafe(p, "key"); k != "" {
+			return tr(lang, fmt.Sprintf("未知的设置项: %s", k), fmt.Sprintf("Unknown setting key: %s", k))
+		}
+		return tr(lang, "未知的设置项", "Unknown setting key")
+	case "invalid_setting_value":
+		k := paramSafe(p, "key")
+		exp := paramSafe(p, "expected")
+		if k != "" && exp != "" {
+			return tr(lang, fmt.Sprintf("设置项 %s 的值无效（可选: %s）", k, exp), fmt.Sprintf("Invalid value for setting %s (expected: %s)", k, exp))
+		}
+		if k != "" {
+			return tr(lang, fmt.Sprintf("设置项 %s 的值无效", k), fmt.Sprintf("Invalid value for setting %s", k))
+		}
+		return tr(lang, "设置项的值无效", "Invalid setting value")
+	case "missing_setting_value":
+		if k := paramSafe(p, "key"); k != "" {
+			return tr(lang, fmt.Sprintf("设置项 %s 缺少取值（请使用 key=value 或 key value）", k), fmt.Sprintf("Missing value for setting %s (use key=value or key value)", k))
+		}
+		return tr(lang, "缺少设置项取值（请使用 key=value 或 key value）", "Missing setting value (use key=value or key value)")
+	case "duplicate_setting_key":
+		if k := paramSafe(p, "key"); k != "" {
+			return tr(lang, fmt.Sprintf("重复指定的设置项: %s", k), fmt.Sprintf("Duplicate setting key in the same command: %s", k))
+		}
+		return tr(lang, "同一命令中不能重复指定相同的设置项", "Duplicate setting key in the same command")
+	case "invalid_setting_pair":
+		return tr(lang, "多键设置时每个参数都必须为 key=value 格式", "All arguments must use key=value syntax when setting multiple keys")
+	case "client_key_numeric_index":
+		return tr(lang, "修改、轮换或删除客户端密钥不能使用数字序号，请使用至少 6 位 sha256 前缀或唯一标签", "Numeric index is not allowed when mutating client keys; use a >=6-char sha256 prefix or unique label")
+	case "empty_label":
+		return tr(lang, "标签不能为空（如需清除请使用 --clear）", "Label cannot be empty (use --clear to remove an existing label)")
+	case "empty_secret_env":
+		env := paramSafe(p, "env")
+		flag := paramSafe(p, "flag")
+		if env != "" {
+			return tr(lang, fmt.Sprintf("环境变量 %s 未设置或为空", env), fmt.Sprintf("Environment variable %s is unset or empty", env))
+		}
+		if flag != "" {
+			return tr(lang, fmt.Sprintf("由 %s 指定的环境变量未设置或为空", flag), fmt.Sprintf("Environment variable specified by %s is unset or empty", flag))
+		}
+		return tr(lang, "指定的密钥环境变量未设置或为空", "Specified secret environment variable is unset or empty")
+	case "empty_secret_stdin":
+		if flag := paramSafe(p, "flag"); flag != "" {
+			return tr(lang, fmt.Sprintf("通过 %s 从标准输入读取到的密钥为空", flag), fmt.Sprintf("Secret read from stdin via %s was empty", flag))
+		}
+		return tr(lang, "从标准输入读取到的密钥为空", "Secret read from stdin was empty")
+	case "invalid_secret":
+		if flag := paramSafe(p, "flag"); flag != "" {
+			return tr(lang, fmt.Sprintf("由 %s 提供的密钥包含无效控制字符", flag), fmt.Sprintf("Secret provided via %s contains invalid control characters", flag))
+		}
+		return tr(lang, "密钥包含无效控制字符", "Secret contains invalid control characters")
+	case "missing_source_target":
+		return tr(lang, "请提供模板 ID 或通过 --url 指定自定义 Base URL", "Provide a template ID or specify --url <base-url>")
+	case "invalid_site":
+		val := paramSafe(p, "value")
+		svc := paramSafe(p, "service")
+		if svc != "" && svc != "kimi" {
+			return tr(lang, fmt.Sprintf("服务 %s 不支持 --site 参数（仅 kimi 支持 kimi 或 kimi-ai）", svc), fmt.Sprintf("Flag --site is not supported for service %s (only kimi supports kimi or kimi-ai)", svc))
+		}
+		if val != "" {
+			return tr(lang, fmt.Sprintf("无效的 --site 取值: %s（仅支持 kimi 或 kimi-ai）", val), fmt.Sprintf("Invalid --site value %s (expected kimi or kimi-ai)", val))
+		}
+		return tr(lang, "无效的 --site 取值（仅支持 kimi 或 kimi-ai）", "Invalid --site value (expected kimi or kimi-ai)")
+	case "unsupported_service":
+		if svc := paramSafe(p, "service"); svc != "" {
+			return tr(lang, fmt.Sprintf("不支持的订阅服务: %s", svc), fmt.Sprintf("Unsupported subscription service: %s", svc))
+		}
+		return tr(lang, "不支持的订阅服务", "Unsupported subscription service")
+	case "api_key_not_supported":
+		if svc := paramSafe(p, "service"); svc != "" {
+			return tr(lang, fmt.Sprintf("服务 %s 使用浏览器或设备码登录，不支持 API Key 参数", svc), fmt.Sprintf("Service %s uses browser or device sign-in and does not accept API key flags", svc))
+		}
+		return tr(lang, "该服务不支持 API Key 登录参数", "This service does not accept API key login flags")
 	default:
 		if flag := paramSafe(p, "flag"); flag != "" {
 			return tr(lang, fmt.Sprintf("参数用法无效: %s", flag), fmt.Sprintf("Invalid flag usage: %s", flag))
@@ -822,6 +911,20 @@ func formatErrorHint(appErr *desktop.AppError, outcome Outcome, lang Lang) strin
 			fmt.Sprintf("Open %s or run '%s serve'", appName, appName),
 		)
 	case ErrCodeCLINonInteractive:
+		if paramSafe(p, "reason") == "secret_required" {
+			stdinFlag := paramSafe(p, "stdinFlag")
+			envFlag := paramSafe(p, "envFlag")
+			if stdinFlag != "" && envFlag != "" {
+				return tr(lang,
+					fmt.Sprintf("请通过 %s 或 %s <VAR> 提供密钥", stdinFlag, envFlag),
+					fmt.Sprintf("Provide the secret via %s or %s <VAR>", stdinFlag, envFlag),
+				)
+			}
+			return tr(lang,
+				"请通过 --api-key-stdin 或 --api-key-env <VAR> 提供密钥",
+				"Provide the secret via --api-key-stdin or --api-key-env <VAR>",
+			)
+		}
 		return tr(lang,
 			fmt.Sprintf("请使用 '%s model set <id>' 或 '%s model get'", appName, appName),
 			fmt.Sprintf("Use '%s model set <id>' or '%s model get'", appName, appName),
@@ -840,12 +943,28 @@ func formatErrorHint(appErr *desktop.AppError, outcome Outcome, lang Lang) strin
 		}
 	case ErrCodeCLIUsage:
 		if suggestion := paramSafe(p, "suggestion"); suggestion != "" {
+			if paramSafe(p, "reason") == "unknown_setting_key" {
+				return tr(lang,
+					fmt.Sprintf("你是不是想输入 '%s'？运行 '%s setting list' 查看全部设置项", suggestion, appName),
+					fmt.Sprintf("Did you mean '%s'? Run '%s setting list' to see all settings", suggestion, appName),
+				)
+			}
 			return tr(lang,
 				fmt.Sprintf("你是不是想输入 '%s'？运行 '%s --help' 查看用法", suggestion, appName),
 				fmt.Sprintf("Did you mean '%s'? Run '%s --help' for usage", suggestion, appName),
 			)
 		}
 		switch paramSafe(p, "reason") {
+		case "unknown_setting_key":
+			return tr(lang,
+				fmt.Sprintf("运行 '%s setting list' 查看全部 9 个规范设置项", appName),
+				fmt.Sprintf("Run '%s setting list' to list all 9 canonical settings", appName),
+			)
+		case "client_key_numeric_index":
+			return tr(lang,
+				fmt.Sprintf("运行 '%s key list' 查看密钥的 8 位 sha256 ID 或唯一标签后再重试", appName),
+				fmt.Sprintf("Run '%s key list' to inspect each key's 8-char sha256 ID or unique label", appName),
+			)
 		case "client_key_hash_prefix", "client_key_short_sha256", "client_key_not_found":
 			return tr(lang,
 				"请使用 1 起始序号（如 1）、至少 6 位 sha256 前缀或唯一标签（不要带 '#' 前缀）",
@@ -898,6 +1017,13 @@ func formatErrorHint(appErr *desktop.AppError, outcome Outcome, lang Lang) strin
 			fmt.Sprintf("请确认 %s 代理服务正在运行，或通过 --port / AKPROXY_PORT 指定端口", appName),
 			fmt.Sprintf("Ensure the %s proxy service is running, or specify the port with --port / AKPROXY_PORT", appName),
 		)
+	case desktop.ErrCodeAccountMismatch:
+		if paramSafe(p, "reason") == "legacy_kimi_timestamp" {
+			return tr(lang,
+				fmt.Sprintf("请运行 '%s login kimi'（或 '--site kimi-ai'）重新登录并删除旧账号", appName),
+				fmt.Sprintf("Run '%s login kimi' (or '--site kimi-ai') to sign in fresh and remove the legacy account", appName),
+			)
+		}
 	case desktop.ErrCodeNotFound:
 		if paramSafe(p, "resource") == "model" {
 			return tr(lang,
