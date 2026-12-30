@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,31 +23,58 @@ func TestVersionFlag(t *testing.T) {
 	previous := Version
 	Version = "9.9.9"
 	t.Cleanup(func() { Version = previous })
-	var out bytes.Buffer
-	paths := desktop.Paths{Root: t.TempDir()}
-	if err := Execute(&out, paths, []string{"--version"}); err != nil {
-		t.Fatal(err)
-	}
-	if out.String() != "9.9.9\n" {
-		t.Fatalf("version = %q", out.String())
+
+	for _, flag := range []string{"--version", "-v"} {
+		var out, errOut bytes.Buffer
+		paths := desktop.Paths{Root: t.TempDir()}
+		if err := Execute(&out, &errOut, []string{flag}, WithPaths(paths)); err != nil {
+			t.Fatalf("%s failed: %v", flag, err)
+		}
+		if out.String() != "9.9.9\n" {
+			t.Fatalf("%s stdout = %q, want %q", flag, out.String(), "9.9.9\n")
+		}
+		if errOut.Len() != 0 {
+			t.Fatalf("%s stderr = %q, want empty", flag, errOut.String())
+		}
 	}
 }
 
 func TestCommandSurface(t *testing.T) {
+	t.Setenv("AKPROXY_LANG", "zh-CN")
 	paths := desktop.Paths{Root: t.TempDir(), Config: filepath.Join(t.TempDir(), "missing.yaml")}
-	var out bytes.Buffer
-	if err := Execute(&out, paths, nil); err != nil || !strings.Contains(out.String(), "model") || !strings.Contains(out.String(), "usage") || !strings.Contains(out.String(), "claude") || !strings.Contains(out.String(), "codex") || !strings.Contains(out.String(), "opencode") || !strings.Contains(out.String(), "pi") {
-		t.Fatalf("root help: %v %q", err, out.String())
+	var out, errOut bytes.Buffer
+	if err := Execute(&out, &errOut, nil, WithPaths(paths)); err != nil || !strings.Contains(out.String(), "model") || !strings.Contains(out.String(), "usage") || !strings.Contains(out.String(), "claude") || !strings.Contains(out.String(), "codex") || !strings.Contains(out.String(), "opencode") || !strings.Contains(out.String(), "pi") {
+		t.Fatalf("root help: %v out=%q err=%q", err, out.String(), errOut.String())
 	}
+	if errOut.Len() != 0 {
+		t.Fatalf("root help wrote to stderr: %q", errOut.String())
+	}
+
 	out.Reset()
-	if err := Execute(&out, paths, []string{"model", "extra"}); err == nil {
-		t.Fatal("model should reject arguments")
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"model", "extra"}, WithPaths(paths)); err == nil || ExitCode(err) != 2 {
+		t.Fatalf("model should reject extra arguments with exit 2: err=%v code=%d", err, ExitCode(err))
 	}
-	if err := Execute(&out, paths, []string{"grok"}); err == nil {
-		t.Fatal("unknown command should fail")
+	if out.Len() != 0 {
+		t.Fatalf("model extra polluted stdout: %q", out.String())
 	}
-	if err := Execute(&out, paths, []string{"opencode", "--resume", "abc"}); err == nil || !strings.Contains(err.Error(), "请先打开 akproxy") {
-		t.Fatalf("opencode flags should pass through: %v", err)
+
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"grok"}, WithPaths(paths)); err == nil || ExitCode(err) != 2 {
+		t.Fatalf("unknown command should fail with exit 2: err=%v code=%d", err, ExitCode(err))
+	}
+	if out.Len() != 0 {
+		t.Fatalf("unknown command polluted stdout: %q", out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"opencode", "--resume", "abc"}, WithPaths(paths)); err == nil || !strings.Contains(errOut.String(), "请先打开 "+desktop.AppName()) {
+		t.Fatalf("opencode flags should pass through: err=%v stderr=%q", err, errOut.String())
+	}
+	if out.Len() != 0 {
+		t.Fatalf("opencode error polluted stdout: %q", out.String())
 	}
 }
 
@@ -120,8 +148,10 @@ func TestBuildLaunch(t *testing.T) {
 		claude.Env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] != "claude-haiku-4-5" {
 		t.Fatalf("claude env = %#v", claude.Env)
 	}
-	if len(claude.Clear) != 1 || claude.Clear[0] != "ANTHROPIC_API_KEY" {
-		t.Fatalf("claude clear = %#v", claude.Clear)
+	for _, key := range []string{"ANTHROPIC_API_KEY", "AKPROXY_WEB_TOKEN", "AKPROXY_CONTROL_TOKEN"} {
+		if !slices.Contains(claude.Clear, key) {
+			t.Fatalf("claude clear missing %q: %#v", key, claude.Clear)
+		}
 	}
 	settingsBytes, err := os.ReadFile(settingsPath)
 	if err != nil {
@@ -173,6 +203,11 @@ func TestBuildLaunch(t *testing.T) {
 	if strings.Contains(joined, "sk-test") || codex.Env[CodexKeyEnv] != "sk-test" {
 		t.Fatalf("key leaked into argv or missing from env: %s %#v", joined, codex.Env)
 	}
+	for _, key := range []string{"AKPROXY_WEB_TOKEN", "AKPROXY_CONTROL_TOKEN"} {
+		if !slices.Contains(codex.Clear, key) {
+			t.Fatalf("codex clear missing %q: %#v", key, codex.Clear)
+		}
+	}
 	catalogBytes, err := os.ReadFile(filepath.Join(codex.Dir, "catalog.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -199,6 +234,11 @@ func TestBuildLaunch(t *testing.T) {
 	}
 	if strings.Join(opencode.Argv, " ") != "opencode --port 1" {
 		t.Fatalf("opencode argv = %#v", opencode.Argv)
+	}
+	for _, key := range []string{"AKPROXY_WEB_TOKEN", "AKPROXY_CONTROL_TOKEN"} {
+		if !slices.Contains(opencode.Clear, key) {
+			t.Fatalf("opencode clear missing %q: %#v", key, opencode.Clear)
+		}
 	}
 	var ocDoc struct {
 		Model    string `json:"model"`
@@ -237,6 +277,11 @@ func TestBuildLaunch(t *testing.T) {
 	}
 	if strings.Join(pi.Argv, " ") != "pi" || pi.Env["PI_CODING_AGENT_DIR"] == "" || pi.Env[CodexKeyEnv] != "sk-test" {
 		t.Fatalf("pi = %#v", pi)
+	}
+	for _, key := range []string{"AKPROXY_WEB_TOKEN", "AKPROXY_CONTROL_TOKEN"} {
+		if !slices.Contains(pi.Clear, key) {
+			t.Fatalf("pi clear missing %q: %#v", key, pi.Clear)
+		}
 	}
 	piModelsBytes, err := os.ReadFile(filepath.Join(pi.Dir, "models.json"))
 	if err != nil {
@@ -294,6 +339,8 @@ func TestBuildLaunch(t *testing.T) {
 }
 
 func TestSelectModelSavesTheGumChoice(t *testing.T) {
+	t.Setenv("AKPROXY_PORT", "")
+	t.Setenv("AKPROXY_CLIENT_KEY", "")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer sk-test" {
 			http.NotFound(w, r)
@@ -312,7 +359,7 @@ func TestSelectModelSavesTheGumChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated := strings.Replace(string(body), `port: 8317`, "port: "+strconv.Itoa(port), 1)
+	updated := strings.Replace(string(body), "port: "+strconv.Itoa(desktop.DefaultPort()), "port: "+strconv.Itoa(port), 1)
 	keyLine := regexp.MustCompile(`(?m)^  - "sk-[^"]*"`)
 	updated = keyLine.ReplaceAllString(updated, `  - "sk-test"`)
 	if err := os.WriteFile(paths.Config, []byte(updated), 0o600); err != nil {
@@ -340,9 +387,9 @@ func TestSelectModelSavesTheGumChoice(t *testing.T) {
 		if current != "zeta" {
 			t.Fatalf("current = %q", current)
 		}
-		return "", errors.New("已取消")
-	}); err == nil || err.Error() != "已取消" {
-		t.Fatalf("cancel = %v", err)
+		return "", interruptedError(nil)
+	}); err == nil || ExitCode(err) != 130 {
+		t.Fatalf("cancel = %v (exit=%d)", err, ExitCode(err))
 	}
 	id, err = ReadModelID(filepath.Join(dir, "cli.json"))
 	if err != nil || id != "zeta" {
@@ -351,11 +398,14 @@ func TestSelectModelSavesTheGumChoice(t *testing.T) {
 }
 
 func TestExecuteLaunchesWithLiveModelListWithoutCliJSON(t *testing.T) {
+	t.Setenv("AKPROXY_LANG", "zh-CN")
+	t.Setenv("AKPROXY_PORT", "")
+	t.Setenv("AKPROXY_CLIENT_KEY", "")
 	dir := t.TempDir()
 	paths := desktop.Paths{Root: dir, Config: filepath.Join(dir, "config.yaml"), Auth: filepath.Join(dir, "auths")}
-	var out bytes.Buffer
-	if err := Execute(&out, paths, []string{"claude"}); err == nil || !strings.Contains(err.Error(), "请先打开 akproxy") {
-		t.Fatalf("missing app: %v", err)
+	var out, errOut bytes.Buffer
+	if err := Execute(&out, &errOut, []string{"claude"}, WithPaths(paths)); err == nil || !strings.Contains(errOut.String(), "请先打开 "+desktop.AppName()) {
+		t.Fatalf("missing app: err=%v stderr=%q", err, errOut.String())
 	}
 	if err := desktop.Ensure(paths); err != nil {
 		t.Fatal(err)
@@ -372,8 +422,13 @@ func TestExecuteLaunchesWithLiveModelListWithoutCliJSON(t *testing.T) {
 	fetchModels = func(address, apiKey string) ([]string, error) {
 		return nil, nil
 	}
-	if err := Execute(&out, paths, []string{"codex", "exec"}); err == nil || !strings.Contains(err.Error(), "暂无可选模型") {
-		t.Fatalf("empty models should fail: %v", err)
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"codex", "exec"}, WithPaths(paths)); err == nil || !strings.Contains(errOut.String(), "暂无可选模型") {
+		t.Fatalf("empty models should fail: err=%v stderr=%q", err, errOut.String())
+	}
+	if out.Len() != 0 {
+		t.Fatalf("empty models error wrote to stdout: %q", out.String())
 	}
 
 	// Non-empty model list launches without cli.json
@@ -388,8 +443,10 @@ func TestExecuteLaunchesWithLiveModelListWithoutCliJSON(t *testing.T) {
 		}
 		return nil
 	}
-	if err := Execute(&out, paths, []string{"claude", "--resume"}); err != nil {
-		t.Fatal(err)
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"claude", "--resume"}, WithPaths(paths)); err != nil {
+		t.Fatalf("claude launch failed: %v (stderr=%q)", err, errOut.String())
 	}
 	if launched.Env["ANTHROPIC_AUTH_TOKEN"] == "" || !strings.Contains(strings.Join(launched.Argv, " "), "--model claude-sonnet-4-6 --resume") {
 		t.Fatalf("claude launch = %#v", launched)
@@ -399,7 +456,7 @@ func TestExecuteLaunchesWithLiveModelListWithoutCliJSON(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "cli.json"), []byte(`{"model":{"id":"deepseek-v4-pro"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Execute(&out, paths, []string{"claude", "--resume"}); err != nil {
+	if err := Execute(&out, &errOut, []string{"claude", "--resume"}, WithPaths(paths)); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(strings.Join(launched.Argv, " "), "--model deepseek-v4-pro --resume") {
@@ -407,7 +464,8 @@ func TestExecuteLaunchesWithLiveModelListWithoutCliJSON(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := Execute(&out, paths, []string{"--help"}); err != nil || !strings.Contains(out.String(), "claude") {
-		t.Fatalf("help: %v %q", err, out.String())
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--help"}, WithPaths(paths)); err != nil || !strings.Contains(out.String(), "claude") || errOut.Len() != 0 {
+		t.Fatalf("help: err=%v out=%q stderr=%q", err, out.String(), errOut.String())
 	}
 }

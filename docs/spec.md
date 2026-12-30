@@ -20,6 +20,8 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 - **热重载**: 服务运行期间，监听配置以外的已保存变更无需重启即可生效。
 - **需要重新授权**: 运行中的 SDK 将某账号判为 `unauthorized` 或 `invalid_grant` 的认证错误。
 - **界面语言**: 应用自有文案的简体中文或英语呈现，不改变配置值及上游返回内容。
+- **应用实例名**: 构建期确定的应用与命令行标识（正式版为 `akproxy`，开发隔离构建为 `akproxy-dev`），统一决定用户配置根目录、容器数据根目录、用户 PATH 中的安装名与默认代理端口（`8317` 或 `18317`）。
+- **变更结果（`outcome`）**: 命令行结构化失败信封中声明副作用状态的字段，仅取 `unchanged`、`persisted`、`applied`、`partial` 或 `unknown`。
 
 ## Observable contracts
 
@@ -27,7 +29,7 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 
 ### 自部署
 
-- 构建信息的 mode 为 `desktop` 或 `server`。下文的本机窗口、托盘、CLI 安装、Agent 检测、桌面登录与更新约定仅适用于桌面；Server 的「接入」首次默认 API，终端只作命令参考，「关于」显示 Server 和版本，外链在用户浏览器新标签页打开。通用偏好和代理数据规则共用。
+- 构建信息的 mode 为 `desktop` 或 `server`。下文的本机窗口、托盘、CLI 安装、Agent 检测、桌面登录与更新约定仅适用于桌面；Server 的「接入」首次默认 API，终端只作命令参考，「关于」显示 Server 和版本，外链在用户浏览器新标签页打开。通用偏好和代理数据规则共用。Server 二进制无参数时运行 Server 模式，优先保留内部 `--device-login` 参数分发，传入其余参数时直接进入命令行入口执行并返回对应退出码。
 - 管理面默认 localhost:8080，可用 WAILS_SERVER_HOST 和 WAILS_SERVER_PORT 修改，AKPROXY_WEB_ORIGINS 追加逗号分隔的可信来源。非回环监听必须设置 AKPROXY_WEB_TOKEN 或显式 AKPROXY_WEB_NO_AUTH=1。配置口令后始终要求页面和管理调用使用 HTTP Basic 密码，用户名任意。/health 匿名返回 `{"status":"ok"}`。事件广播不含凭据、授权链接或验证码。代理单独使用客户端密钥，容器首次按 AKPROXY_HOST 初始化监听，数据位于 /data 下。
 - Server 的接入地址、示例与 API 文档优先使用 `AKPROXY_PUBLIC_URL` 指定的 HTTP(S) 对外根地址（可带路径，末尾 `/v1` 视作版本后缀）。未设置时沿用实际代理地址，监听全部接口时仅替换为管理页主机名。该变量不改变实际监听和内部调用，桌面端忽略它。
 - Server 的订阅登录在用户浏览器完成。两家 Key 订阅不变，Meta、Copilot、Grok、Kimi 两站及 Codex 使用设备码，Codex 取码不可用时和 Claude、Gemini、Devin 一样粘贴完整本机回调。误贴可修正，失效可重新生成，取消和过期释放登录槽，重新授权仅可更新原站点的原账号。见 `docs/prd/docker-server-mode.md` 和 `docs/adr/wails-server-mode.md`。
@@ -89,8 +91,17 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 - 账号用量卡片默认显示厂商明确返回的额外额度与重置次数，接近限额时温和提示节奏。缺失附加指标不显示假零值。设置的「通用」页精简为额度显示开关、已用/剩余百分比、倒计时/具体时间三项；关闭额度显示时子选项禁用并保留原值，偏好即时生效、重启保持。详见 `docs/prd/provider-usage.md`。
 - 额度显示开启时，有已保存账号的 Codex、Claude、Grok、Gemini、Kimi、Devin、Meta、GitHub Copilot、OpenCode Go、Command Code Goat 额度在应用运行期间独立于页面导航定期读取；切换页面立即显示已读到的结果，首次请求未完成时才显示读取状态。关闭开关后停止后台额度请求。
 - 设置页精简为「服务」「密钥」「通用」「关于」四个居中对齐标签（监听与高级合并至「服务」，外观与用量合并至「通用」，移除「命令行」标签）。通用页的语言可选跟随系统、简体中文、英语；外观可选跟随系统、浅色、深色；两项默认跟随系统、立即生效、重启保持。系统语言不受支持时回退简体中文。只翻译应用自有文案。通用页的直播模式默认关闭；打开后账号卡片、API 来源卡片与详情、删除确认中的邮箱显示为固定打码，API 来源的 Key 前后缀也会隐藏，不改账号数据。同一页的「界面音效」默认关闭，开启后播放分层交互与复制成功反馈音。详情见 `docs/prd/language-appearance.md`。
-- 随附的命令行程序作为基础能力始终默认装进当前用户的 PATH，不请求管理员权限，设置页不提供开关。应用每次启动比对已安装命令的 `--version` 和当前应用版本；一致则保留，对不上就删掉再装。开发版本每次启动都覆盖安装。安装失败时 toast 报错。详见 `docs/prd/cli.md` 和 `docs/adr/cli-path-install.md`。
-- `akproxy claude`、`codex`、`opencode`、`pi` 启动时实时从本机代理拉取 `/v1/models`，将全部可用模型注入各工具原生的模型列表（Claude 通过临时 `--settings` 的 `modelPicker`，Codex 通过临时 `-c model_catalog_json=...`，OpenCode 通过 `OPENCODE_CONFIG_CONTENT`，Pi 通过临时 `PI_CODING_AGENT_DIR` 的 `models.json` 并继承用户扩展、会话与偏好——优先软链，Windows 免开发者模式时目录建 NTFS Junction、单文件优先硬链，连联接也不可用时通过 `--session-dir` 直指原会话目录并防环复制其余内容），不再要求先运行 `akproxy model`；默认模型优先用命令行显式参数，其次用 `cli.json` 中仍可用的选择，否则按工具智能选首项。没有应用配置或代理无可用模型时报错且不自动启动代理；参数原样往后传，不改用户原来的配置，也不在找不到程序时自动安装。`akproxy model` 保留为可选命令，用配置里的代理地址和第一把客户端密钥读取模型列表并用 gum filter 支持模糊搜索查看或保存默认 `model.id`；`akproxy usage [服务] [--json]` 直接读取应用目录中的已保存订阅凭据，并发查询十家订阅的实时额度、重置时间与额外积分（遵循 `app.json` 显示偏好，支持按服务筛选与 `--json` 输出）。详见 `docs/adr/cli-launch-env.md` 和 `docs/adr/cli-model-picker.md`。
+
+### 命令行
+
+- 命令行程序与桌面构建共享构建期应用实例名与默认端口（正式版 `akproxy` / `8317`，开发隔离构建 `akproxy-dev` / `18317`）；命令名、帮助与错误提示、用户配置根目录、容器数据根目录（`/data/<实例名>`）以及用户 PATH 中的安装名（`~/.local/bin/<实例名>`，Windows 带 `.exe`）均由此派生。
+- 随附的命令行程序作为基础能力始终默认装进当前用户的 PATH，不请求管理员权限，设置页不提供开关。桌面应用每次启动比对已安装命令的 `--version` 输出与当前应用版本；一致则保留，对不上就替换，开发版本每次启动都覆盖安装。安装标记文件（`~/.local/bin/.<实例名>-cli`）维持纯文本目标路径格式以兼容卸载。Windows 替换经安装锁、同目录唯一暂存与 `.old` 原子轮换执行，支持运行中升级并在提升失败时自动回滚恢复原命令；安装失败时 toast 报错。详见 `docs/prd/cli.md`、`docs/adr/cli-path-install.md` 和 `docs/adr/cli-architecture.md`。
+- 命令行严格分离输出流：`stdout` 仅输出命令结果数据，`stderr` 仅输出错误、交互提示与人类模式诊断；`--json` 模式下禁止交互提问与散文告警。退出码语义固定为：`0` 成功，`1` 运行时/领域/网络错误，`2` 用法错误、未知或冲突参数、非交互受限等调用前拦截，`130` 中断（`SIGINT`），Coding Agent 启动器透传子进程退出码。
+- 根命令 `--version` 与 `-v` 严格输出裸 `<Version>\n`；`--verbose` 仅保留长参数且不占用 `-v`；子命令不注册 `--version`。`-h`/`--help` 与 `-v`/`--version` 在解析用户配置目录前即时返回，不依赖 `HOME`/`XDG_CONFIG_HOME` 且零磁盘写入。全局参数 `--config-dir`（`AKPROXY_CONFIG_DIR`）、`--port`（`AKPROXY_PORT`）、`--client-key`（`AKPROXY_CLIENT_KEY`）与 `--lang`（`AKPROXY_LANG`）按对应优先级覆盖配置目录、代理端口、客户端密钥选择（支持 1 起始序号、`sha256` 前缀或唯一标签，默认第一把）与输出语言；所有未知或非法参数在任何写操作前被拒绝（退出码 `2`、零磁盘副作用）。
+- 命令行所有面向用户的错误使用结构化错误码，严格依据错误码、参数、修复动作与解析语言（`--lang` > `AKPROXY_LANG` > `app.json` > 系统语言 > `zh-CN`）渲染简体中文或英语文案，英文模式下不透出未翻译中文回退文本；命令名、参数名、错误码与 JSON 键保持英文/ASCII，服务名、厂商原始套餐名与外部诊断不翻译。`--json` 失败时 `stdout` 为空，`stderr` 输出单条包含 `code`、`message`、`detail`（可选）、`params`（可选）、`fix`（可选）、`hint`（可选）与诚实 `outcome` 的 JSON 错误信封；仅当 `outcome` 为 `unchanged` 时人类错误输出附加未改动说明。写入终端的外部不可信文本剥离控制字符与 ANSI/OSC 等转义序列。
+- `claude`、`codex`、`opencode`、`pi` 启动时实时从本机代理拉取 `/v1/models`，将全部可用模型注入各工具原生的模型列表（Claude 通过临时 `--settings` 的 `modelPicker`，Codex 通过临时 `-c model_catalog_json=...`，OpenCode 通过 `OPENCODE_CONFIG_CONTENT`，Pi 通过临时 `PI_CODING_AGENT_DIR` 的 `models.json` 并继承用户扩展、会话与偏好——优先软链，Windows 免开发者模式时目录建 NTFS Junction、单文件优先硬链，连联接也不可用时通过 `--session-dir` 直指原会话目录并防环复制其余内容），不再要求先运行 `model`；默认模型优先用命令行显式参数，其次用 `cli.json` 中仍可用的选择，否则按工具智能选首项。启动器仅在动词**之前**解析根级全局参数并拒绝 `--json` 等不兼容全局参数（退出码 `2`、`outcome: "unchanged"`），动词之后参数原样透传（`<实例名> claude --help` 透传给 `claude`，`<实例名> -h claude` 与 `<实例名> help claude` 显示自身帮助）；启动子进程前清理管理口令与控制面敏感环境变量。没有应用配置、代理不可达或无可用模型时报错且不自动启动代理，不改用户原有配置，也不在找不到程序时自动安装。详见 `docs/adr/cli-launch-env.md`。
+- `model` 无参数时在交互终端下读取 `/v1/models` 并通过 `gum filter` 支持模糊搜索查看或保存默认 `model.id` 至 `cli.json`（取消不改原值，非交互终端返回非交互错误退出码 `2`，未知位置参数返回用法错误退出码 `2`）；另提供脚本化子命令 `model get [--effective] [--agent <name>] [--json]`（默认离线读取 `cli.json`，`--effective` 实时解析生效启动模型）、`model set <id> [--force] [--json]`（默认校验实时 `/v1/models`，`--force` 允许离线写入）与 `model clear [--json]`（离线清除）。详见 `docs/adr/cli-model-picker.md`。
+- `usage [服务] [--json] [--unredacted]` 直接以纯只读方式读取应用目录中的已保存订阅凭据（对遗留 v1 `sources.json` 仅内存解码，零磁盘写入，不要求代理运行），并发查询十家订阅的实时额度、重置时间与额外积分；`--json` 保持顶层 `[]SubscriptionUsageEntry` 数组结构向后兼容；人类输出遵循 `app.json` 中的百分比、重置时间与 `livestream` 直播打码偏好（`--unredacted` 可临时取消打码，且显式执行不受桌面后台轮询关闭影响）。
 
 ## System-wide constraints
 
@@ -123,3 +134,4 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 - Documentation harness directories and agent workflow files were installed by `hnm init`.
 - 本地代理的产品契约和上述架构决定已经写入文档。
 - 窗口、配置读写和内嵌服务的代码已经按该契约实现。`go test ./internal/desktop/` 覆盖配置不变量；渲染层可以由 `pnpm --dir frontend run build` 构建。
+- 命令行 Final v3 架构（`docs/prd/cli.md`、`docs/adr/cli-architecture.md`）与 P0a 活跃契约已并入文档体系，后续 P0b–P3 阶段在代码交付时同步更新本规范的活跃契约。

@@ -5,6 +5,7 @@ package main
 import (
 	"crypto/subtle"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"akproxy/internal/cli"
 	"akproxy/internal/desktop"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -20,9 +22,9 @@ import (
 const buildMode = "server"
 
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == "--device-login" {
-		if err := desktop.RunDeviceWorker(os.Args[2]); err != nil {
-			os.Exit(1)
+	if handled, code := dispatchServerArgs(os.Args[1:], os.Stdout, os.Stderr, desktop.RunDeviceWorker); handled {
+		if code != 0 {
+			os.Exit(code)
 		}
 		return
 	}
@@ -40,6 +42,23 @@ func main() {
 	if err := application.New(opts).Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func dispatchServerArgs(args []string, stdout, stderr io.Writer, runDeviceWorker func(string) error) (bool, int) {
+	if len(args) == 2 && args[0] == "--device-login" {
+		if err := runDeviceWorker(args[1]); err != nil {
+			return true, 1
+		}
+		return true, 0
+	}
+	if len(args) > 0 {
+		if cli.Version == "dev" && version != "" {
+			cli.Version = version
+		}
+		err := cli.Execute(stdout, stderr, args)
+		return true, cli.ExitCode(err)
+	}
+	return false, 0
 }
 
 func serverOptions() (application.Options, error) {
