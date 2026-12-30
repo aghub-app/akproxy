@@ -467,12 +467,16 @@ func (s *Server) runAccountAuthHandler(w http.ResponseWriter, r *http.Request, l
 	var (
 		streamMu sync.Mutex
 		streamed bool
+		closed   bool
 	)
 	flusher, _ := w.(http.Flusher)
 	if wantsNDJSON(r) {
 		loginReq.OnDeviceCode = func(code desktop.DeviceLoginCode) {
 			streamMu.Lock()
 			defer streamMu.Unlock()
+			if closed {
+				return
+			}
 			if !streamed {
 				w.Header().Set("Content-Type", MediaTypeNDJSON)
 				w.WriteHeader(http.StatusOK)
@@ -489,7 +493,10 @@ func (s *Server) runAccountAuthHandler(w http.ResponseWriter, r *http.Request, l
 	res, err := run()
 
 	streamMu.Lock()
-	defer streamMu.Unlock()
+	defer func() {
+		closed = true
+		streamMu.Unlock()
+	}()
 	if !streamed {
 		if err != nil {
 			writeClassifiedError(w, err)

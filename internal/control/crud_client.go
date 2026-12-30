@@ -232,16 +232,23 @@ func (c *Client) ShowAccount(ctx context.Context, id string) (desktop.AccountDet
 // LoginAccount initiates a built-in OAuth, device, or key-plan login via POST /_akproxy/v1/accounts/login.
 // When req.OnDeviceCode is non-nil, the client negotiates NDJSON streaming so device-code prompts are delivered immediately.
 func (c *Client) LoginAccount(ctx context.Context, req AccountLoginRequest) (desktop.LoginResult, error) {
-	return c.doAccountAuth(ctx, PathAccountsLogin, req, req.OnDeviceCode)
+	return c.doAccountAuth(ctx, PathAccountsLogin, req, req.TimeoutSeconds, req.OnDeviceCode)
 }
 
 // ReauthorizeAccount reauthorizes an existing OAuth/device account via POST /_akproxy/v1/accounts/reauth.
 // When req.OnDeviceCode is non-nil, the client negotiates NDJSON streaming so device-code prompts are delivered immediately.
 func (c *Client) ReauthorizeAccount(ctx context.Context, req AccountReauthRequest) (desktop.LoginResult, error) {
-	return c.doAccountAuth(ctx, PathAccountsReauth, req, req.OnDeviceCode)
+	return c.doAccountAuth(ctx, PathAccountsReauth, req, req.TimeoutSeconds, req.OnDeviceCode)
 }
 
-func (c *Client) doAccountAuth(ctx context.Context, path string, reqBody any, onDeviceCode func(desktop.DeviceLoginCode)) (desktop.LoginResult, error) {
+func accountAuthClientTimeout(timeoutSeconds int) time.Duration {
+	if timeoutSeconds > 0 {
+		return time.Duration(timeoutSeconds)*time.Second + 30*time.Second
+	}
+	return defaultLongOpTimeout
+}
+
+func (c *Client) doAccountAuth(ctx context.Context, path string, reqBody any, timeoutSeconds int, onDeviceCode func(desktop.DeviceLoginCode)) (desktop.LoginResult, error) {
 	if c == nil || c.transport == nil {
 		return desktop.LoginResult{}, ErrControlUnavailable
 	}
@@ -250,7 +257,7 @@ func (c *Client) doAccountAuth(ctx context.Context, path string, reqBody any, on
 	}
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, defaultLongOpTimeout)
+		ctx, cancel = context.WithTimeout(ctx, accountAuthClientTimeout(timeoutSeconds))
 		defer cancel()
 	}
 	if onDeviceCode == nil {

@@ -476,4 +476,40 @@ func TestControlCRUDAccountAuthNDJSONDeviceCodeStreaming(t *testing.T) {
 	if err != nil || plainRes.Account.ID != "codex-plain.json" {
 		t.Fatalf("non-streaming fallback = (%+v, %v)", plainRes, err)
 	}
+
+	// 4. Late OnDeviceCode callback fired after handler exit must be ignored safely (no panic/race).
+	var lateCB func(desktop.DeviceLoginCode)
+	stub.loginFn = func(_ context.Context, req desktop.LoginRequest) (desktop.LoginResult, error) {
+		lateCB = req.OnDeviceCode
+		return desktop.LoginResult{
+			Account: desktop.AccountRecord{ID: "codex-fast.json", Service: "codex", AuthKind: "oauth"},
+		}, nil
+	}
+	fastRes, err := client.LoginAccount(context.Background(), AccountLoginRequest{
+		Service:      "codex",
+		OnDeviceCode: func(desktop.DeviceLoginCode) { t.Fatal("unexpected late device code delivery") },
+	})
+	if err != nil || fastRes.Account.ID != "codex-fast.json" {
+		t.Fatalf("fast login = (%+v, %v)", fastRes, err)
+	}
+	if lateCB == nil {
+		t.Fatal("expected server to wire OnDeviceCode callback when Accept: application/x-ndjson")
+	}
+	// Invoking captured callback after handler return must be a safe no-op.
+	lateCB(desktop.DeviceLoginCode{Code: "LATE-0000", URL: "https://github.com/login/device"})
+}
+
+func TestAccountAuthClientTimeoutDerivedFromTimeoutSeconds(t *testing.T) {
+	if got := accountAuthClientTimeout(0); got != defaultLongOpTimeout {
+		t.Fatalf("accountAuthClientTimeout(0) = %v, want %v", got, defaultLongOpTimeout)
+	}
+	if got := accountAuthClientTimeout(-5); got != defaultLongOpTimeout {
+		t.Fatalf("accountAuthClientTimeout(-5) = %v, want %v", got, defaultLongOpTimeout)
+	}
+	if got := accountAuthClientTimeout(1800); got != 30*time.Minute+30*time.Second {
+		t.Fatalf("accountAuthClientTimeout(1800) = %v, want 30m30s", got)
+	}
+	if got := accountAuthClientTimeout(10); got != 40*time.Second {
+		t.Fatalf("accountAuthClientTimeout(10) = %v, want 40s", got)
+	}
 }
