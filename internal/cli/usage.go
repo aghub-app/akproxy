@@ -43,7 +43,13 @@ func runUsage(reqCtx context.Context, ctx *cliContext, filter string, unredacted
 	if reqCtx == nil {
 		reqCtx = context.Background()
 	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
+	}
 	entries, err := fetchSubscriptionUsage(reqCtx, paths, filter)
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
+	}
 	if err != nil {
 		return wrapWithOutcome(err, OutcomeUnchanged)
 	}
@@ -191,7 +197,7 @@ func redactUsageLabel(service, label string, livestream, unredacted bool) string
 	if strings.Contains(clean, "@") {
 		return "••••@••••"
 	}
-	if service == "opencode-go" || service == "commandcode" || strings.Contains(clean, "…") || strings.Contains(clean, "••••") {
+	if service == "opencode-go" || service == "commandcode" {
 		return "••••••••"
 	}
 	return clean

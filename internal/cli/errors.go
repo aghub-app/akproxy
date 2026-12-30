@@ -159,10 +159,7 @@ func ExitCode(err error) int {
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		if code := exitErr.ExitCode(); code >= 0 {
-			return code
-		}
-		return 1
+		return exitStatusFromExecError(exitErr)
 	}
 	var ce *CLIError
 	if errors.As(err, &ce) && ce != nil {
@@ -282,8 +279,8 @@ func renderError(w io.Writer, err error, lang Lang, jsonOut, verbose bool) {
 	if code == "" {
 		code = string(desktop.ErrCodeUnknown)
 	}
-	msg := termsafe.Line(formatErrorMessage(app, lang))
-	hint := termsafe.Line(formatErrorHint(app, ce.Outcome, lang))
+	msg := redactSecrets(termsafe.Line(formatErrorMessage(app, lang)))
+	hint := redactSecrets(termsafe.Line(formatErrorHint(app, ce.Outcome, lang)))
 	detail := sanitizeErrorDetail(app.Detail, msg)
 	safeParams := sanitizeParams(app.Params)
 
@@ -347,7 +344,7 @@ func sanitizeParams(in map[string]string) map[string]string {
 	out := make(map[string]string, len(in))
 	for k, v := range in {
 		cleanKey := termsafe.Line(k)
-		cleanVal := termsafe.Line(v)
+		cleanVal := redactSecrets(termsafe.Line(v))
 		if cleanKey != "" && cleanVal != "" {
 			out[cleanKey] = cleanVal
 		}
@@ -364,18 +361,27 @@ var credentialPatterns = []struct {
 }{
 	{regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}`), "$1 [REDACTED]"},
 	{regexp.MustCompile(`(?i)(https?://)([^/\s:@]+):([^/\s@]+)@`), "$1[REDACTED]@"},
-	{regexp.MustCompile(`\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}\b`), "[REDACTED]"},
+	{regexp.MustCompile(`\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}\b`), "[REDACTED]"},
 	{regexp.MustCompile(`\bgh[opsu]_[A-Za-z0-9_]{12,}\b`), "[REDACTED]"},
-	{regexp.MustCompile(`(?i)(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|password|token)\s*[:=]\s*["']?)([^"'\s&,;}]+)`), "$1[REDACTED]"},
+	{regexp.MustCompile(`(?i)((?:\\?"|\\?')?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|token|authorization)(?:\\?"|\\?')?\s*[:=]\s*(?:\\?"|'))([^"'\\]+)`), "${1}[REDACTED]"},
+	{regexp.MustCompile(`(?i)(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|token|authorization)\s*[:=]\s*)([^\s"'&,;}\\]{4,})`), "${1}[REDACTED]"},
+}
+
+func redactSecrets(s string) string {
+	if s == "" {
+		return ""
+	}
+	cleaned := s
+	for _, p := range credentialPatterns {
+		cleaned = p.re.ReplaceAllString(cleaned, p.repl)
+	}
+	return cleaned
 }
 
 func sanitizeErrorDetail(raw, msg string) string {
-	cleaned := strings.TrimSpace(termsafe.Text(raw))
+	cleaned := strings.TrimSpace(redactSecrets(termsafe.Text(raw)))
 	if cleaned == "" {
 		return ""
-	}
-	for _, p := range credentialPatterns {
-		cleaned = p.re.ReplaceAllString(cleaned, p.repl)
 	}
 	if msg != "" && cleaned == strings.TrimSpace(msg) {
 		return ""

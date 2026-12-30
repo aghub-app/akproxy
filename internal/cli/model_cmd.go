@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -41,8 +42,8 @@ func modelCommand(ctx *cliContext, lang Lang) *cobra.Command {
 		Use:   "model",
 		Short: tr(lang, "查看或设置默认模型", "Inspect or set the default model"),
 		Args:  noArgs,
-		RunE: func(*cobra.Command, []string) error {
-			return runModelInteractive(ctx)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runModelInteractive(cmd.Context(), ctx)
 		},
 	}
 	cmd.AddCommand(
@@ -60,8 +61,8 @@ func modelGetCommand(ctx *cliContext, lang Lang) *cobra.Command {
 		Use:   "get",
 		Short: tr(lang, "查看当前默认模型（默认离线读取）", "Print the default model (offline by default)"),
 		Args:  noArgs,
-		RunE: func(*cobra.Command, []string) error {
-			return runModelGet(ctx, effective, agent)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runModelGet(cmd.Context(), ctx, effective, agent)
 		},
 	}
 	cmd.Flags().BoolVar(&effective, "effective", false, tr(lang, "结合实时 /v1/models 解析实际生效的启动模型", "Resolve the effective launch model against live /v1/models"))
@@ -75,8 +76,8 @@ func modelSetCommand(ctx *cliContext, lang Lang) *cobra.Command {
 		Use:   tr(lang, "set <模型ID>", "set <id>"),
 		Short: tr(lang, "非交互保存默认模型", "Save the default model non-interactively"),
 		Args:  exactArg("id"),
-		RunE: func(_ *cobra.Command, args []string) error {
-			return runModelSet(ctx, args[0], force)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runModelSet(cmd.Context(), ctx, args[0], force)
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, tr(lang, "跳过实时 /v1/models 校验并离线强制写入", "Skip live /v1/models validation and save offline"))
@@ -88,15 +89,21 @@ func modelClearCommand(ctx *cliContext, lang Lang) *cobra.Command {
 		Use:   "clear",
 		Short: tr(lang, "清除已保存的默认模型", "Clear the saved default model"),
 		Args:  noArgs,
-		RunE: func(*cobra.Command, []string) error {
-			return runModelClear(ctx)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runModelClear(cmd.Context(), ctx)
 		},
 	}
 }
 
-func runModelInteractive(ctx *cliContext) error {
+func runModelInteractive(reqCtx context.Context, ctx *cliContext) error {
 	if ctx.flags.jsonOut || !ctx.isTerminal() {
 		return newCLIError(ErrCodeCLINonInteractive, OutcomeUnchanged, 2, "", nil, nil)
+	}
+	if reqCtx == nil {
+		reqCtx = context.Background()
+	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
 	}
 	paths, err := ctx.requireApp()
 	if err != nil {
@@ -107,7 +114,7 @@ func runModelInteractive(ctx *cliContext) error {
 		return err
 	}
 	noColor := ctx.noColor()
-	return selectModelWithClient(ctx.stdout, paths, base, key, func(models []string, current string) (string, error) {
+	return selectModelWithClient(reqCtx, ctx.stdout, paths, base, key, func(models []string, current string) (string, error) {
 		return pickWithGumOptions(models, current, noColor)
 	})
 }
@@ -120,7 +127,7 @@ func selectModel(stdout io.Writer, paths desktop.Paths, pick modelPicker) error 
 	if err != nil {
 		return err
 	}
-	return selectModelWithClient(stdout, paths, base, key, pick)
+	return selectModelWithClient(context.Background(), stdout, paths, base, key, pick)
 }
 
 func requireAppPaths(paths desktop.Paths) (desktop.Paths, error) {
@@ -128,10 +135,19 @@ func requireAppPaths(paths desktop.Paths) (desktop.Paths, error) {
 	return ctx.requireApp()
 }
 
-func selectModelWithClient(stdout io.Writer, paths desktop.Paths, base, key string, pick modelPicker) error {
-	models, err := fetchModels(base, key)
+func selectModelWithClient(reqCtx context.Context, stdout io.Writer, paths desktop.Paths, base, key string, pick modelPicker) error {
+	if reqCtx == nil {
+		reqCtx = context.Background()
+	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
+	}
+	models, err := fetchModelsWithContext(reqCtx, base, key)
 	if err != nil {
 		return wrapWithOutcome(err, OutcomeUnchanged)
+	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
 	}
 	if len(models) == 0 {
 		return newCLIError(ErrCodeCLINoModels, OutcomeUnchanged, 1, "", nil, nil)
@@ -143,9 +159,15 @@ func selectModelWithClient(stdout io.Writer, paths desktop.Paths, base, key stri
 	if !slices.Contains(models, current) {
 		current = ""
 	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
+	}
 	chosen, err := pick(models, current)
 	if err != nil {
 		return err
+	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
 	}
 	if !slices.Contains(models, chosen) {
 		return newCLIError(ErrCodeCLINoModels, OutcomeUnchanged, 1, "", nil, nil)
@@ -153,11 +175,13 @@ func selectModelWithClient(stdout io.Writer, paths desktop.Paths, base, key stri
 	if err := WriteModelID(filepath.Join(paths.Root, "cli.json"), chosen); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(stdout, termsafe.Line(chosen))
-	return err
+	if _, err := fmt.Fprintln(stdout, termsafe.Line(chosen)); err != nil {
+		return wrapWithOutcome(err, OutcomeApplied)
+	}
+	return nil
 }
 
-func runModelGet(ctx *cliContext, effective bool, rawAgent string) error {
+func runModelGet(reqCtx context.Context, ctx *cliContext, effective bool, rawAgent string) error {
 	agent := strings.ToLower(strings.TrimSpace(rawAgent))
 	if agent != "" {
 		if !isLauncher(agent) {
@@ -166,6 +190,12 @@ func runModelGet(ctx *cliContext, effective bool, rawAgent string) error {
 		if !effective {
 			return usageError("agent_requires_effective", nil, nil)
 		}
+	}
+	if reqCtx == nil {
+		reqCtx = context.Background()
+	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
 	}
 
 	if !effective {
@@ -209,9 +239,12 @@ func runModelGet(ctx *cliContext, effective bool, rawAgent string) error {
 	if err != nil {
 		return err
 	}
-	models, err := fetchModels(base, key)
+	models, err := fetchModelsWithContext(reqCtx, base, key)
 	if err != nil {
 		return wrapWithOutcome(err, OutcomeUnchanged)
+	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
 	}
 	if len(models) == 0 {
 		return newCLIError(ErrCodeCLINoModels, OutcomeUnchanged, 1, "", nil, nil)
@@ -236,10 +269,16 @@ func runModelGet(ctx *cliContext, effective bool, rawAgent string) error {
 	return err
 }
 
-func runModelSet(ctx *cliContext, rawID string, force bool) error {
+func runModelSet(reqCtx context.Context, ctx *cliContext, rawID string, force bool) error {
 	id := strings.TrimSpace(rawID)
 	if id == "" {
 		return usageError("missing_arg", map[string]string{"what": "id"}, nil)
+	}
+	if reqCtx == nil {
+		reqCtx = context.Background()
+	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
 	}
 	paths, err := ctx.requireApp()
 	if err != nil {
@@ -250,9 +289,12 @@ func runModelSet(ctx *cliContext, rawID string, force bool) error {
 		if err != nil {
 			return err
 		}
-		models, err := fetchModels(base, key)
+		models, err := fetchModelsWithContext(reqCtx, base, key)
 		if err != nil {
 			return wrapWithOutcome(err, OutcomeUnchanged)
+		}
+		if reqCtx.Err() != nil {
+			return interruptedError(reqCtx.Err())
 		}
 		if len(models) == 0 {
 			return newCLIError(ErrCodeCLINoModels, OutcomeUnchanged, 1, "", nil, nil)
@@ -264,21 +306,35 @@ func runModelSet(ctx *cliContext, rawID string, force bool) error {
 			}, nil)
 		}
 	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
+	}
 	if err := WriteModelID(filepath.Join(paths.Root, "cli.json"), id); err != nil {
 		return err
 	}
 	if ctx.flags.jsonOut {
-		return writeJSONOut(ctx.stdout, modelSetDTO{
+		if err := writeJSONOut(ctx.stdout, modelSetDTO{
 			Model:  id,
 			Saved:  true,
 			Forced: force,
-		})
+		}); err != nil {
+			return wrapWithOutcome(err, OutcomeApplied)
+		}
+		return nil
 	}
-	_, err = fmt.Fprintln(ctx.stdout, termsafe.Line(id))
-	return err
+	if _, err := fmt.Fprintln(ctx.stdout, termsafe.Line(id)); err != nil {
+		return wrapWithOutcome(err, OutcomeApplied)
+	}
+	return nil
 }
 
-func runModelClear(ctx *cliContext) error {
+func runModelClear(reqCtx context.Context, ctx *cliContext) error {
+	if reqCtx == nil {
+		reqCtx = context.Background()
+	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
+	}
 	paths, err := ctx.paths()
 	if err != nil {
 		return err
@@ -288,24 +344,38 @@ func runModelClear(ctx *cliContext) error {
 			return statErr
 		}
 	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
+	}
 	existed, prev, err := ClearModelID(filepath.Join(paths.Root, "cli.json"))
 	if err != nil {
 		return err
 	}
+	outOutcome := OutcomeUnchanged
+	if existed {
+		outOutcome = OutcomeApplied
+	}
 	if ctx.flags.jsonOut {
-		return writeJSONOut(ctx.stdout, modelClearDTO{
+		if err := writeJSONOut(ctx.stdout, modelClearDTO{
 			Cleared:       true,
 			Existed:       existed,
 			PreviousModel: prev,
-		})
+		}); err != nil {
+			return wrapWithOutcome(err, outOutcome)
+		}
+		return nil
 	}
 	lang := ctx.lang(false, "", false, "")
 	if existed {
-		_, err = fmt.Fprintln(ctx.stdout, tr(lang, "已清除默认模型", "Cleared default model"))
-		return err
+		if _, err := fmt.Fprintln(ctx.stdout, tr(lang, "已清除默认模型", "Cleared default model")); err != nil {
+			return wrapWithOutcome(err, outOutcome)
+		}
+		return nil
 	}
-	_, err = fmt.Fprintln(ctx.stdout, tr(lang, "未设置默认模型", "No default model was set"))
-	return err
+	if _, err := fmt.Fprintln(ctx.stdout, tr(lang, "未设置默认模型", "No default model was set")); err != nil {
+		return wrapWithOutcome(err, outOutcome)
+	}
+	return nil
 }
 
 func resolveEffectiveModel(agent, saved string, models []string) (model string, source string) {

@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"akproxy/internal/desktop"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
+	"gopkg.in/yaml.v3"
 )
 
 type clientKeyMeta struct {
@@ -32,6 +32,72 @@ type clientKeyEntry struct {
 	CreatedAt string
 }
 
+type cliConfigTLS struct {
+	Enable bool   `yaml:"enable"`
+	Cert   string `yaml:"cert"`
+	Key    string `yaml:"key"`
+}
+
+type cliConfigDoc struct {
+	ConfigVersion int          `yaml:"config-version"`
+	Host          string       `yaml:"host"`
+	Port          int          `yaml:"port"`
+	TLS           cliConfigTLS `yaml:"tls"`
+	APIKeys       []string     `yaml:"api-keys"`
+	Server        *struct {
+		Host string       `yaml:"host"`
+		Port int          `yaml:"port"`
+		TLS  cliConfigTLS `yaml:"tls"`
+	} `yaml:"server"`
+	Access *struct {
+		APIKeys []string `yaml:"api-keys"`
+	} `yaml:"access"`
+}
+
+func parseClientConfig(raw []byte) (desktop.Listen, []string, error) {
+	var root yaml.Node
+	if err := yaml.Unmarshal(raw, &root); err != nil {
+		return desktop.Listen{}, nil, wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
+			OutcomeUnchanged,
+		)
+	}
+	if root.Kind == 0 || len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		return desktop.Listen{}, nil, wrapWithOutcome(
+			desktop.NewAppError(desktop.ErrCodeConfigRead, "", "", nil),
+			OutcomeUnchanged,
+		)
+	}
+	var doc cliConfigDoc
+	if err := root.Content[0].Decode(&doc); err != nil {
+		return desktop.Listen{}, nil, wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
+			OutcomeUnchanged,
+		)
+	}
+	host := doc.Host
+	port := doc.Port
+	tls := doc.TLS
+	keys := doc.APIKeys
+	if doc.ConfigVersion >= 8 || doc.Server != nil || doc.Access != nil {
+		if doc.Server != nil {
+			host = doc.Server.Host
+			port = doc.Server.Port
+			tls = doc.Server.TLS
+		}
+		if doc.Access != nil {
+			keys = doc.Access.APIKeys
+		}
+	}
+	return desktop.Listen{
+		Host:       host,
+		Port:       port,
+		TLSEnabled: tls.Enable,
+		TLSCert:    tls.Cert,
+		TLSKey:     tls.Key,
+	}, keys, nil
+}
+
 func resolveProxyClient(paths desktop.Paths, portOverride int, portSet bool, keyRef string, keyRefSet bool) (string, string, error) {
 	raw, err := os.ReadFile(paths.Config)
 	if err != nil {
@@ -40,25 +106,27 @@ func resolveProxyClient(paths desktop.Paths, portOverride int, portSet bool, key
 			OutcomeUnchanged,
 		)
 	}
-	cfg, err := config.ParseConfigBytes(raw)
+	listen, rawKeys, err := parseClientConfig(raw)
 	if err != nil {
-		return "", "", wrapWithOutcome(
-			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
-			OutcomeUnchanged,
-		)
+		return "", "", err
 	}
 
-	listen := desktop.SavedListen(cfg)
-	if listen.Port == 0 {
-		listen.Port = desktop.DefaultPort()
-	}
 	if portSet {
 		listen.Port = portOverride
 	} else if envPort, set, envErr := desktop.EnvPort(); set {
 		if envErr != nil {
-			return "", "", usageError("invalid_port", map[string]string{"value": os.Getenv(desktop.EnvPortKey)}, envErr)
+			return "", "", usageError("invalid_port", map[string]string{
+				"env":   desktop.EnvPortKey,
+				"value": redactSecrets(os.Getenv(desktop.EnvPortKey)),
+			}, nil)
 		}
 		listen.Port = envPort
+	}
+	if listen.Port < 1 || listen.Port > 65535 {
+		return "", "", wrapWithOutcome(
+			desktop.NewAppError(desktop.ErrCodeInvalidPort, "", desktop.FixOpenSettingsService, nil),
+			OutcomeUnchanged,
+		)
 	}
 
 	baseURL, _ := desktop.ClientURL(listen)
@@ -70,7 +138,7 @@ func resolveProxyClient(paths desktop.Paths, portOverride int, portSet bool, key
 	}
 	baseURL = normalizeBasePort(baseURL, listen.Port)
 
-	entries := loadClientKeyEntries(paths.Root, cfg.APIKeys)
+	entries := loadClientKeyEntries(paths.Root, rawKeys)
 	if len(entries) == 0 {
 		return "", "", wrapWithOutcome(
 			desktop.NewAppError(desktop.ErrCodeNoClientKeys, "", desktop.FixOpenSettingsKeys, nil),
@@ -140,8 +208,27 @@ func readClientKeyMetaReadOnly(root string) map[string]clientKeyMeta {
 	return store.Keys
 }
 
+func safeClientKeyRef(ref string, entries []clientKeyEntry) string {
+	if ref == "" {
+		return ""
+	}
+	lower := strings.ToLower(ref)
+	if len(ref) > 24 || strings.HasPrefix(lower, "sk-") || strings.HasPrefix(lower, "pk-") || strings.HasPrefix(lower, "rk-") {
+		return "[REDACTED]"
+	}
+	for _, entry := range entries {
+		if entry.Key != "" && entry.Key == ref {
+			return "[REDACTED]"
+		}
+	}
+	if redactSecrets(ref) != ref {
+		return "[REDACTED]"
+	}
+	return ref
+}
+
 // selectClientKey resolves --client-key <ref> with deterministic precedence:
-//  1. Plain 1-based positive index (1, 2, ...)
+//  1. Plain 1-based positive index (1, 2, ..., no leading zero)
 //  2. sha256 hex prefix (>=6 hex chars, optional "sha256:" prefix; fails on ambiguity)
 //  3. Unique label from client_keys.json (fails on duplicate label ambiguity)
 //
@@ -157,8 +244,9 @@ func selectClientKey(entries []clientKeyEntry, ref string) (clientKeyEntry, erro
 	if ref == "" {
 		return entries[0], nil
 	}
+	safeRef := safeClientKeyRef(ref, entries)
 	if strings.HasPrefix(ref, "#") {
-		return clientKeyEntry{}, usageError("client_key_hash_prefix", map[string]string{"ref": ref}, nil)
+		return clientKeyEntry{}, usageError("client_key_hash_prefix", map[string]string{"ref": safeRef}, nil)
 	}
 
 	// 1. Plain 1-based index (all ASCII digits, no leading zero, 1..len(entries)).
@@ -175,7 +263,7 @@ func selectClientKey(entries []clientKeyEntry, ref string) (clientKeyEntry, erro
 	if explicitSHA {
 		hexRef = strings.TrimPrefix(lower, "sha256:")
 		if len(hexRef) < 6 || len(hexRef) > 64 || !isHexString(hexRef) {
-			return clientKeyEntry{}, usageError("client_key_short_sha256", map[string]string{"ref": ref}, nil)
+			return clientKeyEntry{}, usageError("client_key_short_sha256", map[string]string{"ref": safeRef}, nil)
 		}
 	}
 	if len(hexRef) >= 6 && len(hexRef) <= 64 && isHexString(hexRef) {
@@ -189,10 +277,10 @@ func selectClientKey(entries []clientKeyEntry, ref string) (clientKeyEntry, erro
 			return matches[0], nil
 		}
 		if len(matches) > 1 {
-			return clientKeyEntry{}, usageError("client_key_ambiguous", map[string]string{"ref": ref}, nil)
+			return clientKeyEntry{}, usageError("client_key_ambiguous", map[string]string{"ref": safeRef}, nil)
 		}
 		if explicitSHA {
-			return clientKeyEntry{}, usageError("client_key_not_found", map[string]string{"ref": ref}, nil)
+			return clientKeyEntry{}, usageError("client_key_not_found", map[string]string{"ref": safeRef}, nil)
 		}
 	}
 
@@ -207,10 +295,10 @@ func selectClientKey(entries []clientKeyEntry, ref string) (clientKeyEntry, erro
 		return labelMatches[0], nil
 	}
 	if len(labelMatches) > 1 {
-		return clientKeyEntry{}, usageError("client_key_ambiguous", map[string]string{"ref": ref}, nil)
+		return clientKeyEntry{}, usageError("client_key_ambiguous", map[string]string{"ref": safeRef}, nil)
 	}
 
-	return clientKeyEntry{}, usageError("client_key_not_found", map[string]string{"ref": ref}, nil)
+	return clientKeyEntry{}, usageError("client_key_not_found", map[string]string{"ref": safeRef}, nil)
 }
 
 func isAllDigits(s string) bool {

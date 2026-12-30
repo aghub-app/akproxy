@@ -11,6 +11,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -135,9 +139,12 @@ func TestLauncherPreSplitterMatrix(t *testing.T) {
 
 	prevFetch := fetchModels
 	prevStart := start
+	prevPiUserDir := piUserDir
+	piUserDir = func() string { return t.TempDir() }
 	t.Cleanup(func() {
 		fetchModels = prevFetch
 		start = prevStart
+		piUserDir = prevPiUserDir
 	})
 
 	var lastAddr, lastKey string
@@ -458,6 +465,17 @@ func TestEveryCommandRefusesUnknownFlags(t *testing.T) {
 		}
 	}
 	walk(root, nil)
+	// Ensure SetHelpCommand's "help" subcommand is also tested in the unknown-flag gate.
+	hasHelp := false
+	for _, p := range paths {
+		if len(p) == 1 && p[0] == "help" {
+			hasHelp = true
+			break
+		}
+	}
+	if !hasHelp {
+		paths = append(paths, []string{"help"})
+	}
 
 	if len(paths) < 6 || len(launchers) != 4 {
 		t.Fatalf("unexpected command tree: paths=%v launchers=%v", paths, launchers)
@@ -1199,5 +1217,512 @@ func TestAppJSONLanguageHonoredOnPrePathsErrorsWithoutWithPaths(t *testing.T) {
 	}
 	if len(afterEntries) != len(beforeEntries) {
 		t.Fatalf("pre-paths errors created/removed files: before=%d after=%d", len(beforeEntries), len(afterEntries))
+	}
+}
+
+func TestPiInheritSkipsCaseInsensitiveModelsAndSettings(t *testing.T) {
+	fakePiHome := t.TempDir()
+	origSettings := `{"theme":"solarized","defaultProvider":"old"}`
+	origModels := `{"providers":{"user":{"baseUrl":"https://user.example"}}}`
+	if err := os.WriteFile(filepath.Join(fakePiHome, "Settings.json"), []byte(origSettings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakePiHome, "Models.json"), []byte(origModels), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakePiHome, "auth.json"), []byte(`{"ok":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	prevPiUserDir := piUserDir
+	piUserDir = func() string { return fakePiHome }
+	t.Cleanup(func() { piUserDir = prevPiUserDir })
+
+	launch, err := BuildLaunch("pi", "http://127.0.0.1:8317", "sk-test", "m1", []string{"m1"}, nil)
+	if err != nil {
+		t.Fatalf("BuildLaunch(pi) failed: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(launch.Dir) })
+
+	// User's original Settings.json and Models.json must stay untouched.
+	gotSettings, err := os.ReadFile(filepath.Join(fakePiHome, "Settings.json"))
+	if err != nil || string(gotSettings) != origSettings {
+		t.Fatalf("Settings.json was clobbered: %q (err=%v)", gotSettings, err)
+	}
+	gotModels, err := os.ReadFile(filepath.Join(fakePiHome, "Models.json"))
+	if err != nil || string(gotModels) != origModels {
+		t.Fatalf("Models.json was clobbered: %q (err=%v)", gotModels, err)
+	}
+	// Temp settings.json must inherit theme from Settings.json and override provider/model.
+	tempSettingsBytes, err := os.ReadFile(filepath.Join(launch.Dir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tempSettings map[string]any
+	if err := json.Unmarshal(tempSettingsBytes, &tempSettings); err != nil {
+		t.Fatal(err)
+	}
+	if tempSettings["theme"] != "solarized" || tempSettings["defaultProvider"] != "akproxy" || tempSettings["defaultModel"] != "m1" {
+		t.Fatalf("temp settings = %#v", tempSettings)
+	}
+}
+
+func TestSecretRedactionInClientKeyAndFlagErrors(t *testing.T) {
+	t.Setenv("AKPROXY_LANG", "en")
+	t.Setenv("AKPROXY_PORT", "")
+	t.Setenv("AKPROXY_CLIENT_KEY", "")
+
+	realKey := "sk-live-secret-9876543210"
+	nonPrefixSecret := "my-real-client-secret-token-value"
+	paths := setupIsolatedProfile(t, 8317, []string{realKey, nonPrefixSecret}, nil)
+
+	// Passing a real client key or sk-... value or >24 char ref to --client-key must NEVER leak it.
+	for _, secretRef := range []string{
+		realKey,
+		nonPrefixSecret,
+		"sk-notfound99",
+		"very-long-secret-string-over-24-chars",
+	} {
+		for _, asJSON := range []bool{false, true} {
+			args := []string{"--lang", "en", "--client-key", secretRef, "model", "get", "--effective"}
+			if asJSON {
+				args = append([]string{"--json"}, args...)
+			}
+			var out, errOut bytes.Buffer
+			err := Execute(&out, &errOut, args, WithPaths(paths))
+			if err == nil || ExitCode(err) != 2 {
+				t.Fatalf("ref=%q json=%v: err=%v exit=%d", secretRef, asJSON, err, ExitCode(err))
+			}
+			if strings.Contains(errOut.String(), secretRef) {
+				t.Fatalf("client-key secret %q leaked in stderr (json=%v): %q", secretRef, asJSON, errOut.String())
+			}
+		}
+	}
+
+	// Flag parse errors must not echo raw JSON / escaped secrets in detail or params.
+	secretPayloads := []string{
+		`{"access_token":"tok_super_secret_123"}`,
+		`{\"password\":\"pw_super_secret_456\"}`,
+		`sk-12345678`,
+	}
+	for _, payload := range secretPayloads {
+		var out, errOut bytes.Buffer
+		err := Execute(&out, &errOut, []string{"--json", "--lang", "en", "--verbose", "--port", payload, "usage"}, WithPaths(paths))
+		if err == nil || ExitCode(err) != 2 {
+			t.Fatalf("--port %q should fail with exit 2: err=%v exit=%d", payload, err, ExitCode(err))
+		}
+		for _, needle := range []string{"tok_super_secret_123", "pw_super_secret_456", "sk-12345678"} {
+			if strings.Contains(errOut.String(), needle) {
+				t.Fatalf("secret %q leaked in flag error stderr: %q", needle, errOut.String())
+			}
+		}
+		var env errorEnvelope
+		if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil {
+			t.Fatalf("invalid json error: %v\n%s", uErr, errOut.String())
+		}
+		if env.Error.Detail != "" {
+			t.Fatalf("invalid arg flag error should omit raw pflag detail, got: %q", env.Error.Detail)
+		}
+	}
+}
+
+func TestDevNullIsNotTerminal(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatalf("open %s: %v", os.DevNull, err)
+	}
+	defer f.Close()
+	if isTerminalFile(f) {
+		t.Fatalf("isTerminalFile(%s) = true, want false", os.DevNull)
+	}
+
+	paths := setupIsolatedProfile(t, 8317, []string{"sk-term-test-111111"}, nil)
+	prevFetch := fetchModels
+	t.Cleanup(func() { fetchModels = prevFetch })
+	calls := 0
+	fetchModels = func(string, string) ([]string, error) {
+		calls++
+		return []string{"m1"}, nil
+	}
+
+	var out, errOut bytes.Buffer
+	execErr := Execute(&out, &errOut, []string{"--lang", "en", "model"}, WithPaths(paths), WithIsTerminal(func() bool {
+		return isTerminalFile(f)
+	}))
+	if execErr == nil || ExitCode(execErr) != 2 || calls != 0 || !strings.Contains(errOut.String(), string(ErrCodeCLINonInteractive)) {
+		t.Fatalf("devnull model = err:%v exit:%d calls:%d stderr:%q", execErr, ExitCode(execErr), calls, errOut.String())
+	}
+}
+
+func TestContextCancellationAndInterruptExit130(t *testing.T) {
+	t.Setenv("AKPROXY_LANG", "en")
+	t.Setenv("AKPROXY_PORT", "")
+	t.Setenv("AKPROXY_CLIENT_KEY", "")
+
+	// 1. Live HTTP /v1/models cancelled mid-flight via fetchModelsHTTP -> exit 130.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+			_, _ = io.WriteString(w, `{"data":[{"id":"m1"}]}`)
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	paths := setupIsolatedProfile(t, port, []string{"sk-cancel-test-111111"}, nil)
+
+	prevFetch := fetchModels
+	fetchModels = nil // Exercise real fetchModelsHTTP path!
+	t.Cleanup(func() { fetchModels = prevFetch })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-started
+		cancel()
+	}()
+	var out, errOut bytes.Buffer
+	err := Execute(&out, &errOut, []string{"model", "get", "--effective"}, WithPaths(paths), WithContext(ctx))
+	if err == nil || ExitCode(err) != 130 || !strings.Contains(errOut.String(), string(ErrCodeCLIInterrupted)) {
+		t.Fatalf("cancelled model get --effective = err:%v exit:%d stderr:%q", err, ExitCode(err), errOut.String())
+	}
+
+	// 2. model set cancelled before WriteModelID does not create cli.json and exits 130.
+	preCtx, preCancel := context.WithCancel(context.Background())
+	preCancel()
+	out.Reset()
+	errOut.Reset()
+	err = Execute(&out, &errOut, []string{"model", "set", "m1", "--force"}, WithPaths(paths), WithContext(preCtx))
+	if err == nil || ExitCode(err) != 130 {
+		t.Fatalf("cancelled model set = err:%v exit:%d", err, ExitCode(err))
+	}
+	if _, statErr := os.Stat(filepath.Join(paths.Root, "cli.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("cancelled model set should not write cli.json")
+	}
+
+	// 3. usage detects cancelled reqCtx even when fetchSubscriptionUsage returns nil err.
+	prevUsage := fetchSubscriptionUsage
+	t.Cleanup(func() { fetchSubscriptionUsage = prevUsage })
+	usageCtx, usageCancel := context.WithCancel(context.Background())
+	fetchSubscriptionUsage = func(reqCtx context.Context, _ desktop.Paths, _ string) ([]desktop.SubscriptionUsageEntry, error) {
+		usageCancel()
+		return []desktop.SubscriptionUsageEntry{{Service: "codex", Name: "Codex"}}, nil
+	}
+	out.Reset()
+	errOut.Reset()
+	err = Execute(&out, &errOut, []string{"usage", "--json"}, WithPaths(paths), WithContext(usageCtx))
+	if err == nil || ExitCode(err) != 130 || out.Len() != 0 {
+		t.Fatalf("cancelled usage = err:%v exit:%d out:%q stderr:%q", err, ExitCode(err), out.String(), errOut.String())
+	}
+
+	// 4. Launcher cancelled before launch does not invoke start and exits 130.
+	prevStart := start
+	t.Cleanup(func() { start = prevStart })
+	launched := false
+	start = func(Launch) error {
+		launched = true
+		return nil
+	}
+	out.Reset()
+	errOut.Reset()
+	err = Execute(&out, &errOut, []string{"claude"}, WithPaths(paths), WithContext(preCtx))
+	if err == nil || ExitCode(err) != 130 || launched {
+		t.Fatalf("cancelled launcher = err:%v exit:%d launched:%v", err, ExitCode(err), launched)
+	}
+}
+
+func TestResolveProxyClientYAMLAndPortHygiene(t *testing.T) {
+	t.Setenv("AKPROXY_LANG", "en")
+	t.Setenv("AKPROXY_PORT", "")
+	t.Setenv("AKPROXY_CLIENT_KEY", "")
+
+	// 1. Standard config with unknown/warning fields parses silently via yaml.v3.
+	root1 := t.TempDir()
+	paths1 := desktop.ResolveDir(root1)
+	cfg1 := "host: \"127.0.0.1\"\nport: 9123\nredis-usage-queue-retention-seconds: 3601\napi-keys:\n  - \"sk-yaml-ok-111111\"\n"
+	if err := os.WriteFile(paths1.Config, []byte(cfg1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base, key, err := resolveProxyClient(paths1, 0, false, "", false)
+	if err != nil || base != "http://127.0.0.1:9123" || key != "sk-yaml-ok-111111" {
+		t.Fatalf("standard yaml = (%q, %q, %v)", base, key, err)
+	}
+
+	// 2. v8 config format (server + access) decodes cleanly.
+	rootV8 := t.TempDir()
+	pathsV8 := desktop.ResolveDir(rootV8)
+	cfgV8 := "config-version: 8\nserver:\n  host: \"0.0.0.0\"\n  port: 9443\n  tls:\n    enable: true\naccess:\n  api-keys:\n    - \"sk-v8-key-222222\"\n"
+	if err := os.WriteFile(pathsV8.Config, []byte(cfgV8), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base, key, err = resolveProxyClient(pathsV8, 0, false, "", false)
+	if err != nil || base != "https://127.0.0.1:9443" || key != "sk-v8-key-222222" {
+		t.Fatalf("v8 yaml = (%q, %q, %v)", base, key, err)
+	}
+
+	// 3. Empty or non-mapping YAML fails with ErrCodeConfigRead.
+	for _, badYAML := range []string{"", "   \n", "- not-a-map\n", "just-a-scalar"} {
+		r := t.TempDir()
+		p := desktop.ResolveDir(r)
+		if err := os.WriteFile(p.Config, []byte(badYAML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := resolveProxyClient(p, 0, false, "", false)
+		var app *desktop.AppError
+		if !errors.As(err, &app) || app.Code != desktop.ErrCodeConfigRead {
+			t.Fatalf("bad yaml %q expected CONFIG_READ_FAILED, got %v", badYAML, err)
+		}
+	}
+
+	// 4. Saved port <= 0 MUST fail with INVALID_PORT (exit 1), NEVER fallback to DefaultPort().
+	rootZero := t.TempDir()
+	pathsZero := desktop.ResolveDir(rootZero)
+	if err := os.WriteFile(pathsZero.Config, []byte("host: \"127.0.0.1\"\nport: 0\napi-keys:\n  - \"sk-zero-port\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = resolveProxyClient(pathsZero, 0, false, "", false)
+	var app *desktop.AppError
+	if !errors.As(err, &app) || app.Code != desktop.ErrCodeInvalidPort || ExitCode(err) != 1 {
+		t.Fatalf("port: 0 expected INVALID_PORT (exit 1), got err=%v exit=%d", err, ExitCode(err))
+	}
+
+	// 5. Invalid AKPROXY_PORT emits bilingual env-aware message with ZERO Chinese detail.
+	t.Setenv("AKPROXY_PORT", "99999")
+	var out, errOut bytes.Buffer
+	err = Execute(&out, &errOut, []string{"--json", "--lang", "en", "model", "get", "--effective"}, WithPaths(paths1))
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("invalid AKPROXY_PORT expected exit 2, got err=%v exit=%d", err, ExitCode(err))
+	}
+	var env errorEnvelope
+	if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil {
+		t.Fatalf("invalid json: %v\n%s", uErr, errOut.String())
+	}
+	if env.Error.Params["env"] != desktop.EnvPortKey || env.Error.Detail != "" || containsHan(env.Error.Message) || !strings.Contains(env.Error.Message, desktop.EnvPortKey) {
+		t.Fatalf("invalid AKPROXY_PORT envelope = %+v", env.Error)
+	}
+}
+
+func TestPreSplitterHardeningHelpAndTestFlags(t *testing.T) {
+	t.Setenv("AKPROXY_LANG", "en")
+	t.Setenv("AKPROXY_PORT", "")
+	t.Setenv("AKPROXY_CLIENT_KEY", "")
+	t.Setenv("AKPROXY_CONFIG_DIR", "")
+
+	paths := setupIsolatedProfile(t, 8317, []string{"sk-harden-111111"}, nil)
+	prevFetch := fetchModels
+	prevStart := start
+	t.Cleanup(func() {
+		fetchModels = prevFetch
+		start = prevStart
+	})
+	launched := false
+	fetchModels = func(string, string) ([]string, error) { return []string{"m1"}, nil }
+	start = func(Launch) error {
+		launched = true
+		return nil
+	}
+
+	// 1. Invalid bool values on --help/-h/--version/-v, incompatible flags before -h/-v launcher,
+	//    empty/dash first positional tokens, and unconsumed -test.* flags MUST all fail exit 2.
+	rejectCases := [][]string{
+		{"--help=invalid"},
+		{"--help=fAlSe", "claude"},
+		{"--version=nope", "codex"},
+		{"-h=bad", "claude"},
+		{"-v=bad", "pi"},
+		{"--json", "-h", "claude"},
+		{"--port=70000", "-v", "codex"},
+		{"-h", "-", "claude"},
+		{"--json", "", "codex"},
+		{"-"},
+		{""},
+		{"model", "clear", "-test.invalid"},
+		{"-test.v"},
+	}
+	for _, args := range rejectCases {
+		launched = false
+		var out, errOut bytes.Buffer
+		err := Execute(&out, &errOut, args, WithPaths(paths))
+		if err == nil || ExitCode(err) != 2 || launched || out.Len() != 0 {
+			t.Fatalf("args=%q expected exit 2 no-launch no-stdout, got err=%v exit=%d launched=%v out=%q stderr=%q",
+				args, err, ExitCode(err), launched, out.String(), errOut.String())
+		}
+	}
+
+	// 2. scanPreParseHints supports strconv.ParseBool forms (--json=t, T, f, F).
+	probeRoot := newRoot(&cliContext{
+		stdout: &bytes.Buffer{},
+		stderr: &bytes.Buffer{},
+		flags: &rootFlags{
+			configDir: nonEmptyFlagValue{name: "--config-dir", kind: "path", preserveSpace: true},
+			clientKey: nonEmptyFlagValue{name: "--client-key", kind: "ref"},
+		},
+	}, LangZH)
+	for _, tc := range []struct {
+		arg  string
+		want bool
+	}{
+		{"--json=t", true},
+		{"--json=T", true},
+		{"--json=1", true},
+		{"--json=f", false},
+		{"--json=F", false},
+		{"--json=0", false},
+	} {
+		if got := scanPreParseHints(probeRoot, []string{tc.arg, "usage"}).jsonOut; got != tc.want {
+			t.Fatalf("scanPreParseHints(%s).jsonOut = %v, want %v", tc.arg, got, tc.want)
+		}
+	}
+
+	// 3. Unknown help topic returns CLI_USAGE_ERROR (exit 2), JSON envelope on stderr, empty stdout.
+	var out, errOut bytes.Buffer
+	err := Execute(&out, &errOut, []string{"--json", "--lang", "en", "help", "nonexistent"}, WithPaths(paths))
+	if err == nil || ExitCode(err) != 2 || out.Len() != 0 {
+		t.Fatalf("help nonexistent = err:%v exit:%d out:%q stderr:%q", err, ExitCode(err), out.String(), errOut.String())
+	}
+	var env errorEnvelope
+	if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Code != string(ErrCodeCLIUsage) || env.Error.Outcome != OutcomeUnchanged {
+		t.Fatalf("help nonexistent envelope = %+v err=%v raw=%q", env, uErr, errOut.String())
+	}
+
+	// 4. Fast-path --help ignores app.json even when --config-dir points to a dir with language=en (or a dir named app.json).
+	t.Setenv("AKPROXY_LANG", "")
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LC_MESSAGES", "")
+	t.Setenv("LANG", "zh_CN.UTF-8")
+	fastDir := t.TempDir()
+	enPrefs := desktop.DefaultAppPrefs()
+	enPrefs.Language = "en"
+	if err := desktop.WriteAppPrefs(fastDir, enPrefs); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--config-dir", fastDir, "--help"}); err != nil {
+		t.Fatalf("fast-path --config-dir --help failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "把本机代理接到终端") {
+		t.Fatalf("fast-path --help should not read app.json, got:\n%s", out.String())
+	}
+
+	// 5. Non-blank --config-dir with leading (and on Unix trailing) spaces is preserved without TrimSpace.
+	spacedBase := " spaced dir "
+	if runtime.GOOS == "windows" {
+		// Win32 strips trailing spaces from directory names, while leading spaces are valid.
+		spacedBase = " spaced dir"
+	}
+	spacedDir := filepath.Join(t.TempDir(), spacedBase)
+	if err := os.MkdirAll(spacedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Verify nonEmptyFlagValue preserves spaces directly.
+	var dirFlag nonEmptyFlagValue
+	dirFlag.preserveSpace = true
+	if err := dirFlag.Set(spacedDir); err != nil || dirFlag.val != spacedDir {
+		t.Fatalf("config-dir flag trimmed spaces: got %q want %q (err=%v)", dirFlag.val, spacedDir, err)
+	}
+	if hints := scanPreParseHints(probeRoot, []string{"--config-dir", spacedDir, "model", "get"}); hints.configDir != spacedDir {
+		t.Fatalf("scanPreParseHints trimmed --config-dir: got %q want %q", hints.configDir, spacedDir)
+	}
+	spacedPaths := desktop.ResolveDir(spacedDir)
+	if err := os.MkdirAll(spacedPaths.Root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := desktop.Ensure(spacedPaths); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteModelID(filepath.Join(spacedPaths.Root, "cli.json"), "spaced-model"); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--config-dir", spacedDir, "model", "get"}); err != nil {
+		t.Fatalf("--config-dir with spaces failed: %v (stderr=%q)", err, errOut.String())
+	}
+	if strings.TrimSpace(out.String()) != "spaced-model" {
+		t.Fatalf("--config-dir with spaces got %q, want spaced-model", out.String())
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) {
+	return 0, errors.New("broken pipe")
+}
+
+func TestModelClearAndPostWriteOutcomeAndLocaleFallback(t *testing.T) {
+	// 1. OS locale fallback when env vars are unset.
+	prevDetector := osLocaleDetector
+	t.Cleanup(func() { osLocaleDetector = prevDetector })
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LC_MESSAGES", "")
+	t.Setenv("LANG", "")
+	t.Setenv("AKPROXY_LANG", "")
+
+	osLocaleDetector = func() string { return "en-US" }
+	if got := detectSystemLang(); got != LangEN {
+		t.Fatalf("osLocaleDetector en-US = %q, want en", got)
+	}
+	osLocaleDetector = func() string { return "zh-CN" }
+	if got := detectSystemLang(); got != LangZH {
+		t.Fatalf("osLocaleDetector zh-CN = %q, want zh-CN", got)
+	}
+	osLocaleDetector = func() string { return "ja-JP" }
+	if got := detectSystemLang(); got != LangZH {
+		t.Fatalf("osLocaleDetector ja-JP = %q, want zh-CN fallback", got)
+	}
+
+	// 2. ClearModelID refuses to delete a directory named cli.json.
+	dirRoot := t.TempDir()
+	dirCliJSON := filepath.Join(dirRoot, "cli.json")
+	if err := os.Mkdir(dirCliJSON, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ClearModelID(dirCliJSON); err == nil {
+		t.Fatal("ClearModelID should fail on directory cli.json")
+	}
+	if info, statErr := os.Stat(dirCliJSON); statErr != nil || !info.IsDir() {
+		t.Fatalf("ClearModelID removed or altered directory cli.json: err=%v", statErr)
+	}
+
+	// 3. Post-mutation stdout write error reports OutcomeApplied (NOT OutcomeUnchanged).
+	paths := setupIsolatedProfile(t, 8317, []string{"sk-outcome-111111"}, nil)
+	var errOut bytes.Buffer
+	err := Execute(failingWriter{}, &errOut, []string{"--json", "--lang", "en", "model", "set", "m-applied", "--force"}, WithPaths(paths))
+	if err == nil {
+		t.Fatal("expected stdout write error")
+	}
+	var env errorEnvelope
+	if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Outcome != OutcomeApplied {
+		t.Fatalf("post-write model set stdout error expected outcome=applied, got %+v raw=%q", env, errOut.String())
+	}
+
+	errOut.Reset()
+	err = Execute(failingWriter{}, &errOut, []string{"--json", "--lang", "en", "model", "clear"}, WithPaths(paths))
+	if err == nil {
+		t.Fatal("expected stdout write error on model clear")
+	}
+	env = errorEnvelope{}
+	if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Outcome != OutcomeApplied {
+		t.Fatalf("post-delete model clear stdout error expected outcome=applied, got %+v raw=%q", env, errOut.String())
+	}
+
+	// 4. redactUsageLabel preserves non-email OAuth labels containing "…" while redacting emails & key-plans.
+	if got := redactUsageLabel("codex", "工作区…上海", true, false); got != "工作区…上海" {
+		t.Fatalf("non-email OAuth label with ellipsis was redacted: %q", got)
+	}
+	if got := redactUsageLabel("codex", "alice@example.com", true, false); got != "••••@••••" {
+		t.Fatalf("email should be redacted: %q", got)
+	}
+	if got := redactUsageLabel("opencode-go", "sk-ab…9f2a", true, false); got != "••••••••" {
+		t.Fatalf("opencode-go key mask should be redacted: %q", got)
+	}
+	if got := redactUsageLabel("commandcode", "sk-cd…1234", true, false); got != "••••••••" {
+		t.Fatalf("commandcode key mask should be redacted: %q", got)
 	}
 }

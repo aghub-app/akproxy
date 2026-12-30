@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -18,12 +19,16 @@ func isLauncher(name string) bool {
 type launcherSplitResult struct {
 	matched        bool
 	launcher       string
+	hasFirstPos    bool
+	firstPos       string
 	leadingFlags   []string
 	trailingArgs   []string
 	sawHelp        bool
 	sawVersion     bool
 	unknownFlag    string
 	missingValFlag string
+	invalidFlag    string
+	invalidVal     string
 }
 
 // lookupRootFlag derives flag existence and value arity directly from
@@ -45,6 +50,36 @@ func lookupRootShorthand(root *cobra.Command, short string) (exists bool, takesV
 	}
 	if f := root.Flags().ShorthandLookup(short); f != nil {
 		return true, f.NoOptDefVal == ""
+	}
+	return false, false
+}
+
+func lookupAnyCommandFlag(cmd *cobra.Command, name string) (exists bool, takesValue bool) {
+	if f := cmd.Flags().Lookup(name); f != nil {
+		return true, f.NoOptDefVal == ""
+	}
+	if f := cmd.PersistentFlags().Lookup(name); f != nil {
+		return true, f.NoOptDefVal == ""
+	}
+	for _, sub := range cmd.Commands() {
+		if ok, tv := lookupAnyCommandFlag(sub, name); ok {
+			return true, tv
+		}
+	}
+	return false, false
+}
+
+func lookupAnyCommandShorthand(cmd *cobra.Command, short string) (exists bool, takesValue bool) {
+	if f := cmd.Flags().ShorthandLookup(short); f != nil {
+		return true, f.NoOptDefVal == ""
+	}
+	if f := cmd.PersistentFlags().ShorthandLookup(short); f != nil {
+		return true, f.NoOptDefVal == ""
+	}
+	for _, sub := range cmd.Commands() {
+		if ok, tv := lookupAnyCommandShorthand(sub, short); ok {
+			return true, tv
+		}
 	}
 	return false, false
 }
@@ -71,9 +106,29 @@ func splitLauncherArgs(root *cobra.Command, args []string) launcherSplitResult {
 			}
 			switch name {
 			case "help":
-				res.sawHelp = !hasEq || !isExplicitFalse(val)
+				if hasEq {
+					b, err := strconv.ParseBool(val)
+					if err != nil {
+						res.invalidFlag = "--help"
+						res.invalidVal = val
+						return res
+					}
+					res.sawHelp = b
+				} else {
+					res.sawHelp = true
+				}
 			case "version":
-				res.sawVersion = !hasEq || !isExplicitFalse(val)
+				if hasEq {
+					b, err := strconv.ParseBool(val)
+					if err != nil {
+						res.invalidFlag = "--version"
+						res.invalidVal = val
+						return res
+					}
+					res.sawVersion = b
+				} else {
+					res.sawVersion = true
+				}
 			default:
 				res.leadingFlags = append(res.leadingFlags, tok)
 			}
@@ -105,13 +160,27 @@ func splitLauncherArgs(root *cobra.Command, args []string) launcherSplitResult {
 				switch ch {
 				case "h":
 					if pos+1 < len(cluster) && cluster[pos+1] == '=' {
-						res.sawHelp = !isExplicitFalse(cluster[pos+2:])
+						rawVal := cluster[pos+2:]
+						b, err := strconv.ParseBool(rawVal)
+						if err != nil {
+							res.invalidFlag = "-h"
+							res.invalidVal = rawVal
+							return res
+						}
+						res.sawHelp = b
 					} else {
 						res.sawHelp = true
 					}
 				case "v":
 					if pos+1 < len(cluster) && cluster[pos+1] == '=' {
-						res.sawVersion = !isExplicitFalse(cluster[pos+2:])
+						rawVal := cluster[pos+2:]
+						b, err := strconv.ParseBool(rawVal)
+						if err != nil {
+							res.invalidFlag = "-v"
+							res.invalidVal = rawVal
+							return res
+						}
+						res.sawVersion = b
 					} else {
 						res.sawVersion = true
 					}
@@ -148,16 +217,48 @@ func splitLauncherArgs(root *cobra.Command, args []string) launcherSplitResult {
 			}
 			continue
 		}
-		// First non-flag positional token (including bare "-").
+		// First non-flag positional token (including bare "-" or "").
 		break
 	}
 
-	if i < len(args) && isLauncher(args[i]) {
-		res.matched = true
-		res.launcher = args[i]
-		res.trailingArgs = append([]string(nil), args[i+1:]...)
+	if i < len(args) {
+		res.hasFirstPos = true
+		res.firstPos = args[i]
+		if isLauncher(args[i]) {
+			res.matched = true
+			res.launcher = args[i]
+			res.trailingArgs = append([]string(nil), args[i+1:]...)
+		}
 	}
 	return res
+}
+
+// findUnconsumedTestFlag detects Go -test.* / --test.* flags on non-launcher
+// invocations before "--" so Cobra/pflag's testing-flag quirk can never silently
+// ignore unknown -test.* tokens.
+func findUnconsumedTestFlag(root *cobra.Command, args []string) string {
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if tok == "--" {
+			return ""
+		}
+		if strings.HasPrefix(tok, "-test.") || strings.HasPrefix(tok, "--test.") {
+			return tok
+		}
+		if strings.HasPrefix(tok, "--") && len(tok) > 2 {
+			name, _, hasEq := strings.Cut(tok[2:], "=")
+			if exists, takesVal := lookupAnyCommandFlag(root, name); exists && takesVal && !hasEq {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(tok, "-") && len(tok) == 2 {
+			if exists, takesVal := lookupAnyCommandShorthand(root, tok[1:]); exists && takesVal {
+				i++
+			}
+		}
+	}
+	return ""
 }
 
 type preParseHints struct {
@@ -204,33 +305,26 @@ func scanPreParseHints(root *cobra.Command, args []string) preParseHints {
 			}
 			switch name {
 			case "json":
-				if !hasEq || strings.EqualFold(val, "true") || val == "1" {
+				if !hasEq {
 					h.jsonOut = true
-				} else if strings.EqualFold(val, "false") || val == "0" {
-					h.jsonOut = false
+				} else if b, err := strconv.ParseBool(val); err == nil {
+					h.jsonOut = b
 				}
 			case "verbose":
-				if !hasEq || strings.EqualFold(val, "true") || val == "1" {
+				if !hasEq {
 					h.verbose = true
-				} else if strings.EqualFold(val, "false") || val == "0" {
-					h.verbose = false
+				} else if b, err := strconv.ParseBool(val); err == nil {
+					h.verbose = b
 				}
 			case "lang":
 				h.langVal = val
 				h.langSet = true
 			case "config-dir":
-				h.configDir = strings.TrimSpace(val)
+				if strings.TrimSpace(val) != "" {
+					h.configDir = val
+				}
 			}
 		}
 	}
 	return h
-}
-
-func isExplicitFalse(raw string) bool {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "false", "0", "f":
-		return true
-	default:
-		return false
-	}
 }

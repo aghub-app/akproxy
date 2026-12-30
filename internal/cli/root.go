@@ -2,16 +2,20 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"akproxy/internal/desktop"
 	"github.com/spf13/cobra"
@@ -20,7 +24,8 @@ import (
 // Version is the release injected at build time. Dev builds stay "dev".
 var Version = "dev"
 
-var fetchModels = desktop.FetchModels
+// fetchModels may be set by tests to override live HTTP /v1/models fetching.
+var fetchModels func(address, apiKey string) ([]string, error)
 
 // Option customizes Execute behavior (used primarily in tests).
 type Option func(*execConfig)
@@ -29,6 +34,7 @@ type execConfig struct {
 	hasPaths   bool
 	paths      desktop.Paths
 	isTerminal func() bool
+	ctx        context.Context
 }
 
 // WithPaths injects explicit desktop.Paths instead of calling desktop.Resolve().
@@ -44,6 +50,13 @@ func WithPaths(paths desktop.Paths) Option {
 func WithIsTerminal(fn func() bool) Option {
 	return func(cfg *execConfig) {
 		cfg.isTerminal = fn
+	}
+}
+
+// WithContext sets the parent context for cancellation/interrupt testing.
+func WithContext(ctx context.Context) Option {
+	return func(cfg *execConfig) {
+		cfg.ctx = ctx
 	}
 }
 
@@ -72,11 +85,7 @@ func (c *cliContext) isTerminal() bool {
 	if c.cfg.isTerminal != nil {
 		return c.cfg.isTerminal()
 	}
-	info, err := os.Stdin.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
+	return isTerminalFile(os.Stdin)
 }
 
 func (c *cliContext) noColor() bool {
@@ -104,8 +113,8 @@ func (c *cliContext) paths() (desktop.Paths, error) {
 		return c.resolvedPaths, nil
 	}
 	if c.flagChanged("config-dir") {
-		dir := strings.TrimSpace(c.flags.configDir.val)
-		if dir == "" {
+		dir := c.flags.configDir.val
+		if strings.TrimSpace(dir) == "" {
 			return desktop.Paths{}, usageError("empty_flag", map[string]string{"flag": "--config-dir"}, nil)
 		}
 		c.resolvedPaths = desktop.ResolveDir(dir)
@@ -118,7 +127,7 @@ func (c *cliContext) paths() (desktop.Paths, error) {
 		c.pathsResolved = true
 		return c.resolvedPaths, nil
 	}
-	if envDir := strings.TrimSpace(os.Getenv("AKPROXY_CONFIG_DIR")); envDir != "" {
+	if envDir := os.Getenv("AKPROXY_CONFIG_DIR"); strings.TrimSpace(envDir) != "" {
 		c.resolvedPaths = desktop.ResolveDir(envDir)
 		c.customConfigDir = true
 		c.pathsResolved = true
@@ -134,22 +143,21 @@ func (c *cliContext) paths() (desktop.Paths, error) {
 }
 
 // configRootWithoutUserConfigDir returns a config root ONLY when already known
-// or explicitly configured, guaranteeing fast-path commands never invoke
-// os.UserConfigDir().
+// or explicitly configured, without calling os.UserConfigDir().
 func (c *cliContext) configRootWithoutUserConfigDir(hintDir string) string {
 	if c.pathsResolved {
 		return c.resolvedPaths.Root
 	}
-	if c.flagChanged("config-dir") && c.flags.configDir.val != "" {
+	if c.flagChanged("config-dir") && strings.TrimSpace(c.flags.configDir.val) != "" {
 		return desktop.ResolveDir(c.flags.configDir.val).Root
 	}
-	if hintDir != "" {
+	if strings.TrimSpace(hintDir) != "" {
 		return desktop.ResolveDir(hintDir).Root
 	}
 	if c.cfg.hasPaths {
 		return c.cfg.paths.Root
 	}
-	if envDir := strings.TrimSpace(os.Getenv("AKPROXY_CONFIG_DIR")); envDir != "" {
+	if envDir := os.Getenv("AKPROXY_CONFIG_DIR"); strings.TrimSpace(envDir) != "" {
 		return desktop.ResolveDir(envDir).Root
 	}
 	return ""
@@ -165,10 +173,13 @@ func (c *cliContext) lang(fastPath bool, hintLang string, hintLangSet bool, hint
 		flagVal = hintLang
 		flagSet = true
 	}
-	root := c.configRootWithoutUserConfigDir(hintConfigDir)
-	if !fastPath && root == "" {
-		if p, err := c.paths(); err == nil {
-			root = p.Root
+	root := ""
+	if !fastPath {
+		root = c.configRootWithoutUserConfigDir(hintConfigDir)
+		if root == "" {
+			if p, err := c.paths(); err == nil {
+				root = p.Root
+			}
 		}
 	}
 	return resolveLang(flagVal, flagSet, root)
@@ -232,14 +243,14 @@ func Execute(stdout, stderr io.Writer, args []string, opts ...Option) error {
 		stdout: stdout,
 		stderr: stderr,
 		flags: &rootFlags{
-			configDir: nonEmptyFlagValue{name: "--config-dir", kind: "path"},
+			configDir: nonEmptyFlagValue{name: "--config-dir", kind: "path", preserveSpace: true},
 			clientKey: nonEmptyFlagValue{name: "--client-key", kind: "ref"},
 		},
 		cfg: cfg,
 	}
 
 	// Build root once with default locale to expose FlagSets for pre-parse
-	// inspection without invoking os.UserConfigDir().
+	// inspection without invoking os.UserConfigDir() or reading app.json.
 	root := newRoot(ctx, LangZH)
 	hints := scanPreParseHints(root, args)
 	initialLang := ctx.lang(true, hints.langVal, hints.langSet, hints.configDir)
@@ -248,13 +259,20 @@ func Execute(stdout, stderr io.Writer, args []string, opts ...Option) error {
 	}
 	ctx.root = root
 
-	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	baseCtx := cfg.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	sigCtx, stop := signal.NotifyContext(baseCtx, os.Interrupt)
 	defer stop()
 
 	err := executeWithRoot(sigCtx, ctx, root, args)
 	if err != nil {
 		if sigCtx.Err() != nil && !isExecExitError(err) {
-			err = interruptedError(err)
+			var ce *CLIError
+			if !(errors.As(err, &ce) && ce != nil && ce.Outcome != "" && ce.Outcome != OutcomeUnchanged) {
+				err = interruptedError(err)
+			}
 		}
 		jsonOut := ctx.flags.jsonOut || hints.jsonOut
 		verbose := ctx.flags.verbose || hints.verbose
@@ -266,13 +284,28 @@ func Execute(stdout, stderr io.Writer, args []string, opts ...Option) error {
 
 func executeWithRoot(sigCtx context.Context, ctx *cliContext, root *cobra.Command, args []string) error {
 	split := splitLauncherArgs(root, args)
+	if split.invalidFlag != "" {
+		return usageError("", map[string]string{
+			"flag":  split.invalidFlag,
+			"value": redactSecrets(split.invalidVal),
+		}, nil)
+	}
 	if split.missingValFlag != "" {
 		return usageError("missing_flag_value", map[string]string{"flag": split.missingValFlag}, nil)
 	}
 	if split.unknownFlag != "" {
 		return usageError("unknown_flag", map[string]string{"flag": split.unknownFlag}, nil)
 	}
+	if split.hasFirstPos && (split.firstPos == "" || split.firstPos == "-") {
+		return usageError("unknown_command", map[string]string{"command": split.firstPos}, nil)
+	}
 	if split.matched {
+		if err := root.PersistentFlags().Parse(split.leadingFlags); err != nil {
+			return flagErrorToCLI(err)
+		}
+		if root.PersistentFlags().Changed("json") {
+			return usageError("launcher_json", map[string]string{"agent": split.launcher}, nil)
+		}
 		if split.sawHelp {
 			if sub, _, findErr := root.Find([]string{split.launcher}); findErr == nil && sub != nil {
 				return sub.Help()
@@ -283,13 +316,11 @@ func executeWithRoot(sigCtx context.Context, ctx *cliContext, root *cobra.Comman
 			_, err := fmt.Fprintf(ctx.stdout, "%s\n", effectiveVersion())
 			return err
 		}
-		if err := root.PersistentFlags().Parse(split.leadingFlags); err != nil {
-			return flagErrorToCLI(err)
-		}
-		if root.PersistentFlags().Changed("json") {
-			return usageError("launcher_json", map[string]string{"agent": split.launcher}, nil)
-		}
-		return runProvider(ctx, split.launcher, split.trailingArgs)
+		return runProvider(sigCtx, ctx, split.launcher, split.trailingArgs)
+	}
+
+	if badTestFlag := findUnconsumedTestFlag(root, args); badTestFlag != "" {
+		return usageError("unknown_flag", map[string]string{"flag": badTestFlag}, nil)
 	}
 
 	root.SetArgs(args)
@@ -331,32 +362,62 @@ func newRoot(ctx *cliContext, lang Lang) *cobra.Command {
 	root.AddCommand(
 		modelCommand(ctx, lang),
 		usageCommand(ctx, lang),
-		providerCommand(ctx, lang, "claude"),
-		providerCommand(ctx, lang, "codex"),
-		providerCommand(ctx, lang, "opencode"),
-		providerCommand(ctx, lang, "pi"),
+		providerCommand(lang, "claude"),
+		providerCommand(lang, "codex"),
+		providerCommand(lang, "opencode"),
+		providerCommand(lang, "pi"),
 	)
 
 	// Initialize -h/--help and -v/--version so the pre-splitter derives them
 	// directly from root.Flags() as a single source of truth.
 	root.InitDefaultHelpFlag()
 	root.InitDefaultVersionFlag()
-	root.InitDefaultHelpCmd()
+	root.SetHelpCommand(helpCommand(root, lang))
 	return root
 }
 
-func providerCommand(ctx *cliContext, lang Lang, name string) *cobra.Command {
+func helpCommand(root *cobra.Command, lang Lang) *cobra.Command {
 	return &cobra.Command{
-		Use:                name + tr(lang, " [参数...]", " [args...]"),
-		Short:              tr(lang, "用本机代理启动 "+name, "Launch "+name+" through the local proxy"),
-		DisableFlagParsing: true,
+		Use:   tr(lang, "help [命令]", "help [command]"),
+		Short: tr(lang, "查看任意命令的帮助信息", "Help about any command"),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return runProvider(ctx, name, args)
+			if len(args) == 0 {
+				return root.Help()
+			}
+			cmd, extra, err := root.Find(args)
+			if err != nil || cmd == nil || len(extra) > 0 {
+				topic := strings.Join(args, " ")
+				if len(extra) > 0 {
+					topic = extra[0]
+				}
+				return usageError("unknown_command", map[string]string{"command": topic}, err)
+			}
+			return cmd.Help()
 		},
 	}
 }
 
-func runProvider(ctx *cliContext, name string, args []string) error {
+func providerCommand(lang Lang, name string) *cobra.Command {
+	return &cobra.Command{
+		Use:                name + tr(lang, " [参数...]", " [args...]"),
+		Short:              tr(lang, "用本机代理启动 "+name, "Launch "+name+" through the local proxy"),
+		DisableFlagParsing: true,
+		// Launchers are always dispatched via splitLauncherArgs -> runProvider.
+		// Refusing direct Cobra invocation prevents Cobra's stripFlags from
+		// bypassing leading-flag validation.
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return usageError("unknown_command", map[string]string{"command": name}, nil)
+		},
+	}
+}
+
+func runProvider(reqCtx context.Context, ctx *cliContext, name string, args []string) error {
+	if reqCtx == nil {
+		reqCtx = context.Background()
+	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
+	}
 	paths, err := ctx.requireApp()
 	if err != nil {
 		return err
@@ -365,9 +426,12 @@ func runProvider(ctx *cliContext, name string, args []string) error {
 	if err != nil {
 		return err
 	}
-	models, err := fetchModels(base, key)
+	models, err := fetchModelsWithContext(reqCtx, base, key)
 	if err != nil {
 		return wrapWithOutcome(err, OutcomeUnchanged)
+	}
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
 	}
 	if len(models) == 0 {
 		return newCLIError(ErrCodeCLINoModels, OutcomeUnchanged, 1, "", nil, nil)
@@ -377,11 +441,110 @@ func runProvider(ctx *cliContext, name string, args []string) error {
 		return wrapWithOutcome(err, OutcomeUnchanged)
 	}
 	model := defaultModelFor(name, saved, models)
+	if reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
+	}
 	launch, err := BuildLaunch(name, base, key, model, models, args)
 	if err != nil {
 		return wrapWithOutcome(err, OutcomeUnchanged)
 	}
-	return start(launch)
+	if reqCtx.Err() != nil {
+		if launch.Dir != "" {
+			_ = os.RemoveAll(launch.Dir)
+		}
+		return interruptedError(reqCtx.Err())
+	}
+	return startWithContext(reqCtx, launch)
+}
+
+func fetchModelsWithContext(ctx context.Context, address, apiKey string) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil, interruptedError(ctx.Err())
+	}
+	if fetchModels != nil {
+		type res struct {
+			models []string
+			err    error
+		}
+		ch := make(chan res, 1)
+		go func() {
+			m, err := fetchModels(address, apiKey)
+			ch <- res{models: m, err: err}
+		}()
+		select {
+		case <-ctx.Done():
+			return nil, interruptedError(ctx.Err())
+		case r := <-ch:
+			if ctx.Err() != nil {
+				return nil, interruptedError(ctx.Err())
+			}
+			return r.models, r.err
+		}
+	}
+	return fetchModelsHTTP(ctx, address, apiKey)
+}
+
+func fetchModelsHTTP(ctx context.Context, address, apiKey string) ([]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address+"/v1/models", nil)
+	if err != nil {
+		return nil, desktop.NewAppError(desktop.ErrCodeInvalidListenHost, "", desktop.FixOpenSettingsService, nil)
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			return nil, interruptedError(err)
+		}
+		return nil, desktop.WrapAppError(desktop.ErrCodeModelsReadFailed, "", "", map[string]string{"reason": "connect"}, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		status := strconv.Itoa(response.StatusCode)
+		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+			return nil, desktop.NewAppError(desktop.ErrCodeAuthInvalid, "", "", map[string]string{"status": status})
+		}
+		return nil, desktop.NewAppError(desktop.ErrCodeModelsReadFailed, "", "", map[string]string{"status": status})
+	}
+	const maxBody = 4 << 20
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxBody+1))
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			return nil, interruptedError(err)
+		}
+		return nil, desktop.NewAppError(desktop.ErrCodeModelsReadFailed, "", "", map[string]string{"reason": "size"})
+	}
+	if len(body) > maxBody {
+		return nil, desktop.NewAppError(desktop.ErrCodeModelsReadFailed, "", "", map[string]string{"reason": "size"})
+	}
+	var payload struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Data == nil {
+		return nil, desktop.NewAppError(desktop.ErrCodeModelsReadFailed, "", "", map[string]string{"reason": "format"})
+	}
+	models := make([]string, 0, len(payload.Data))
+	for _, model := range payload.Data {
+		if strings.TrimSpace(model.ID) != "" {
+			models = append(models, model.ID)
+		}
+	}
+	slices.Sort(models)
+	return slices.Compact(models), nil
 }
 
 // --- Custom flag values (satisfy pflag.Value implicitly without importing pflag) ---
@@ -399,7 +562,7 @@ func (p *portFlagValue) Set(raw string) error {
 	trimmed := strings.TrimSpace(raw)
 	n, err := strconv.Atoi(trimmed)
 	if err != nil || n < 1 || n > 65535 {
-		return fmt.Errorf("port must be 1-65535, got %q", raw)
+		return errors.New("port must be 1-65535")
 	}
 	*p = portFlagValue(n)
 	return nil
@@ -416,7 +579,7 @@ func (l *langFlagValue) String() string { return l.val }
 func (l *langFlagValue) Set(raw string) error {
 	norm, ok := normalizeLangChoice(raw)
 	if !ok {
-		return fmt.Errorf("unsupported language %q", raw)
+		return errors.New("unsupported language")
 	}
 	l.val = norm
 	return nil
@@ -425,9 +588,10 @@ func (l *langFlagValue) Set(raw string) error {
 func (l *langFlagValue) Type() string { return "lang" }
 
 type nonEmptyFlagValue struct {
-	name string
-	kind string
-	val  string
+	name          string
+	kind          string
+	preserveSpace bool
+	val           string
 }
 
 func (f *nonEmptyFlagValue) String() string { return f.val }
@@ -435,9 +599,13 @@ func (f *nonEmptyFlagValue) String() string { return f.val }
 func (f *nonEmptyFlagValue) Set(raw string) error {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return fmt.Errorf("%s cannot be empty", f.name)
+		return errors.New("flag value cannot be empty")
 	}
-	f.val = trimmed
+	if f.preserveSpace {
+		f.val = raw
+	} else {
+		f.val = trimmed
+	}
 	return nil
 }
 
@@ -455,7 +623,7 @@ var (
 	reUnknownShortFlag = regexp.MustCompile(`unknown shorthand flag:\s*'([^']+)'`)
 	reMissingLongArg   = regexp.MustCompile(`flag needs an argument:\s*(--\S+)`)
 	reMissingShortArg  = regexp.MustCompile(`flag needs an argument:\s*'([^']+)'`)
-	reInvalidArgFlag   = regexp.MustCompile(`invalid argument "([^"]*)" for "([^"]+)" flag`)
+	reInvalidArgFlag   = regexp.MustCompile(`invalid argument "((?:\\.|[^"\\])*)" for "([^"]+)" flag`)
 	reUnknownCommand   = regexp.MustCompile(`unknown command "([^"]+)"`)
 )
 
@@ -469,33 +637,37 @@ func flagErrorToCLI(err error) *CLIError {
 	}
 	msg := err.Error()
 	if m := reUnknownLongFlag.FindStringSubmatch(msg); len(m) == 2 {
-		return usageError("unknown_flag", map[string]string{"flag": m[1]}, err)
+		return usageError("unknown_flag", map[string]string{"flag": m[1]}, nil)
 	}
 	if m := reUnknownShortFlag.FindStringSubmatch(msg); len(m) == 2 {
-		return usageError("unknown_flag", map[string]string{"flag": "-" + m[1]}, err)
+		return usageError("unknown_flag", map[string]string{"flag": "-" + m[1]}, nil)
 	}
 	if m := reMissingLongArg.FindStringSubmatch(msg); len(m) == 2 {
-		return usageError("missing_flag_value", map[string]string{"flag": m[1]}, err)
+		return usageError("missing_flag_value", map[string]string{"flag": m[1]}, nil)
 	}
 	if m := reMissingShortArg.FindStringSubmatch(msg); len(m) == 2 {
-		return usageError("missing_flag_value", map[string]string{"flag": "-" + m[1]}, err)
+		return usageError("missing_flag_value", map[string]string{"flag": "-" + m[1]}, nil)
 	}
 	if m := reInvalidArgFlag.FindStringSubmatch(msg); len(m) == 3 {
-		val, flag := m[1], m[2]
+		rawVal, flag := m[1], m[2]
+		if unq, err := strconv.Unquote(`"` + rawVal + `"`); err == nil {
+			rawVal = unq
+		}
+		val := redactSecrets(rawVal)
 		switch {
 		case strings.Contains(flag, "--port"):
-			return usageError("invalid_port", map[string]string{"value": val}, err)
+			return usageError("invalid_port", map[string]string{"value": val}, nil)
 		case strings.Contains(flag, "--lang"):
-			return usageError("invalid_lang", map[string]string{"value": val}, err)
-		case strings.Contains(flag, "--config-dir") && strings.TrimSpace(val) == "":
-			return usageError("empty_flag", map[string]string{"flag": "--config-dir"}, err)
-		case strings.Contains(flag, "--client-key") && strings.TrimSpace(val) == "":
-			return usageError("empty_flag", map[string]string{"flag": "--client-key"}, err)
+			return usageError("invalid_lang", map[string]string{"value": val}, nil)
+		case strings.Contains(flag, "--config-dir") && strings.TrimSpace(rawVal) == "":
+			return usageError("empty_flag", map[string]string{"flag": "--config-dir"}, nil)
+		case strings.Contains(flag, "--client-key") && strings.TrimSpace(rawVal) == "":
+			return usageError("empty_flag", map[string]string{"flag": "--client-key"}, nil)
 		default:
-			return usageError("", map[string]string{"flag": flag, "value": val}, err)
+			return usageError("", map[string]string{"flag": flag, "value": val}, nil)
 		}
 	}
-	return usageError("", nil, err)
+	return usageError("", nil, nil)
 }
 
 func translateCobraError(err error) error {

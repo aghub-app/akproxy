@@ -68,13 +68,12 @@ func WriteModelID(path, id string) error {
 	return nil
 }
 
-// ClearModelID removes cli.json if present (idempotent, zero writes when absent).
+// ClearModelID removes cli.json if it is a regular readable file (idempotent,
+// zero writes when absent). Directories, non-regular entries, and unreadable
+// files are never deleted.
 func ClearModelID(path string) (existed bool, previous string, err error) {
-	prev, readErr := ReadModelID(path)
-	if readErr == nil {
-		previous = prev
-	}
-	if _, statErr := os.Stat(path); statErr != nil {
+	info, statErr := os.Lstat(path)
+	if statErr != nil {
 		if errors.Is(statErr, os.ErrNotExist) {
 			return false, "", nil
 		}
@@ -82,6 +81,19 @@ func ClearModelID(path string) (existed bool, previous string, err error) {
 			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", map[string]string{"resource": "model"}, statErr),
 			OutcomeUnchanged,
 		)
+	}
+	if !info.Mode().IsRegular() {
+		return false, "", wrapWithOutcome(
+			desktop.NewAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{"resource": "model"}),
+			OutcomeUnchanged,
+		)
+	}
+	prev, readErr := ReadModelID(path)
+	if readErr != nil && !errors.Is(readErr, errNoModel) {
+		return false, "", readErr
+	}
+	if readErr == nil {
+		previous = prev
 	}
 	if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 		return false, "", wrapWithOutcome(
@@ -100,6 +112,10 @@ func writeFileAtomic(path string, data []byte) error {
 	tmp := f.Name()
 	defer os.Remove(tmp)
 	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
 		_ = f.Close()
 		return err
 	}

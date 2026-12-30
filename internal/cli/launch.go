@@ -374,9 +374,14 @@ func inheritPiUserDir(userDir, tempDir string, settings map[string]any) string {
 	if err != nil {
 		return ""
 	}
+	settingsFile := "settings.json"
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == "models.json" || name == "settings.json" {
+		if strings.EqualFold(name, "models.json") {
+			continue
+		}
+		if strings.EqualFold(name, "settings.json") {
+			settingsFile = name
 			continue
 		}
 		src := filepath.Join(userDir, name)
@@ -407,7 +412,7 @@ func inheritPiUserDir(userDir, tempDir string, settings map[string]any) string {
 		}
 		_ = copyPiFile(src, dst)
 	}
-	body, err := os.ReadFile(filepath.Join(userDir, "settings.json"))
+	body, err := os.ReadFile(filepath.Join(userDir, settingsFile))
 	if err != nil {
 		return externalSessionDir
 	}

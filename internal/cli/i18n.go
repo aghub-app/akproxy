@@ -51,6 +51,8 @@ func parseLocaleTag(raw string) (Lang, bool) {
 	return "", false
 }
 
+var osLocaleDetector = detectOSLocale
+
 func detectSystemLang() Lang {
 	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		raw := strings.TrimSpace(os.Getenv(key))
@@ -61,6 +63,11 @@ func detectSystemLang() Lang {
 			return lang
 		}
 		return LangZH
+	}
+	if osLoc := strings.TrimSpace(osLocaleDetector()); osLoc != "" {
+		if lang, ok := parseLocaleTag(osLoc); ok {
+			return lang
+		}
 	}
 	return LangZH
 }
@@ -97,7 +104,7 @@ func resolveLang(flagVal string, flagSet bool, configRoot string) Lang {
 		}
 	}
 	if strings.TrimSpace(configRoot) != "" {
-		if _, err := os.Stat(filepath.Join(configRoot, "app.json")); err == nil {
+		if info, err := os.Stat(filepath.Join(configRoot, "app.json")); err == nil && info.Mode().IsRegular() {
 			prefs := desktop.ReadAppPrefs(configRoot)
 			switch prefs.Language {
 			case "zh-CN":
@@ -123,7 +130,7 @@ func paramSafe(params map[string]string, key string) string {
 	if len(params) == 0 {
 		return ""
 	}
-	return termsafe.Line(params[key])
+	return redactSecrets(termsafe.Line(params[key]))
 }
 
 func tr(lang Lang, zh, en string) string {
@@ -553,7 +560,7 @@ func formatErrorMessage(appErr *desktop.AppError, lang Lang) string {
 
 	default:
 		// Never leak raw Chinese desktop.AppError.Message under --lang en.
-		raw := termsafe.Line(appErr.Message)
+		raw := redactSecrets(termsafe.Line(appErr.Message))
 		if lang == LangEN {
 			if raw != "" && !containsHan(raw) {
 				return raw
@@ -610,7 +617,15 @@ func formatUsageErrorMessage(p map[string]string, lang Lang) string {
 		}
 		return tr(lang, "透传启动器不支持 --json 参数", "Flag --json cannot be used with pass-through launchers")
 	case "invalid_port":
-		if val := paramSafe(p, "value"); val != "" {
+		env := paramSafe(p, "env")
+		val := paramSafe(p, "value")
+		if env != "" {
+			if val != "" {
+				return tr(lang, fmt.Sprintf("%s 端口无效: %s（需为 1 到 65535 之间的整数）", env, val), fmt.Sprintf("Invalid port in %s: %s (must be an integer between 1 and 65535)", env, val))
+			}
+			return tr(lang, fmt.Sprintf("%s 需填写 1 到 65535 之间的端口", env), fmt.Sprintf("%s must be a port between 1 and 65535", env))
+		}
+		if val != "" {
 			return tr(lang, fmt.Sprintf("端口无效: %s（需为 1 到 65535 之间的整数）", val), fmt.Sprintf("Invalid port %s (must be an integer between 1 and 65535)", val))
 		}
 		return tr(lang, "端口需为 1 到 65535 之间的整数", "Port must be an integer between 1 and 65535")
