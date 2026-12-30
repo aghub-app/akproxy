@@ -105,7 +105,7 @@ func cliBinDir(home string) string {
 }
 
 func cliPathLockPath(home string) string {
-	return filepath.Join(cliBinDir(home), ".akproxy-path.lock")
+	return filepath.Join(home, ".akproxy-cli-path.lock")
 }
 
 func cliCommandPathFor(home, appName string) string {
@@ -139,31 +139,20 @@ func installedCLIVersion(path string) string {
 }
 
 func syncCLIInstall(home, bundled string, enabled bool, version string) error {
-	binDir := cliBinDir(home)
-	lockRequired := enabled
-	if !lockRequired {
-		if info, err := os.Stat(binDir); err == nil && info.IsDir() {
-			lockRequired = true
+	unlockPath, err := acquireCLIPathLock(home)
+	if err != nil {
+		if enabled && version != "dev" && installedCLIVersion(cliCommandPath(home)) == version {
+			return ensureUserPath(home)
 		}
-	}
-	if enabled {
-		if err := os.MkdirAll(binDir, 0o755); err != nil {
-			return WrapAppError(ErrCodeCLIInstallFailed, "无法创建命令目录", "", map[string]string{"reason": "mkdir"}, err)
+		reason := "install"
+		msg := "无法安装 akproxy 命令"
+		if !enabled {
+			reason = "remove"
+			msg = "无法移除 akproxy 命令"
 		}
+		return WrapAppError(ErrCodeCLIInstallFailed, msg, "", map[string]string{"reason": reason}, err)
 	}
-	if lockRequired {
-		unlockPath, err := acquireCLIPathLock(home)
-		if err != nil {
-			reason := "install"
-			msg := "无法安装 akproxy 命令"
-			if !enabled {
-				reason = "remove"
-				msg = "无法移除 akproxy 命令"
-			}
-			return WrapAppError(ErrCodeCLIInstallFailed, msg, "", map[string]string{"reason": reason}, err)
-		}
-		defer unlockPath()
-	}
+	defer unlockPath()
 
 	if enabled {
 		dest := cliCommandPath(home)
@@ -202,7 +191,7 @@ func hasOtherInstalledCLI(home string) bool {
 			continue
 		}
 		expected := cliCommandPathFor(home, peer)
-		if strings.TrimSpace(string(body)) != expected {
+		if !pathEqual(strings.TrimSpace(string(body)), expected) {
 			continue
 		}
 		if info, err := os.Stat(expected); err == nil && !info.IsDir() {

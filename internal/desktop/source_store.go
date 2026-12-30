@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -89,7 +90,8 @@ func (r *Runtime) readSourcesLocked() (apiSourcesFile, error) {
 }
 
 // decodeConfigYAMLQuiet validates config.yaml via (*config.Config).UnmarshalYAML
-// directly without invoking config.ParseConfigBytes's logrus stderr warnings.
+// and the SDK's non-logging semantic validators without triggering ParseConfigBytes's
+// logrus stderr warnings.
 func decodeConfigYAMLQuiet(raw []byte) error {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var doc yaml.Node
@@ -99,13 +101,65 @@ func decodeConfigYAMLQuiet(raw []byte) error {
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return NewAppError(ErrCodeConfigRead, "配置无法读取", "", nil)
 	}
-	var extra yaml.Node
-	if err := dec.Decode(&extra); err != io.EOF {
-		return NewAppError(ErrCodeConfigRead, "配置无法读取", "", nil)
+	for {
+		var extra yaml.Node
+		err := dec.Decode(&extra)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+		}
 	}
 	var cfg config.Config
+	// Mirror SDK validateStartupConfig defaults required by CredentialInFlight.Validate().
+	cfg.CredentialInFlight.SnapshotInterval = "2s"
+	cfg.CredentialInFlight.StaleAfter = "10s"
+	cfg.CredentialInFlight.MaxPartBytes = 256 * 1024
+	cfg.CredentialInFlight.MaxPartCount = 64
+	cfg.CredentialInFlight.MaxRevisionBytes = 16 * 1024 * 1024
+	cfg.CredentialInFlight.MaxAggregateGroups = 100000
+	cfg.CredentialInFlight.MaxDetails = 10000
+	cfg.CredentialInFlight.MaxStringBytes = 256
+	cfg.CredentialInFlight.StagingRetention = "1m"
+
 	if err := doc.Content[0].Decode(&cfg); err != nil {
 		return WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+	}
+	for _, entry := range cfg.TrustedProxies {
+		if entry == "" || strings.TrimSpace(entry) != entry {
+			return NewAppError(ErrCodeConfigRead, "配置无法读取", "", nil)
+		}
+		if net.ParseIP(entry) == nil {
+			if _, _, err := net.ParseCIDR(entry); err != nil {
+				return WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+			}
+		}
+	}
+	cfg.CredentialConcurrency = cfg.CredentialConcurrency.WithDefaults()
+	if err := cfg.CredentialInFlight.Validate(); err != nil {
+		return WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+	}
+	if err := cfg.ValidateCredentialWeights(); err != nil {
+		return WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+	}
+	if err := cfg.Codex.LiveMediaRelay.Validate(); err != nil {
+		return WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+	}
+	if err := cfg.Antigravity.Validate(); err != nil {
+		return WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+	}
+	if err := cfg.Meta.Validate(); err != nil {
+		return WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+	}
+	cfg.KVStore.ThoughtSignatureTTL = strings.TrimSpace(cfg.KVStore.ThoughtSignatureTTL)
+	cfg.KVStore.SyncMode = strings.ToLower(strings.TrimSpace(cfg.KVStore.SyncMode))
+	cfg.KVStore.SyncInterval = strings.TrimSpace(cfg.KVStore.SyncInterval)
+	if err := cfg.KVStore.Validate(); err != nil {
+		return WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+	}
+	if secret := cfg.RemoteManagement.SecretKey; len(secret) > 72 && !strings.HasPrefix(secret, "$2") {
+		return NewAppError(ErrCodeConfigRead, "配置无法读取", "", nil)
 	}
 	return nil
 }

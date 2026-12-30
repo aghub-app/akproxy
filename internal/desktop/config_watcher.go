@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -46,13 +47,23 @@ func (r *Runtime) reloadLocked() (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := writeAtomic(r.effectivePath, data); err != nil {
+	if !upgraded {
+		return cfg, writeAtomic(r.effectivePath, data)
+	}
+	previous, err := os.ReadFile(r.sourcesPath())
+	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	if upgraded {
-		if err := r.saveSourcesLocked(file); err != nil {
-			return nil, err
+	prevCache := r.legacySources
+	if err := r.saveSourcesLocked(file); err != nil {
+		return nil, err
+	}
+	if err := writeAtomic(r.effectivePath, data); err != nil {
+		r.legacySources = prevCache
+		if previous == nil {
+			return nil, errors.Join(err, os.Remove(r.sourcesPath()))
 		}
+		return nil, errors.Join(err, writeAtomic(r.sourcesPath(), previous))
 	}
 	return cfg, nil
 }

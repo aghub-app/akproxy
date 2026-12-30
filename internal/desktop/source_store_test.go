@@ -478,12 +478,17 @@ openai-compatibility:
 		t.Fatalf("failed Start() on unrunnable config mutated v1 sources.json: %s", sourceBytes(t, r.sourcesPath()))
 	}
 
-	// 4. decodeConfigYAMLQuiet rejects empty, non-mapping, multi-doc, and unsupported config-version.
+	// 4. decodeConfigYAMLQuiet matches SDK multi-doc stream rules and semantic validation.
+	if err := decodeConfigYAMLQuiet([]byte("host: 127.0.0.1\nport: 8317\n---\nnotes: trailing-doc\n")); err != nil {
+		t.Fatalf("decodeConfigYAMLQuiet rejected valid multi-doc YAML: %v", err)
+	}
 	for name, bad := range map[string]string{
-		"empty":          "",
-		"list":           "- a\n- b\n",
-		"multi_doc":      "host: 127.0.0.1\n---\nhost: 127.0.0.1\n",
-		"unsupported_v":  "config-version: 99\nserver: {port: 8317}\n",
+		"empty":            "",
+		"list":             "- a\n- b\n",
+		"bad_trailing_doc": "host: 127.0.0.1\n---\n: bad\n",
+		"unsupported_v":    "config-version: 99\nserver: {port: 8317}\n",
+		"bad_trusted":      "host: 127.0.0.1\ntrusted-proxies:\n  - \"not-a-cidr\"\n",
+		"overlong_secret":  "host: 127.0.0.1\nremote-management:\n  secret-key: \"" + strings.Repeat("x", 73) + "\"\n",
 	} {
 		if err := decodeConfigYAMLQuiet([]byte(bad)); err == nil {
 			t.Errorf("decodeConfigYAMLQuiet(%s) succeeded, want error", name)

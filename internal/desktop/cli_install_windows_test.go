@@ -425,16 +425,17 @@ func TestWindowsCLIApplyRecoversBeforeBundledCLIFails(t *testing.T) {
 func TestWindowsCLIBackupLedgerSecurityAndVerification(t *testing.T) {
 	home := t.TempDir()
 	dest := cliCommandPath(home)
+	base := filepath.Base(dest)
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	validNames := []string{
-		"akproxy.exe.old",
-		"AKPROXY.EXE.OLD",
-		"akproxy.exe.old-1234-0",
-		"akproxy.exe.old-99-42",
+		base + ".old",
+		strings.ToUpper(base + ".old"),
+		base + ".old-1234-0",
+		base + ".old-99-42",
 	}
 	for _, name := range validNames {
 		if !isValidBackupBaseName(dest, name) {
@@ -445,14 +446,14 @@ func TestWindowsCLIBackupLedgerSecurityAndVerification(t *testing.T) {
 		"",
 		".",
 		"..",
-		"akproxy.exe",
+		base,
 		"other.exe.old",
-		"akproxy.exe.old-before-upgrade",
-		"akproxy.exe.old-123",
-		"akproxy.exe.old-abc-0",
-		`..\akproxy.exe.old`,
-		`sub\akproxy.exe.old`,
-		"sub/akproxy.exe.old",
+		base + ".old-before-upgrade",
+		base + ".old-123",
+		base + ".old-abc-0",
+		`..\` + base + ".old",
+		`sub\` + base + ".old",
+		"sub/" + base + ".old",
 	}
 	for _, name := range invalidNames {
 		if isValidBackupBaseName(dest, name) {
@@ -465,11 +466,13 @@ func TestWindowsCLIBackupLedgerSecurityAndVerification(t *testing.T) {
 	if err := os.WriteFile(victim, []byte("do-not-touch"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mismatchedPath := filepath.Join(dir, "akproxy.exe.old")
+	mismatchedName := base + ".old"
+	mismatchedPath := filepath.Join(dir, mismatchedName)
 	if err := os.WriteFile(mismatchedPath, []byte("user-modified-content"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dirBackup := filepath.Join(dir, "akproxy.exe.old-1-0")
+	dirBackupName := base + ".old-1-0"
+	dirBackup := filepath.Join(dir, dirBackupName)
 	if err := os.Mkdir(dirBackup, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -477,8 +480,8 @@ func TestWindowsCLIBackupLedgerSecurityAndVerification(t *testing.T) {
 	tamperedLedger := strings.Join([]string{
 		wrongHash + " important.txt",
 		wrongHash + ` ..\important.txt`,
-		wrongHash + " akproxy.exe.old",
-		wrongHash + " akproxy.exe.old-1-0",
+		wrongHash + " " + mismatchedName,
+		wrongHash + " " + dirBackupName,
 	}, "\n") + "\n"
 	if err := os.WriteFile(cliInstallBackupsPath(dest), []byte(tamperedLedger), 0o600); err != nil {
 		t.Fatal(err)
@@ -511,13 +514,14 @@ func TestWindowsCLIBackupLedgerSecurityAndVerification(t *testing.T) {
 func TestWindowsCLIRecoveryRecencyAndTransientFailure(t *testing.T) {
 	home := t.TempDir()
 	dest := cliCommandPath(home)
+	base := filepath.Base(dest)
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	// 1. Verify recency ordering when dest.old is reused ahead of an older tracked fallback.
-	olderName := "akproxy.exe.old-999-0"
+	olderName := base + ".old-999-0"
 	olderPath := filepath.Join(dir, olderName)
 	if err := os.WriteFile(olderPath, []byte("older-v1"), 0o755); err != nil {
 		t.Fatal(err)
@@ -526,7 +530,7 @@ func TestWindowsCLIRecoveryRecencyAndTransientFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	primaryName := "akproxy.exe.old"
+	primaryName := base + ".old"
 	primaryPath := filepath.Join(dir, primaryName)
 	if err := os.WriteFile(primaryPath, []byte("mid-v2"), 0o755); err != nil {
 		t.Fatal(err)
