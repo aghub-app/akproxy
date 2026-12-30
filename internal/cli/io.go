@@ -208,6 +208,10 @@ func readHiddenSecretTTY(reqCtx context.Context, ctx *cliContext) (string, error
 			b, err := term.ReadPassword(fd)
 			return string(b), err
 		}
+		var origState *term.State
+		if term.IsTerminal(fd) {
+			origState, _ = term.GetState(fd)
+		}
 		type res struct {
 			b   []byte
 			err error
@@ -219,6 +223,9 @@ func readHiddenSecretTTY(reqCtx context.Context, ctx *cliContext) (string, error
 		}()
 		select {
 		case <-reqCtx.Done():
+			if origState != nil {
+				_ = term.Restore(fd, origState)
+			}
 			return "", reqCtx.Err()
 		case r := <-ch:
 			return string(r.b), r.err

@@ -166,12 +166,16 @@ func apiSourceToDTO(src desktop.APISource, redact bool) SourceItemDTO {
 	if redact && keyMask != "" {
 		keyMask = "••••••••"
 	}
+	baseURL := src.BaseURL
+	if strings.TrimSpace(baseURL) != "" {
+		baseURL = desktop.RedactProxyURL(baseURL)
+	}
 	return SourceItemDTO{
 		ID:         src.ID,
 		TemplateID: src.TemplateID,
 		Label:      src.Label,
 		KeyMask:    keyMask,
-		BaseURL:    src.BaseURL,
+		BaseURL:    baseURL,
 		Protocol:   src.Protocol,
 		ModelCount: src.ModelCount,
 		UpdatedAt:  src.UpdatedAt,

@@ -413,7 +413,15 @@ func runAccountLogin(reqCtx context.Context, ctx *cliContext, opts accountLoginO
 		}
 	}
 
-	// 4. Ingest API key for key plans, or reject API key flags for OAuth/device services.
+	// 4. Reject --json for interactive device-code services to preserve --json stream purity.
+	if ctx.flags != nil && ctx.flags.jsonOut && (canonicalSvc == "copilot" || canonicalSvc == "meta") {
+		return newCLIError(ErrCodeCLINonInteractive, OutcomeUnchanged, 2, "", map[string]string{
+			"reason":  "device_login_json",
+			"service": canonicalSvc,
+		}, nil)
+	}
+
+	// 5. Ingest API key for key plans, or reject API key flags for OAuth/device services.
 	lang := ctx.lang(false, "", false, "")
 	apiKey := ""
 	if isKeyPlanService(canonicalSvc) {
@@ -469,6 +477,14 @@ func runAccountReauth(reqCtx context.Context, ctx *cliContext, id string, noOpen
 	b, err := ctx.resolveBackend(reqCtx, true)
 	if err != nil {
 		return err
+	}
+	if ctx.flags != nil && ctx.flags.jsonOut {
+		if detail, showErr := b.ShowAccount(reqCtx, id); showErr == nil && detail.Account.AuthKind == "device" {
+			return newCLIError(ErrCodeCLINonInteractive, OutcomeUnchanged, 2, "", map[string]string{
+				"reason":  "device_login_json",
+				"service": detail.Account.Service,
+			}, nil)
+		}
 	}
 	res, err := b.ReauthorizeAccount(reqCtx, id, loginReq)
 	if err != nil {
@@ -527,7 +543,7 @@ func runAccountRm(reqCtx context.Context, ctx *cliContext, id string) error {
 }
 
 func printDeviceLoginCode(ctx *cliContext, lang Lang, code desktop.DeviceLoginCode) {
-	if ctx == nil || ctx.stderr == nil {
+	if ctx == nil || ctx.stderr == nil || (ctx.flags != nil && ctx.flags.jsonOut) {
 		return
 	}
 	u := termsafe.Line(code.URL)

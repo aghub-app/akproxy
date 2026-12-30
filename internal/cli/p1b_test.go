@@ -431,6 +431,27 @@ func TestP1bSourceCommands(t *testing.T) {
 		}
 	}
 
+	// 1b. BaseURL userinfo is rejected without leaking credentials; apiSourceToDTO also redacts embedded userinfo defensively.
+	{
+		var uOut, uErr bytes.Buffer
+		secretURL := "https://alice:top-secret-pass@api.example.com/v1"
+		err := Execute(&uOut, &uErr, []string{"--json", "--lang", "en", "source", "add", "--url", secretURL, "--api-key-stdin"}, WithPaths(paths), WithStdin(strings.NewReader("sk-test-key\n")))
+		if err == nil || uOut.Len() != 0 {
+			t.Fatalf("source add with userinfo URL should fail: err=%v out=%q", err, uOut.String())
+		}
+		if strings.Contains(uErr.String(), "top-secret-pass") || strings.Contains(uErr.String(), "alice:") {
+			t.Fatalf("source add userinfo URL error leaked credentials: %q", uErr.String())
+		}
+		sanitizedDTO := apiSourceToDTO(desktop.APISource{
+			ID:      "src-u",
+			BaseURL: secretURL,
+			KeyMask: "sk-1…9999",
+		}, false)
+		if strings.Contains(sanitizedDTO.BaseURL, "top-secret-pass") || strings.Contains(sanitizedDTO.BaseURL, "alice:") {
+			t.Fatalf("apiSourceToDTO failed to redact userinfo in BaseURL: %q", sanitizedDTO.BaseURL)
+		}
+	}
+
 	// 2. source add --url via hidden TTY prompt (prompt strictly on stderr!).
 	prevReadPass := readPasswordTTYHook
 	readPasswordTTYHook = func(int) ([]byte, error) {
@@ -678,7 +699,32 @@ func TestP1bAccountAndLoginCommands(t *testing.T) {
 		}
 	}
 
-	// 4. Device code printing strips ANSI/OSC escapes and writes strictly to stderr.
+	// 3b. Device-code services reject --json upfront (login + reauth) to preserve --json stream purity.
+	if err := os.WriteFile(filepath.Join(paths.Auth, "copilot-dev.json"), []byte(`{"type":"copilot","login":"devuser","access_token":"tok-c"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, devArgs := range [][]string{
+		{"login", "copilot"},
+		{"login", "meta"},
+		{"account", "reauth", "copilot-dev.json"},
+	} {
+		out.Reset()
+		errOut.Reset()
+		err := Execute(&out, &errOut, append([]string{"--json", "--lang", "en"}, devArgs...), WithPaths(paths), WithIsTerminal(func() bool { return true }))
+		if err == nil || ExitCode(err) != 2 || out.Len() != 0 {
+			t.Fatalf("%v --json expected exit 2 CLI_NON_INTERACTIVE: err=%v exit=%d out=%q stderr=%q", devArgs, err, ExitCode(err), out.String(), errOut.String())
+		}
+		var env errorEnvelope
+		if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Code != string(ErrCodeCLINonInteractive) || env.Error.Outcome != OutcomeUnchanged {
+			t.Fatalf("%v --json envelope = %+v raw=%q", devArgs, env, errOut.String())
+		}
+		if containsHan(env.Error.Message+env.Error.Hint) || !strings.Contains(env.Error.Hint, "--json") {
+			t.Fatalf("%v --json English message/hint wrong: %+v", devArgs, env.Error)
+		}
+	}
+	_ = os.Remove(filepath.Join(paths.Auth, "copilot-dev.json"))
+
+	// 4. Device code printing strips ANSI/OSC escapes and writes strictly to stderr (and stays silent under --json).
 	var devOut, devErr bytes.Buffer
 	printDeviceLoginCode(&cliContext{stdout: &devOut, stderr: &devErr}, LangEN, desktop.DeviceLoginCode{
 		URL:  "https://example.com/device\x1b]52;c;evil\x07",
@@ -686,6 +732,15 @@ func TestP1bAccountAndLoginCommands(t *testing.T) {
 	})
 	if devOut.Len() != 0 || strings.Contains(devErr.String(), "\x1b") || !strings.Contains(devErr.String(), "ABCD-1234") {
 		t.Fatalf("device code output not sanitized to stderr: out=%q err=%q", devOut.String(), devErr.String())
+	}
+	devOut.Reset()
+	devErr.Reset()
+	printDeviceLoginCode(&cliContext{stdout: &devOut, stderr: &devErr, flags: &rootFlags{jsonOut: true}}, LangEN, desktop.DeviceLoginCode{
+		URL:  "https://example.com/device",
+		Code: "ABCD-1234",
+	})
+	if devOut.Len() != 0 || devErr.Len() != 0 {
+		t.Fatalf("printDeviceLoginCode must stay silent under --json: out=%q err=%q", devOut.String(), devErr.String())
 	}
 
 	// 5. account reauth rejects legacy timestamp Kimi file upfront (ACCOUNT_MISMATCH, unchanged, clean English).

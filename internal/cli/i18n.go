@@ -244,8 +244,14 @@ func formatErrorMessage(appErr *desktop.AppError, lang Lang) string {
 	case ErrCodeCLIUsage:
 		return formatUsageErrorMessage(p, lang)
 	case ErrCodeCLINonInteractive:
-		if paramSafe(p, "reason") == "secret_required" {
+		switch paramSafe(p, "reason") {
+		case "secret_required":
 			return tr(lang, "当前为非交互终端或启用了 --json，无法提示输入密钥", "Cannot prompt for secret in non-interactive or --json mode")
+		case "device_login_json":
+			if svc := paramSafe(p, "service"); svc != "" {
+				return tr(lang, fmt.Sprintf("%s 使用交互式设备码登录，不支持 --json 模式", svc), fmt.Sprintf("Interactive device-code sign-in for %s does not support --json mode", svc))
+			}
+			return tr(lang, "交互式设备码登录不支持 --json 模式", "Interactive device-code sign-in does not support --json mode")
 		}
 		return tr(lang, "当前为非交互终端或启用了 --json，无法打开交互选择器", "Interactive picker is unavailable in non-interactive or --json mode")
 	case ErrCodeCLIConfirmRequired:
@@ -911,7 +917,8 @@ func formatErrorHint(appErr *desktop.AppError, outcome Outcome, lang Lang) strin
 			fmt.Sprintf("Open %s or run '%s serve'", appName, appName),
 		)
 	case ErrCodeCLINonInteractive:
-		if paramSafe(p, "reason") == "secret_required" {
+		switch paramSafe(p, "reason") {
+		case "secret_required":
 			stdinFlag := paramSafe(p, "stdinFlag")
 			envFlag := paramSafe(p, "envFlag")
 			if stdinFlag != "" && envFlag != "" {
@@ -923,6 +930,11 @@ func formatErrorHint(appErr *desktop.AppError, outcome Outcome, lang Lang) strin
 			return tr(lang,
 				"请通过 --api-key-stdin 或 --api-key-env <VAR> 提供密钥",
 				"Provide the secret via --api-key-stdin or --api-key-env <VAR>",
+			)
+		case "device_login_json":
+			return tr(lang,
+				"请移除 --json 后重试，以便在终端查看设备验证码与验证链接",
+				"Re-run without --json to complete interactive device-code sign-in",
 			)
 		}
 		return tr(lang,
