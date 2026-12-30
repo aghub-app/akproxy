@@ -119,6 +119,8 @@ func splitLauncherArgs(root *cobra.Command, args []string) launcherSplitResult {
 		if strings.HasPrefix(tok, "-") && len(tok) > 1 {
 			cluster := tok[1:]
 			onlyMeta := true
+			sawMetaInCluster := false
+			var nonMetaShorts []string
 			clusterNeedsNext := false
 			clusterFlagName := ""
 			for pos := 0; pos < len(cluster); {
@@ -130,6 +132,7 @@ func splitLauncherArgs(root *cobra.Command, args []string) launcherSplitResult {
 				}
 				switch ch {
 				case "h":
+					sawMetaInCluster = true
 					if pos+1 < len(cluster) && cluster[pos+1] == '=' {
 						rawVal := cluster[pos+2:]
 						b, err := strconv.ParseBool(rawVal)
@@ -143,6 +146,7 @@ func splitLauncherArgs(root *cobra.Command, args []string) launcherSplitResult {
 						res.sawHelp = true
 					}
 				case "v":
+					sawMetaInCluster = true
 					if pos+1 < len(cluster) && cluster[pos+1] == '=' {
 						rawVal := cluster[pos+2:]
 						b, err := strconv.ParseBool(rawVal)
@@ -157,6 +161,13 @@ func splitLauncherArgs(root *cobra.Command, args []string) launcherSplitResult {
 					}
 				default:
 					onlyMeta = false
+					if pos+1 < len(cluster) && cluster[pos+1] == '=' {
+						nonMetaShorts = append(nonMetaShorts, "-"+cluster[pos:])
+					} else if takesVal && pos+1 < len(cluster) {
+						nonMetaShorts = append(nonMetaShorts, "-"+cluster[pos:])
+					} else {
+						nonMetaShorts = append(nonMetaShorts, "-"+ch)
+					}
 				}
 				if takesVal {
 					if pos+1 < len(cluster) {
@@ -173,7 +184,11 @@ func splitLauncherArgs(root *cobra.Command, args []string) launcherSplitResult {
 				pos++
 			}
 			if !onlyMeta {
-				res.leadingFlags = append(res.leadingFlags, tok)
+				if sawMetaInCluster && len(nonMetaShorts) > 0 {
+					res.leadingFlags = append(res.leadingFlags, nonMetaShorts...)
+				} else {
+					res.leadingFlags = append(res.leadingFlags, tok)
+				}
 			}
 			i++
 			if clusterNeedsNext {

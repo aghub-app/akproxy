@@ -114,7 +114,11 @@ func runAgentInspect(reqCtx context.Context, ctx *cliContext, rawAgent string, o
 	}
 	lang := ctx.lang(false, "", false, "")
 	opts.Lang = lang
-	dto, err := ctx.backend().InspectAgent(reqCtx, agent, opts)
+	b, err := ctx.resolveBackend(reqCtx, true)
+	if err != nil {
+		return err
+	}
+	dto, err := b.InspectAgent(reqCtx, agent, opts)
 	if err != nil {
 		return err
 	}

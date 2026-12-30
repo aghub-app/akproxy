@@ -936,11 +936,12 @@ func TestBilingualErrorRenderingAndZeroChineseLeakage(t *testing.T) {
 	// Verify all CLI_USAGE_ERROR reasons render cleanly in both en (zero Chinese) and zh-CN.
 	for _, reason := range []string{
 		"unknown_flag", "missing_flag_value", "unknown_command", "unexpected_args",
-		"missing_arg", "flag_as_arg", "launcher_json", "invalid_port", "invalid_lang",
-		"invalid_agent", "agent_requires_effective", "empty_flag", "client_key_hash_prefix",
-		"client_key_short_sha256", "client_key_ambiguous", "client_key_not_found",
-		"incomplete_launch", "invalid_filter", "invalid_shell", "invalid_format",
-		"invalid_timeout", "invalid_url", "invalid_public_url", "completion_json",
+		"missing_arg", "flag_as_arg", "launcher_json", "launcher_yes", "conflicting_flags",
+		"invalid_port", "invalid_lang", "invalid_host", "invalid_drain", "timeout_requires_wait",
+		"invalid_lines", "invalid_agent", "agent_requires_effective", "empty_flag",
+		"client_key_hash_prefix", "client_key_short_sha256", "client_key_ambiguous",
+		"client_key_not_found", "incomplete_launch", "invalid_filter", "invalid_shell",
+		"invalid_format", "invalid_timeout", "invalid_url", "invalid_public_url", "completion_json",
 	} {
 		ue := usageError(reason, map[string]string{
 			"flag":    "--test",
