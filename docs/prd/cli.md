@@ -42,7 +42,7 @@
 
 - `stdout` 仅输出命令结果数据（普通文本、单值或合法 UTF-8 JSON）；`stderr` 仅输出错误信息、交互提问与人类模式告警。
 - `--json` 模式下禁止交互提问与散文告警，输出 2 空格缩进且不转义 HTML 字符的 JSON。
-- `usage [服务] --json` 严格保持既有顶层 JSON 数组（`[]SubscriptionUsageEntry`）向后兼容；其他命令的 `--json` 成功输出使用独立于前端 Wails 绑定的 CLI 数据结构（`[P0a]` 覆盖 `model` 子命令，`[P0b]` 覆盖全部只读发现、连接与诊断命令，`[P1+]` 覆盖后续新增命令）。
+- `usage [服务] --json` 严格保持既有顶层 JSON 数组（`[]SubscriptionUsageEntry`）向后兼容；其他命令的 `--json` 成功输出使用独立于前端 Wails 绑定的 CLI 数据结构（`[P0a]` 覆盖 `model` 子命令，`[P0b]` 覆盖全部只读发现、连接与诊断命令，`[P1+]` 覆盖后续新增命令）。对于完成检测但返回负向结果的诊断/探测命令（`doctor`、`healthcheck`、`setting validate`，退出码 `1`），`--json` 将其结构化报告 DTO（`DoctorDTO` / `HealthcheckDTO` / `SettingsValidateDTO`）写入 `stdout` 且 `stderr` 为空。
 - 所有来自外部账号、厂商套餐、上游诊断、插件描述或日志的不可信文本在写入终端前剥离 C0/C1 控制字符及 ANSI/CSI/OSC 等转义序列，防止剪贴板注入（OSC 52）与终端伪造。
 
 ### 3. 版本、详细日志与快路径 `[P0a/P0b]`
@@ -52,11 +52,13 @@
 - 子命令不得注册 `--version`（后续插件版本参数使用 `--plugin-version`）。
 - `-h`/`--help`、`-v`/`--version`、`version`、`completion`（含别名 `completions`）以及显式指定目标（`--url` 或 `--port`）的 `healthcheck` 在解析用户配置目录前即时响应，不依赖 `HOME`/`XDG_CONFIG_HOME` 且零磁盘写入。
 
-### 4. 结构化错误、双语本地化与诚实 `outcome` `[P0a]`
+### 4. 结构化错误、双语本地化与诚实 `outcome` `[P0a/P0b]`
 
 - 命令行错误使用结构化错误码（复用应用错误模型并定义 CLI 专属 `CLI_*` 错误码）。
 - 语言按 `--lang` > `AKPROXY_LANG` > `app.json` > 系统语言 > `zh-CN` 解析；人类与 `--json` 错误的 `message` 与 `hint` 严格依据 `(code, params, fix, lang)` 渲染，英文模式下绝不透出未翻译的中文回退文本。命令名、参数名、错误码与 JSON 键保持英文/ASCII；服务名、厂商原始套餐名与外部诊断不随语言改写。
-- `--json` 失败时 `stdout` 为空，`stderr` 输出单条 JSON 错误信封：`{"error":{"code","message","detail?","params?","fix?","hint?","outcome"}}`。
+- 严格区分**已完成检测的负向诊断/探测报告**与**命令调用/预检/运行时失败**：
+  - 当 `doctor`（发现异常项）、`healthcheck`（目标不健康或 `--wait` 超时）或 `setting validate`（存在无效或缺失必需文件）完成检测并返回退出码 `1` 时，`--json` 将命令自身的结构化报告 DTO（`DoctorDTO` / `HealthcheckDTO` / `SettingsValidateDTO`）写入 `stdout` 并保持 `stderr` 为空；
+  - 其余所有 `--json` 失败（含用法/参数错误、退出码 `2` 的预检或无法检测错误、退出码 `130` 中断以及非诊断命令的运行时错误）均保持 `stdout` 为空，`stderr` 输出单条 JSON 错误信封：`{"error":{"code","message","detail?","params?","fix?","hint?","outcome"}}`。
 - **`outcome` 诚实反映副作用状态**，仅允许五个取值：
   - `unchanged`：证实未修改任何磁盘文件或运行态（人类模式附加 `未做任何更改` / `: nothing was changed`）。
   - `persisted`：配置已落盘，但运行中宿主重启或热重载失败/尚未生效。
@@ -69,7 +71,7 @@
 | 退出码 | 语义 |
 | :--- | :--- |
 | `0` | 执行成功或目标健康（含 `doctor` 无故障项） |
-| `1` | 运行时、领域或网络错误（含 `doctor` 发现异常、`healthcheck` 不健康或超时） |
+| `1` | 运行时、领域或网络错误（含 `doctor` 发现异常、`healthcheck` 不健康或超时、`setting validate` 存在无效或缺失必需配置） |
 | `2` | 用法错误、未知/冲突参数、缺少 `--yes` 或审批绑定、非交互受限、远程不支持、未初始化自定义目录（含 `doctor` 无法检测） |
 | `130` | 用户中断（`SIGINT` / `Ctrl+C`） |
 | 子进程退出码 | Coding Agent 透传启动器原样透传子进程退出码 |
@@ -146,7 +148,7 @@
 ### 2. 实时模型目录（`models`）
 
 - `models [--filter <glob>] [--json]`：使用解析后的本机代理客户端（遵循 `--port`/`AKPROXY_PORT`/`config.yaml` 与 `--client-key`/`AKPROXY_CLIENT_KEY`，回环直连不经系统代理）实时拉取 `/v1/models`。
-- `--filter <glob>` 支持大小写不敏感子串或 glob 模式过滤；非法 glob 语法在发起网络请求前即返回 `CLI_USAGE_ERROR`（退出码 `2`，`outcome: "unchanged"`）。人类输出经终端转义净化。
+- `--filter <glob>` 针对完整模型 ID 字符串执行大小写不敏感子串或 glob 匹配（将 `openai/gpt-4o` 等带提供商前缀 ID 中的 `/` 视为普通字符而非路径分隔符）；非法 glob 语法在发起网络请求前即返回 `CLI_USAGE_ERROR`（退出码 `2`，`outcome: "unchanged"`）。人类输出经终端转义净化。
 
 ### 3. Coding Agent 发现与零泄漏启动预览（`agent` / `agents`）
 
@@ -170,23 +172,24 @@
   - 实时代理可达性与 `/v1/models` 鉴权检查（传 `--offline` 时跳过且严格零网络请求）；
   - CLI PATH 安装状态（`~/.local/bin/<实例名>` 与 `PATH`）及本机 Coding Agent 检测。
 - 默认开启隐私脱敏：对密钥、账号标识、出站代理凭据及路径中的宿主用户名进行遮罩；仅传入 `--unredacted`（或 `--accounts`）时展示完整标识。
-- 退出码严格区分：`0`（全部通过或仅告警）、`1`（发现异常项）、`2`（无法检测或用法错误）。
+- 退出码严格区分：`0`（全部通过或仅告警）、`1`（发现异常项；`--json` 下向 `stdout` 输出结构化 `DoctorDTO` 报告且 `stderr` 为空）、`2`（无法检测或用法错误；`--json` 下向 `stderr` 输出错误信封且 `stdout` 为空）。
 
 ### 6. 接入信息与安全环境变量导出（`connect`、`env`）
 
 - `connect [--client-key <ref>] [--reveal] [--curl] [--json]`：纯只读离线输出带 `/v1` 的代理 Base URL、OpenAPI `/docs` 地址与所选客户端密钥（默认遮罩，仅 `--reveal` 展示明文），可选 `--curl` 输出可直接参考的请求示例；设置 `AKPROXY_PUBLIC_URL` 时优先使用经校验的对外公开地址。
-- `env [--client-key <ref>] [--reveal] [--shell <sh|fish|pwsh|dotenv>] [--format <openai|anthropic|all>] [--json]`：纯只读离线生成面向 `eval` 的环境变量导出语句（按目标 Shell 正确转义，同样优先使用 `AKPROXY_PUBLIC_URL`）。
+- `env [--client-key <ref>] [--reveal] [--shell <sh|fish|pwsh|dotenv>] [--format <openai|anthropic|all>] [--json]`：纯只读离线生成环境变量导出或赋值文本（同样优先使用 `AKPROXY_PUBLIC_URL`）：
+  - `sh`、`fish`、`pwsh` 输出可由对应 Shell 直接 `eval`/求值的导出语句；`dotenv` 输出 `.env` 格式的 `KEY=VALUE` 赋值（双引号值按 `\\`、`\"`、`\$`、`` \` ``、`\n`、`\r` 转义）；包含原始控制字符的密钥将被直接拒绝，绝不未转义输出或静默篡改。
   - **绝不输出遮罩占位密钥**：未传 `--reveal` 时，`stdout` 仅输出非敏感的 `*_BASE_URL` 变量（`OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL`），人类模式在 `stderr` 给出提示说明需传 `--reveal` 才导出 `*_API_KEY`；`--json` 模式下未传 `--reveal` 时省略明文密钥并在 JSON 中携带结构化提示，绝不向 `stderr` 输出散文告警。
 
 ### 7. 容器存活探针（`healthcheck`）
 
 - `healthcheck [--wait] [--timeout <dur>] [--admin] [--url <u|host:port>] [--json]`：面向容器与自动化脚本的零外部依赖存活探针，默认探测代理 `/healthz`，传入 `--admin` 时探测管理端 `/health`。
 - 显式传入 `--url` 或 `--port` 时走快路径，不调用 `UserConfigDir` 且零磁盘访问；回环请求直连（禁用环境代理）且不跟随重定向。
-- `--wait` 在 `--timeout` 时间内轮询直至健康或超时，并响应中断信号（`Ctrl+C` 退出码 `130`）。退出码为 `0`（健康；人类模式静默 `stdout`，`--json` 输出结构化结果）、`1`（不健康或超时）、`2`（用法错误、非法目标地址或非法超时）。
+- `--wait` 在 `--timeout` 时间内轮询直至健康或超时，并响应中断信号（`Ctrl+C` 退出码 `130`）。退出码为 `0`（健康；人类模式静默 `stdout`，`--json` 输出结构化 `HealthcheckDTO`）、`1`（不健康或超时；`--json` 下仍向 `stdout` 输出结构化 `HealthcheckDTO` 且 `stderr` 为空）、`2`（用法错误、非法目标地址或非法超时；`--json` 下向 `stderr` 输出错误信封且 `stdout` 为空）。
 
 ### 8. 只读配置校验（`setting validate`）
 
-- `setting validate [--json]`（支持 `settings` / `config` 别名）：纯只读零写入校验 `config.yaml`（多文档与语义校验）、`sources.json`（纯只读 v1/v2 解码）、`app.json`、`client_keys.json` 与 `cli.json` 的完整性及核心不变量，逐文件报告校验结果。
+- `setting validate [--json]`（支持 `settings` / `config` 别名）：纯只读零写入校验 `config.yaml`（多文档与语义校验）、`sources.json`（纯只读 v1/v2 解码）、`app.json`、`client_keys.json` 与 `cli.json` 的完整性及核心不变量，逐文件报告校验结果；全部有效返回退出码 `0`，发现无效或缺失必需文件返回退出码 `1`（`--json` 下向 `stdout` 输出结构化 `SettingsValidateDTO` 且 `stderr` 为空），用法或预检错误返回退出码 `2`（`--json` 下向 `stderr` 输出错误信封且 `stdout` 为空）。
 
 ### 9. 完整版本元数据与动态补全（`version`、`completion`）
 
@@ -232,11 +235,11 @@
 ### P0b 验收（当前 PR 门禁）
 
 1. **只读零写入与未初始化容错**：对未初始化目录与含遗留 v1 `sources.json` 的只读目录运行 `status`、`doctor`、`setting validate`、`agent list`/`agents`、`connect`、`env` 均产生零磁盘写入；全命令树（覆盖全部 P0b 新增命令及别名）传入未知参数或非法参数值均返回退出码 `2`、输出本地化未改动提示且零磁盘写入。
-2. **`models` 与 `agent [list|inspect]` / `agents`**：`models [--filter <glob>] [--json]` 实时拉取 `/v1/models` 并在发起网络请求前拒绝非法 glob（退出码 `2`）；`agent`/`agent list`/`agents` 纯离线检测四个 Coding Agent；`agent inspect <agent> [--model] [--reveal] [--json]` 完整展示模型/代理/密钥解析来源与虚拟配置摘要，默认脱敏密钥、仅 `--reveal` 暴露明文，且绝不改写用户原生配置或残留临时目录。
-3. **`status` 与 `doctor` 诊断语义**：`status [--json]` 准确报告 `initialized`、`backendMode`、`capabilities`、已绑定/已保存/对外公开地址及实体计数；`doctor [--json] [--unredacted|--accounts] [--offline]` 默认脱敏账号、密钥、出站代理凭据与路径用户名，`--offline` 零网络请求，退出码严格区分 `0`（通过或仅告警）、`1`（发现异常项）、`2`（无法检测或用法错误）。
-4. **`connect` 与安全 `env` 导出**：`connect [--client-key] [--reveal] [--curl] [--json]` 与 `env [--client-key] [--reveal] [--shell sh|fish|pwsh|dotenv] [--format openai|anthropic|all] [--json]` 离线工作并遵循 `AKPROXY_PUBLIC_URL`；`env` 未传 `--reveal` 时 `stdout` 仅输出 `*_BASE_URL` 变量，绝不输出任何遮罩占位密钥（人类模式经 `stderr` 提示，`--json` 模式省略明文密钥且不向 `stderr` 输出散文告警），各目标 Shell 转义正确。
-5. **`healthcheck` 与快路径隔离**：`healthcheck` 显式提供 `--url` 或 `--port` 时不调用 `UserConfigDir` 且零磁盘访问；默认探测 `/healthz`，`--admin` 探测 `/health`；`--wait --timeout` 按期轮询并响应中断（`130`）；回环直连禁代理禁重定向；退出码严格区分 `0`/`1`/`2`。
-6. **`setting validate`、`version`、`completion` 与实例/双语门禁**：`setting validate [--json]`（`settings`/`config` 别名）纯只读校验全部配置文件；`version [--json]` 与 `completion <bash|zsh|fish|powershell>`（`completions` 别名）走快路径不依赖 `HOME`/`XDG_CONFIG_HOME` 且零磁盘写入；`-v`/`--version` 维持裸 `<Version>\n`；以 `akproxy-dev` 构建时 `version`、`status`、`completion` 与文案同步隔离至 `akproxy-dev` 与默认端口 `18317`；`--lang en` 零未翻译中文泄漏，新增代码全部通过 `internal/cli` AST 守卫。
+2. **`models` 与 `agent [list|inspect]` / `agents`**：`models [--filter <glob>] [--json]` 实时拉取 `/v1/models`，按完整模型 ID 字符串匹配（将 `openai/gpt-4o` 中的 `/` 视为普通字符）并在发起网络请求前拒绝非法 glob（退出码 `2`）；`agent`/`agent list`/`agents` 纯离线检测四个 Coding Agent；`agent inspect <agent> [--model] [--reveal] [--json]` 完整展示模型/代理/密钥解析来源与虚拟配置摘要，默认脱敏密钥、仅 `--reveal` 暴露明文，且绝不改写用户原生配置或残留临时目录。
+3. **`status` 与 `doctor` 诊断语义**：`status [--json]` 准确报告 `initialized`、`backendMode`、`capabilities`、已绑定/已保存/对外公开地址及实体计数；`doctor [--json] [--unredacted|--accounts] [--offline]` 默认脱敏账号、密钥、出站代理凭据与路径用户名，`--offline` 零网络请求，退出码严格区分 `0`（通过或仅告警）、`1`（发现异常项；`--json` 下向 `stdout` 输出 `DoctorDTO` 且 `stderr` 为空）、`2`（无法检测或用法错误；`--json` 下向 `stderr` 输出错误信封且 `stdout` 为空）。
+4. **`connect` 与安全 `env` 导出**：`connect [--client-key] [--reveal] [--curl] [--json]` 与 `env [--client-key] [--reveal] [--shell sh|fish|pwsh|dotenv] [--format openai|anthropic|all] [--json]` 离线工作并遵循 `AKPROXY_PUBLIC_URL`；`env` 中 `sh`/`fish`/`pwsh` 输出可求值导出语句，`dotenv` 输出 `.env` 格式 `KEY=VALUE` 赋值（正确转义 `\\`、`\"`、`\$`、`` \` ``、`\n`、`\r`），拒绝含原始控制字符的密钥，且未传 `--reveal` 时 `stdout` 仅输出 `*_BASE_URL` 变量，绝不输出任何遮罩占位密钥（人类模式经 `stderr` 提示，`--json` 模式省略明文密钥且不向 `stderr` 输出散文告警）。
+5. **`healthcheck` 与快路径隔离**：`healthcheck` 显式提供 `--url` 或 `--port` 时不调用 `UserConfigDir` 且零磁盘访问；默认探测 `/healthz`，`--admin` 探测 `/health`；`--wait --timeout` 按期轮询并响应中断（`130`）；回环直连禁代理禁重定向；退出码严格区分 `0`/`1`/`2`（`--json` 下退出码 `1` 输出 `HealthcheckDTO` 至 `stdout` 且 `stderr` 为空，退出码 `2` 或 `130` 输出错误信封至 `stderr` 且 `stdout` 为空）。
+6. **`setting validate`、`version`、`completion` 与实例/双语门禁**：`setting validate [--json]`（`settings`/`config` 别名）纯只读校验全部配置文件（发现无效/缺失必需文件返回退出码 `1`，`--json` 下输出 `SettingsValidateDTO` 至 `stdout` 且 `stderr` 为空）；`version [--json]` 与 `completion <bash|zsh|fish|powershell>`（`completions` 别名）走快路径不依赖 `HOME`/`XDG_CONFIG_HOME` 且零磁盘写入；`-v`/`--version` 维持裸 `<Version>\n`；以 `akproxy-dev` 构建时 `version`、`status`、`completion` 与文案同步隔离至 `akproxy-dev` 与默认端口 `18317`；`--lang en` 零未翻译中文泄漏，新增代码全部通过 `internal/cli` AST 守卫。
 
 ### P1 – P3 验收（规划阶段门禁）
 
