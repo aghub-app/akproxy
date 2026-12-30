@@ -1262,6 +1262,38 @@ func TestHealthcheckWaitDiscoversLateRuntimeJSONAndEnglishDetailHygiene(t *testi
 	if calls < 3 {
 		t.Fatalf("expected re-probe of runtime.json across retries, got calls=%d", calls)
 	}
+
+	// Verify a stalled control-plane probe that hits the 2s derived resolveCtx deadline
+	// does NOT exit 130 (CLI_INTERRUPTED) and continues polling cleanly until recovery.
+	var slowCalls int
+	probeLiveControl = func(pCtx context.Context, _ desktop.Paths) (*control.Client, *control.StatusPayload, error) {
+		slowCalls++
+		if slowCalls == 1 {
+			return nil, nil, control.ErrControlUnavailable
+		}
+		if slowCalls == 2 {
+			<-pCtx.Done()
+			return nil, nil, pCtx.Err()
+		}
+		return nil, &control.StatusPayload{
+			AppName:      desktop.AppName(),
+			Version:      "1.0.0",
+			Initialized:  true,
+			ConfigDir:    paths.Root,
+			ProxyRunning: true,
+			ProxyAddr:    liveProxy.URL,
+			Capabilities: control.Capabilities{Mode: "local-ipc", CanControlService: true},
+		}, nil
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--lang", "en", "healthcheck", "--wait", "--timeout", "5s", "--json"}, WithPaths(paths)); err != nil {
+		t.Fatalf("healthcheck --wait should survive resolveCtx deadline without exit 130: err=%v exit=%d out=%q err=%q", err, ExitCode(err), out.String(), errOut.String())
+	}
+	var slowHC HealthcheckDTO
+	if uErr := json.Unmarshal(out.Bytes(), &slowHC); uErr != nil || !slowHC.Healthy || slowHC.URL != liveProxy.URL+"/healthz" {
+		t.Fatalf("unexpected post-timeout HealthcheckDTO = %+v err=%v", slowHC, uErr)
+	}
 	probeLiveControl = prevProbe
 
 	// Verify --lang en never leaks Chinese AppError.Message into JSON detail for numeric key ref or invalid auth-dir.

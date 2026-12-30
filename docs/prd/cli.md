@@ -186,7 +186,7 @@
 
 - `healthcheck [--wait] [--timeout <dur>] [--admin] [--url <u|host:port>] [--json]`：面向容器与自动化脚本的零外部依赖存活探针，默认探测代理 `/healthz`，传入 `--admin` 时探测管理端 `/health`（与 `--port` 同时使用时以 `--port` 覆盖被探测的管理端口，否则默认探测 `WAILS_SERVER_HOST` 或 `127.0.0.1` 上的 `WAILS_SERVER_PORT` 或 `8080`）。
 - 显式传入 `--url`、`--port` 或 `--admin` 时走快路径，不调用 `UserConfigDir` 且零磁盘访问；回环请求直连（禁用环境代理）且不跟随重定向。
-- `--wait` 在 `--timeout` 时间内轮询直至健康或超时，并响应中断信号（`Ctrl+C` 退出码 `130`）。退出码为 `0`（健康；人类模式静默 `stdout`，`--json` 输出结构化 `HealthcheckDTO`）、`1`（不健康或超时；`--json` 下仍向 `stdout` 输出结构化 `HealthcheckDTO` 且 `stderr` 为空）、`2`（用法错误、非法目标地址或非法超时；`--json` 下向 `stderr` 输出错误信封且 `stdout` 为空）。
+- `--wait` 在 `--timeout` 时间内轮询直至健康或超时，并响应中断信号（`Ctrl+C` 退出码 `130`）；未显式指定 `--url`/`--port`/`--admin` 时，每轮重试在剩余超时预算内重新解析动态目标（覆盖冷启动宿主稍后写入 `runtime.json` 的场景，派生控制面探测超时回退继续等待而不误报 `130`）。退出码为 `0`（健康；人类模式静默 `stdout`，`--json` 输出结构化 `HealthcheckDTO`）、`1`（不健康或超时；`--json` 下仍向 `stdout` 输出结构化 `HealthcheckDTO` 且 `stderr` 为空）、`2`（用法错误、非法目标地址或非法超时；`--json` 下向 `stderr` 输出错误信封且 `stdout` 为空）。
 
 ### 8. 只读配置校验（`setting validate`）
 
@@ -274,7 +274,7 @@
 ### 4. API 来源管理（`source` / `sources`）
 
 - 提供 `source [list|show|templates|add|refresh|rm]` 与薄复数快捷命令 `sources`（等价 `source list`），统一管理 `APISources("custom")`（不含订阅 Key 计划）。
-- `list [--search <q>] [--json] [--unredacted]` 使用纯只读解码器读取 `sources.json` 并默认脱敏密钥；`show <id> [--json]` 为**严格纯只读快照**，绝不触发上游探测；`templates [--refresh] [--search <q>] [--json]` 浏览或刷新 `models.dev` 可反代模板。
+- `list [--search <q>] [--json] [--unredacted]` 使用纯只读解码器读取 `sources.json` 并默认脱敏密钥（来源 `baseUrl` 保留合法 HTTP(S) 路径如 `/v1`/`/…`，同时遮蔽 `userinfo` 并剥离查询与片段）；`show <id> [--json]` 为**严格纯只读快照**，绝不触发上游探测；`templates [--refresh] [--search <q>] [--json]` 浏览或刷新 `models.dev` 可反代模板。
 - `add` 支持 `<template-id>` 或 `--url <base-url>`，凭据输入支持 `--api-key-stdin`、`--api-key-env <VAR>` 或交互终端隐藏输入（不强制明文放进命令行参数），提交前完成上游探测并在不破坏 `config.yaml` 注释的前提下写入 `sources.json`；`refresh <id>` 重新探测并热重载。
 - `rm <id>` 在非交互环境下缺少 `-y`/`--yes` 时返回 `CLI_CONFIRM_REQUIRED`（退出码 `2`、`outcome: "unchanged"`）；损坏的 `sources.json` 返回 `CONFIG_READ_FAILED` 且绝不按空列表覆写。
 
