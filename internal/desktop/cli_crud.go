@@ -375,6 +375,38 @@ func (r *Runtime) ListClientKeys(reveal bool) ([]ClientKeyRecord, error) {
 	return ListClientKeysReadOnly(r.paths, reveal)
 }
 
+type clientKeyMetaSnapshot struct {
+	path    string
+	existed bool
+	data    []byte
+}
+
+func snapshotClientKeyMeta(root string) (clientKeyMetaSnapshot, error) {
+	if strings.TrimSpace(root) == "" {
+		return clientKeyMetaSnapshot{}, nil
+	}
+	p := filepath.Join(root, clientKeysMetaFile)
+	data, err := os.ReadFile(p)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return clientKeyMetaSnapshot{path: p, existed: false}, nil
+		}
+		return clientKeyMetaSnapshot{}, err
+	}
+	return clientKeyMetaSnapshot{path: p, existed: true, data: data}, nil
+}
+
+func (s clientKeyMetaSnapshot) restore() {
+	if s.path == "" {
+		return
+	}
+	if !s.existed {
+		_ = os.Remove(s.path)
+		return
+	}
+	_ = writeAtomic(s.path, s.data)
+}
+
 func addClientKeyCore(paths Paths, cfg *config.Config, value, label string, persistConfig func(*config.Config) error) (ClientKeyRecord, error) {
 	key := strings.TrimSpace(value)
 	if key == "" {
@@ -383,6 +415,10 @@ func addClientKeyCore(paths Paths, cfg *config.Config, value, label string, pers
 		if err != nil {
 			return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, err)
 		}
+	}
+	snap, err := snapshotClientKeyMeta(paths.Root)
+	if err != nil {
+		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, WrapAppError(ErrCodeConfigWrite, "保存密钥元数据失败", "", map[string]string{"resource": "client_keys"}, err))
 	}
 	existingEntries := buildClientKeyEntries(paths.Root, cfg.APIKeys)
 	nextKeys := make([]string, 0, len(existingEntries)+1)
@@ -394,10 +430,6 @@ func addClientKeyCore(paths Paths, cfg *config.Config, value, label string, pers
 	if err != nil {
 		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, err)
 	}
-	cfg.APIKeys = cleanedKeys
-	if err := persistConfig(cfg); err != nil {
-		return ClientKeyRecord{}, err
-	}
 
 	now := time.Now().UTC()
 	cleanLabel := sanitizeKeyLabel(label)
@@ -407,7 +439,15 @@ func addClientKeyCore(paths Paths, cfg *config.Config, value, label string, pers
 		CreatedAt: now.Format(time.RFC3339),
 	})
 	if err := syncClientKeyMeta(paths.Root, cleanedKeys, nextEntries, now); err != nil {
-		return ClientKeyRecord{}, WrapOutcomeError(OutcomePartial, WrapAppError(ErrCodeConfigWrite, "保存密钥元数据失败", "", map[string]string{"resource": "client_keys"}, err))
+		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, WrapAppError(ErrCodeConfigWrite, "保存密钥元数据失败", "", map[string]string{"resource": "client_keys"}, err))
+	}
+
+	cfg.APIKeys = cleanedKeys
+	if err := persistConfig(cfg); err != nil {
+		if outcome := ErrorOutcome(err); outcome == "" || outcome == OutcomeUnchanged {
+			snap.restore()
+		}
+		return ClientKeyRecord{}, err
 	}
 
 	return ClientKeyRecord{
@@ -534,6 +574,10 @@ func LabelClientKeyOffline(ctx context.Context, paths Paths, allowDefaultAutoIni
 }
 
 func rotateClientKeyCore(paths Paths, cfg *config.Config, stableRef string, persistConfig func(*config.Config) error) (ClientKeyRecord, error) {
+	snap, err := snapshotClientKeyMeta(paths.Root)
+	if err != nil {
+		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, WrapAppError(ErrCodeConfigWrite, "保存密钥元数据失败", "", map[string]string{"resource": "client_keys"}, err))
+	}
 	meta := readClientKeyMeta(paths.Root)
 	idx, _, err := ResolveStableClientKey(cfg.APIKeys, meta, stableRef)
 	if err != nil {
@@ -570,13 +614,16 @@ func rotateClientKeyCore(paths Paths, cfg *config.Config, stableRef string, pers
 	if err != nil {
 		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, err)
 	}
-	cfg.APIKeys = cleanedKeys
-	if err := persistConfig(cfg); err != nil {
-		return ClientKeyRecord{}, err
+	if err := syncClientKeyMeta(paths.Root, cleanedKeys, entries, now); err != nil {
+		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, WrapAppError(ErrCodeConfigWrite, "保存密钥元数据失败", "", map[string]string{"resource": "client_keys"}, err))
 	}
 
-	if err := syncClientKeyMeta(paths.Root, cleanedKeys, entries, now); err != nil {
-		return ClientKeyRecord{}, WrapOutcomeError(OutcomePartial, WrapAppError(ErrCodeConfigWrite, "保存密钥元数据失败", "", map[string]string{"resource": "client_keys"}, err))
+	cfg.APIKeys = cleanedKeys
+	if err := persistConfig(cfg); err != nil {
+		if outcome := ErrorOutcome(err); outcome == "" || outcome == OutcomeUnchanged {
+			snap.restore()
+		}
+		return ClientKeyRecord{}, err
 	}
 
 	return ClientKeyRecord{
@@ -633,6 +680,10 @@ func RotateClientKeyOffline(ctx context.Context, paths Paths, allowDefaultAutoIn
 }
 
 func deleteClientKeyCore(paths Paths, cfg *config.Config, stableRef string, persistConfig func(*config.Config) error) (ClientKeyRecord, error) {
+	snap, err := snapshotClientKeyMeta(paths.Root)
+	if err != nil {
+		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, WrapAppError(ErrCodeConfigWrite, "保存密钥元数据失败", "", map[string]string{"resource": "client_keys"}, err))
+	}
 	meta := readClientKeyMeta(paths.Root)
 	idx, id, err := ResolveStableClientKey(cfg.APIKeys, meta, stableRef)
 	if err != nil {
@@ -666,13 +717,16 @@ func deleteClientKeyCore(paths Paths, cfg *config.Config, stableRef string, pers
 	if err != nil {
 		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, err)
 	}
-	cfg.APIKeys = cleanedKeys
-	if err := persistConfig(cfg); err != nil {
-		return ClientKeyRecord{}, err
+	if err := syncClientKeyMeta(paths.Root, cleanedKeys, nextEntries, time.Now().UTC()); err != nil {
+		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, WrapAppError(ErrCodeConfigWrite, "保存密钥元数据失败", "", map[string]string{"resource": "client_keys"}, err))
 	}
 
-	if err := syncClientKeyMeta(paths.Root, cleanedKeys, nextEntries, time.Now().UTC()); err != nil {
-		return deleted, WrapOutcomeError(OutcomePartial, WrapAppError(ErrCodeConfigWrite, "保存密钥元数据失败", "", map[string]string{"resource": "client_keys"}, err))
+	cfg.APIKeys = cleanedKeys
+	if err := persistConfig(cfg); err != nil {
+		if outcome := ErrorOutcome(err); outcome == "" || outcome == OutcomeUnchanged {
+			snap.restore()
+		}
+		return ClientKeyRecord{}, err
 	}
 	return deleted, nil
 }
@@ -1492,7 +1546,7 @@ func (r *Runtime) authenticateWithOptions(ctx context.Context, route loginRoute,
 			cfg.ProxyURL = "direct"
 		}
 	}
-	var store coreauth.Store = r.accountStore()
+	var store coreauth.Store = cancelCheckStore{Store: r.accountStore()}
 	authenticator := route.Authenticator
 	if device := route.service.device; device != nil {
 		client := outboundClient(30*time.Second, proxy.ProxyFunc())
@@ -1508,7 +1562,6 @@ func (r *Runtime) authenticateWithOptions(ctx context.Context, route loginRoute,
 			}
 		}
 		authenticator = device.DeviceAuth(emit, client)
-		store = cancelCheckStore{Store: store}
 	}
 	if target != nil {
 		store = sameAccountStore{Store: store, target: *target, authDir: r.paths.Auth}

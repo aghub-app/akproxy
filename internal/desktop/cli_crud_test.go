@@ -541,3 +541,83 @@ func (f fixtureLoginWithOpts) Login(ctx context.Context, _ *config.Config, opts 
 	noBrowser := opts != nil && opts.NoBrowser
 	return f.login(ctx, noBrowser)
 }
+
+func TestClientKeyMetadataFailureLeavesConfigUnchanged(t *testing.T) {
+	paths := initMigratedTestProfile(t)
+	origCfg, err := os.ReadFile(paths.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	masked, err := ListClientKeysReadOnly(paths, false)
+	if err != nil || len(masked) != 1 {
+		t.Fatalf("ListClientKeysReadOnly() = (%+v, %v)", masked, err)
+	}
+
+	// Replace client_keys.json with a directory so metadata writes fail upfront.
+	metaPath := filepath.Join(paths.Root, clientKeysMetaFile)
+	_ = os.Remove(metaPath)
+	if err := os.Mkdir(metaPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := AddClientKeyOffline(context.Background(), paths, false, "", "blocked"); err == nil {
+		t.Fatal("expected AddClientKeyOffline to fail when client_keys.json is a directory")
+	} else if ErrorOutcome(err) != OutcomeUnchanged {
+		t.Fatalf("AddClientKeyOffline outcome = %q, want unchanged", ErrorOutcome(err))
+	}
+
+	if _, err := RotateClientKeyOffline(context.Background(), paths, false, masked[0].ID); err == nil {
+		t.Fatal("expected RotateClientKeyOffline to fail when client_keys.json is a directory")
+	} else if ErrorOutcome(err) != OutcomeUnchanged {
+		t.Fatalf("RotateClientKeyOffline outcome = %q, want unchanged", ErrorOutcome(err))
+	}
+
+	afterCfg, err := os.ReadFile(paths.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterCfg) != string(origCfg) {
+		t.Fatal("config.yaml was modified despite metadata write failure")
+	}
+}
+
+func TestNormalizeCustomBaseURLRejectsUserinfo(t *testing.T) {
+	_, err := NormalizeCustomBaseURL("https://alice:supersecret@api.example.test/v1")
+	if err == nil {
+		t.Fatal("expected userinfo in base URL to be rejected")
+	}
+	var appErr *AppError
+	if !errors.As(err, &appErr) || appErr.Code != ErrCodeInvalidBaseURL {
+		t.Fatalf("err = %#v, want INVALID_BASE_URL", err)
+	}
+	if strings.Contains(err.Error(), "alice") || strings.Contains(err.Error(), "supersecret") ||
+		strings.Contains(appErr.Detail, "supersecret") {
+		t.Fatalf("userinfo leaked into error: %#v", appErr)
+	}
+}
+
+func TestBrowserOAuthCanceledBeforeSaveWritesZeroAuthFiles(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	routes := kimiSubscription{}.BrowserRoutes()
+	routes[0].Authenticator = fixtureLoginWithOpts{
+		provider: routes[0].Provider,
+		login: func(_ context.Context, _ bool) (*coreauth.Auth, error) {
+			cancel()
+			return fixtureAccount(routes[0].Provider, "kimi-late.json"), nil
+		},
+	}
+	registry, err := NewRegistry(fixtureBrowser{kimiSubscription{}.Spec(), routes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := newTestRuntimeWithCatalog(t, nil)
+	rt.catalog.subscriptions = registry
+
+	_, err = rt.authenticateWithOptions(ctx, registry.logins["kimi"], nil, true, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("authenticateWithOptions() err = %v, want context.Canceled", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(rt.paths.Auth, "kimi-late.json")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("canceled browser login wrote auth file: %v", statErr)
+	}
+}
