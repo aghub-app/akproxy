@@ -290,6 +290,8 @@ func runHealthcheck(reqCtx context.Context, ctx *cliContext, opts healthcheckOpt
 		targetKind = "admin"
 	}
 
+	dynamicTarget := opts.wait && !opts.urlChanged && !opts.admin && !ctx.flagChanged("port")
+
 	started := time.Now()
 	deadline := started.Add(timeout)
 	attempts := 0
@@ -303,6 +305,30 @@ func runHealthcheck(reqCtx context.Context, ctx *cliContext, opts healthcheckOpt
 		}
 		probeTimeout := timeout
 		if opts.wait {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				break
+			}
+			probeTimeout = min(3*time.Second, remaining)
+		}
+		if dynamicTarget && attempts > 0 {
+			resolveBudget := min(probeTimeout, 2*time.Second)
+			resolveCtx, cancelResolve := context.WithTimeout(reqCtx, resolveBudget)
+			resolvedURL, resolveErr := resolveHealthcheckURL(resolveCtx, ctx, opts)
+			cancelResolve()
+			if reqCtx.Err() != nil {
+				return interruptedError(reqCtx.Err())
+			}
+			if resolveErr != nil {
+				if isInterruptError(resolveErr) {
+					return interruptedError(resolveErr)
+				}
+				if !errors.Is(resolveErr, context.DeadlineExceeded) {
+					return resolveErr
+				}
+			} else if resolvedURL != "" {
+				targetURL = resolvedURL
+			}
 			remaining := time.Until(deadline)
 			if remaining <= 0 {
 				break
@@ -436,7 +462,7 @@ func resolveHealthcheckURL(reqCtx context.Context, ctx *cliContext, opts healthc
 			if errors.Is(probeErr, control.ErrStaleDaemon) {
 				return "", newCLIError(ErrCodeCLIStaleDaemon, OutcomeUnchanged, 1, "", nil, probeErr)
 			}
-			if (reqCtx != nil && reqCtx.Err() != nil) || isInterruptError(probeErr) {
+			if (reqCtx != nil && errors.Is(reqCtx.Err(), context.Canceled)) || isInterruptError(probeErr) {
 				return "", interruptedError(probeErr)
 			}
 		} else if liveStatus != nil && liveStatus.ProxyRunning && strings.TrimSpace(liveStatus.ProxyAddr) != "" {

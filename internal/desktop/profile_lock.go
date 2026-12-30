@@ -248,7 +248,16 @@ func IsProfileInitialized(paths Paths) (bool, error) {
 		return false, err
 	}
 	if err := ValidateSavedConfig(cfg, paths.Auth); err != nil {
-		return false, WrapAppError(ErrCodeConfigRead, "配置不完整或无效", "", nil, err)
+		cause := err
+		var inner *AppError
+		if errors.As(err, &inner) && inner != nil {
+			if strings.TrimSpace(inner.Detail) != "" {
+				cause = errors.New(strings.TrimSpace(inner.Detail))
+			} else if inner.Code != "" {
+				cause = fmt.Errorf("invalid saved config: %s", inner.Code)
+			}
+		}
+		return false, WrapAppError(ErrCodeConfigRead, "配置不完整或无效", "", nil, cause)
 	}
 	if _, err := ReadSourcesSnapshot(paths); err != nil {
 		return false, err

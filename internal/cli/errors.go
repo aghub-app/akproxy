@@ -81,8 +81,8 @@ func newCLIError(code desktop.ErrorCode, outcome Outcome, exitCode int, fix stri
 		exitCode = exitCodeForErrorCode(code)
 	}
 	var app *desktop.AppError
-	if cause != nil {
-		app = desktop.WrapAppError(code, "", fix, nonEmptyMap(params), cause)
+	if techCause := technicalErrorCause(cause); techCause != nil {
+		app = desktop.WrapAppError(code, "", fix, nonEmptyMap(params), techCause)
 	} else {
 		app = desktop.NewAppError(code, "", fix, nonEmptyMap(params))
 	}
@@ -91,6 +91,25 @@ func newCLIError(code desktop.ErrorCode, outcome Outcome, exitCode int, fix stri
 		Outcome:  outcome,
 		ExitCode: exitCode,
 	}
+}
+
+// technicalErrorCause avoids copying a localized desktop.AppError.Message
+// (Chinese fallback text) into CLI diagnostic detail when wrapping an error.
+func technicalErrorCause(cause error) error {
+	if cause == nil {
+		return nil
+	}
+	var appErr *desktop.AppError
+	if errors.As(cause, &appErr) && appErr != nil {
+		if d := strings.TrimSpace(appErr.Detail); d != "" {
+			return errors.New(d)
+		}
+		if inner := appErr.Unwrap(); inner != nil {
+			return technicalErrorCause(inner)
+		}
+		return nil
+	}
+	return cause
 }
 
 func wrapWithOutcome(err error, outcome Outcome) error {

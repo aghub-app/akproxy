@@ -432,6 +432,18 @@ func (c *runtimeController) StatusPayload(version, mode string) (*StatusPayload,
 		payload.ListenMode = svc.ListenMode
 		payload.ProxyMode = svc.ProxyMode
 		payload.RoutingStrategy = svc.RoutingStrategy
+		persistedListen := desktop.Listen{
+			Host:       cfg.Host,
+			Port:       cfg.Port,
+			TLSEnabled: cfg.TLS.Enable,
+			TLSCert:    cfg.TLS.Cert,
+			TLSKey:     cfg.TLS.Key,
+		}
+		if persistedListen.Port == 0 {
+			persistedListen.Port = desktop.DefaultPort()
+		}
+		savedAddr, _ := desktop.ClientURL(persistedListen)
+		payload.SavedAddress = normalizeLoopbackAddress(savedAddr)
 		savedListen := desktop.SavedListen(cfg)
 		payload.ProxyTLS = savedListen.TLSEnabled
 		payload.Port = savedListen.Port

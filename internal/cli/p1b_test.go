@@ -444,11 +444,26 @@ func TestP1bSourceCommands(t *testing.T) {
 		}
 		sanitizedDTO := apiSourceToDTO(desktop.APISource{
 			ID:      "src-u",
-			BaseURL: secretURL,
+			BaseURL: secretURL + "?api_key=leak#frag",
 			KeyMask: "sk-1…9999",
 		}, false)
-		if strings.Contains(sanitizedDTO.BaseURL, "top-secret-pass") || strings.Contains(sanitizedDTO.BaseURL, "alice:") {
-			t.Fatalf("apiSourceToDTO failed to redact userinfo in BaseURL: %q", sanitizedDTO.BaseURL)
+		if sanitizedDTO.BaseURL != "https://[REDACTED]@api.example.com/v1" {
+			t.Fatalf("apiSourceToDTO(userinfo) = %q, want %q", sanitizedDTO.BaseURL, "https://[REDACTED]@api.example.com/v1")
+		}
+		for _, tc := range []struct {
+			in   string
+			want string
+		}{
+			{"http://127.0.0.1:3425/v1", "http://127.0.0.1:3425/v1"},
+			{"https://gateway.example.com/…", "https://gateway.example.com/…"},
+			{"https://api.deepseek.com/v1?token=abc#h", "https://api.deepseek.com/v1"},
+			{"socks5://user:pass@127.0.0.1:1080/v1", ""},
+			{"not a url", ""},
+		} {
+			got := apiSourceToDTO(desktop.APISource{ID: "src-c", BaseURL: tc.in}, false).BaseURL
+			if got != tc.want {
+				t.Fatalf("apiSourceToDTO(%q).BaseURL = %q, want %q", tc.in, got, tc.want)
+			}
 		}
 	}
 
@@ -1032,6 +1047,9 @@ func TestP1bLiveTier1IPCCRUDRoundTrip(t *testing.T) {
 	var srcAdd SourceMutationDTO
 	if err := json.Unmarshal(out.Bytes(), &srcAdd); err != nil || srcAdd.BackendMode != BackendModeLocalIPC || srcAdd.Source.ID == "" {
 		t.Fatalf("live source add DTO = %+v err=%v", srcAdd, err)
+	}
+	if !strings.HasPrefix(srcAdd.Source.BaseURL, upstream.URL) {
+		t.Fatalf("live source add BaseURL = %q, want prefix %q", srcAdd.Source.BaseURL, upstream.URL)
 	}
 	out.Reset()
 	errOut.Reset()

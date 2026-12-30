@@ -58,7 +58,7 @@
 - 运行中宿主启动时在 `<root>/runtime.json` 原子创建发现文件，**在创建瞬间即施加仅属主可读写权限**（Unix `0600`；Windows 通过 `CreateFile` 属主 `SECURITY_ATTRIBUTES` DACL 创建，绝不递归改写用户传入的 `--config-dir` ACL）。
 - 文件仅记录启动期不可变元数据：`{version, protocolVersion, appName, mode, pid, host, startedAt, controlAddr, controlToken}`（`host` 用于隔离共享卷场景下的容器 PID 1 冲突；退出时通过 `mine()` 守卫仅在 `{pid, startedAt, host}` 匹配自身时删除）。所有可变状态（`proxyRunning`、`proxyAddr`、`proxyTls`、`savedAddress`、`publicUrl`、`listenMode`、`proxyMode`、`routingStrategy`、`counts`、`capabilities`，以及 P2 将接入的 `pluginEngine`、`cpaPluginsConflict`）实时查询 `GET /_akproxy/v1/status`，避免陈旧快照。
 - 控制面监听 `127.0.0.1:0`（临时端口零冲突），强制常时比较 256-bit 每启动随机 Bearer token（`401`），拒绝带 `Origin`/`Referer`/`Sec-Fetch-*` 头（`403`）或非回环 `Host` 的请求，并返回 `Cache-Control: no-store`；CLI 客户端强制独立传输 `Proxy: nil` 与禁止重定向，防止环境变量代理截获回环流量或泄露 `controlToken`；响应携带 `X-Akproxy-Control-Version: 1` / `X-Akproxy-Version` 识别 `CLI_STALE_DAEMON`。P1b 新增的 `/_akproxy/v1/{settings,keys,sources,accounts}*` 端点复用完全相同的认证与来源拦截中间件，`GET` 响应默认不返回明文密钥（仅 `/keys?reveal=1` 例外），错误响应统一携带诚实 `outcome`。
-- 代理地址解析优先级：`--server`/`--proxy-url`（P2）或 `--port` > 对应环境变量 > 经活体校验的 `runtime.json` + `status`（`0.0.0.0`/`::`/空主机改写为 `127.0.0.1`） > `config.yaml` 监听配置（默认端口 `desktop.DefaultPort()`）。
+- 代理地址解析优先级：`--server`/`--proxy-url`（P2）或 `--port` > 对应环境变量 > 经活体校验的 `runtime.json` + `status`（`0.0.0.0`/`::`/空主机改写为 `127.0.0.1`） > `config.yaml` 监听配置（默认端口 `desktop.DefaultPort()`）。当 `healthcheck --wait` 未显式指定 `--url`/`--port`/`--admin` 时，每轮重试均在剩余预算内重新求值该解析链以接住冷启动宿主；控制面 `StatusPayload.SavedAddress` 始终取 `config.yaml` 持久化监听地址，而 `ProxyAddr`/`Port` 反映实时绑定或 `AKPROXY_PORT` 生效端口。
 
 ### 7. Server 二进制 CLI 分发、无头 `serve`、`log` 与 `ParsePublicURL` 共享（Q8，P1a 已落地）
 
