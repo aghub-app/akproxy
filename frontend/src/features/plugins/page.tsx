@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { ChevronRight } from "kubai-icons-react/line";
+import { Puzzle, Store } from "kubai-icons-react/duotone";
+import { ArrowLeft, ArrowRight } from "kubai-icons-react/line";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogPopup } from "@/components/ui/dialog";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { toastManager } from "@/components/ui/toast";
 import { ReadStatus } from "@/components/page";
 import { usePresentation } from "@/presentation";
-import { contains, pluginAPI, usePlugins, useReloadPlugins, type Listing } from "@/lib/plugins";
-import { PluginLogo, SearchBox, useSummary } from "./common";
+import type { Listing } from "@/lib/plugins";
+import { InstalledList, PluginStore } from "./browser";
+import { SearchBox } from "./common";
+import { usePluginBrowser } from "./use-plugin-browser";
 import { Review, ConfirmChange, Configure } from "./manage";
 
 type Selection = { item: Listing; mode: "review" | "configure" | "disable" | "remove" };
@@ -22,26 +23,23 @@ const setupAfterInstall = new Set([
 
 export function PluginsPage() {
   const { t } = usePresentation();
-  const [query, setQuery] = useState("");
-  const [kind, setKind] = useState("provider");
+  const { header, view, store, navigate, query, search, failure, visible, installed, loading } = usePluginBrowser();
   const [selection, setSelection] = useState<Selection | null>(null);
-  const { entries, local, catalog } = usePlugins(true);
-  const navigate = useNavigate();
-  const gateway = kind === "middleware";
+  const go = useNavigate();
+  const gateway = view === "middleware";
   const setupToast = useRef<string | null>(null);
   const dismissSetup = useCallback(() => {
     if (setupToast.current) toastManager.close(setupToast.current);
     setupToast.current = null;
   }, []);
-  useEffect(() => dismissSetup, [gateway, dismissSetup]);
+  useEffect(() => dismissSetup, [view, dismissSetup]);
   function select(next: Selection | null) {
     dismissSetup();
     setSelection(next);
   }
   const close = () => select(null);
-  const filtered = entries.filter((item) => (item.kind === kind || item.kind === "dual") && contains(item, query));
-  const failure = local.isError ? local : catalog.isError ? catalog : null;
-  function installed(item: Listing) {
+  const open = (item: Listing) => select({ item, mode: item.installed ? "configure" : "review" });
+  function onInstalled(item: Listing) {
     close();
     const configure = gateway && setupAfterInstall.has(item.package);
     const canAdd = !gateway && item.services?.some((s) => s.active && !s.account);
@@ -54,52 +52,81 @@ export function PluginsPage() {
             onClick: () => {
               if (configure) return select({ item, mode: "configure" });
               toastManager.close(id);
-              void navigate("/subscriptions?add=1&plugin=" + encodeURIComponent(item.package));
+              void go("/subscriptions?add=1&plugin=" + encodeURIComponent(item.package));
             },
           }
         : undefined,
     });
-    if (configure) setupToast.current = id;
+    if (configure || canAdd) setupToast.current = id;
   }
+  const placeholder = store ? (gateway ? t("搜索网关重写") : t("搜索供应商")) : t("搜索已安装插件");
   return (
     <>
-      <div className="page-header">
-        <div className="page-row plugin-tools">
-          <SegmentedControl aria-label={t("插件分类")} value={kind} onValueChange={setKind}>
-            <SegmentedControlItem value="provider">{t("供应商")}</SegmentedControlItem>
-            <SegmentedControlItem value="middleware">{t("网关重写")}</SegmentedControlItem>
-          </SegmentedControl>
-          <SearchBox value={query} onChange={setQuery} placeholder={t("搜索插件")} />
-        </div>
+      <div ref={header} className="page-header plugin-header">
+        {view && (store || installed.length > 0) && (
+          <div className="page-row plugin-tools">
+            {store ? (
+              <div className="plugin-store-nav">
+                <Button variant="ghost" size="sm" onClick={() => navigate("installed")}>
+                  <ArrowLeft trigger="none" />{t("已安装")}
+                </Button>
+                <SegmentedControl
+                  aria-label={t("插件分类")}
+                  value={view}
+                  onValueChange={(kind) => navigate(kind === "middleware" ? "middleware" : "provider")}
+                >
+                  <SegmentedControlItem value="provider">{t("供应商")}</SegmentedControlItem>
+                  <SegmentedControlItem value="middleware">{t("网关重写")}</SegmentedControlItem>
+                </SegmentedControl>
+              </div>
+            ) : (
+              <Button onClick={() => navigate("provider")}><Store trigger="none" />{t("插件商城")}</Button>
+            )}
+            <SearchBox value={query} onChange={search} placeholder={placeholder} />
+          </div>
+        )}
       </div>
       {failure && (
         <div className="mb-4">
           <ReadStatus
-            title={failure === catalog ? t("插件目录暂时无法更新") : undefined}
+            title={store ? t("插件目录暂时无法更新") : undefined}
             error={failure.error}
             retry={() => void failure.refetch()}
           />
         </div>
       )}
-      {[true, false].map((installed) => {
-        const items = filtered.filter((x) => x.installed === installed);
-        return (
-          items.length > 0 && (
-            <section key={String(installed)} className="plugin-collection">
-              <h2>{installed ? t("已安装") : t("发现")}</h2>
-              <div className="card-surface overflow-hidden">
-                {items.map((item) => (
-                  <Row key={item.package} item={item} select={select} />
-                ))}
-              </div>
-            </section>
-          )
-        );
-      })}
-      {!filtered.length && !failure && (
-        <p className="plugin-blank">
-          {local.isPending || catalog.isFetching ? t("正在加载") : t("没有找到匹配的插件")}
-        </p>
+      {view && visible.length > 0 ? (
+        <div className="plugin-browser" key={view}>
+          {store ? (
+            <PluginStore entries={visible} open={open} />
+          ) : (
+            <InstalledList entries={visible} open={open} disable={(item) => select({ item, mode: "disable" })} />
+          )}
+        </div>
+      ) : !failure && (
+        <div className="plugin-empty">
+          {loading ? <ReadStatus>{t("正在加载")}</ReadStatus> : !store && !installed.length ? (
+            <>
+              <Puzzle size={38} trigger="none" />
+              <h2 className="section-title">{t("还没有安装插件")}</h2>
+              <Button variant="outline" onClick={() => navigate("provider")}>{t("浏览插件商城")}</Button>
+            </>
+          ) : !store ? (
+            <>
+              <h2 className="section-title">{t("已安装的插件里没有找到")}</h2>
+              <Button variant="outline" onClick={() => navigate("provider", true)}>
+                {t("去商城搜索")}<ArrowRight trigger="none" />
+              </Button>
+            </>
+          ) : query.trim() ? (
+            <>
+              <h2 className="section-title">{t("没有找到匹配的插件")}</h2>
+              <Button variant="outline" onClick={() => search("")}>{t("清空搜索")}</Button>
+            </>
+          ) : (
+            <ReadStatus>{t("暂无可安装的插件")}</ReadStatus>
+          )}
+        </div>
       )}
       <Dialog
         open={!!selection}
@@ -110,7 +137,7 @@ export function PluginsPage() {
         <DialogPopup className="plugin-dialog max-w-md" closeProps={{ "aria-label": t("关闭") }}>
           {selection &&
             (selection.mode === "review" ? (
-              <Review item={selection.item} fromGateway={gateway} back={close} done={installed} />
+              <Review item={selection.item} fromGateway={gateway} back={close} done={onInstalled} />
             ) : selection.mode === "configure" ? (
               <Configure
                 item={selection.item}
@@ -123,45 +150,5 @@ export function PluginsPage() {
         </DialogPopup>
       </Dialog>
     </>
-  );
-}
-
-function Row({ item, select }: { item: Listing; select: (v: Selection) => void }) {
-  const { t } = usePresentation();
-  const reload = useReloadPlugins();
-  const summary = useSummary(item);
-  const toggle = useMutation({
-    mutationFn: (on: boolean) => pluginAPI.EnablePlugin(item.package, on),
-    onSuccess: reload,
-  });
-  const open = () => select({ item, mode: item.installed ? "configure" : "review" });
-  return (
-    <div className="plugin-entry">
-      <button className="plugin-left focus-outline" onClick={open}>
-        <PluginLogo item={item} />
-        <span className="min-w-0">
-          <strong>
-            {item.name}
-            <ChevronRight size={13} className="plugin-hint" trigger="none" />
-          </strong>
-          <span className="plugin-explain line-clamp-2">{item.error ? t("加载失败，点击查看详情") : summary}</span>
-        </span>
-      </button>
-      {item.installed ? (
-        <Switch
-          aria-label={t("启用 {name}", { name: item.name })}
-          checked={item.enabled}
-          disabled={toggle.isPending}
-          onCheckedChange={(on) => {
-            if (!on && item.services?.some((p) => p.account)) select({ item, mode: "disable" });
-            else toggle.mutate(on);
-          }}
-        />
-      ) : (
-        <Button variant="outline" size="sm" aria-label={t("安装 {name}", { name: item.name })} onClick={open}>
-          {t("安装")}
-        </Button>
-      )}
-    </div>
   );
 }

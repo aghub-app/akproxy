@@ -123,6 +123,7 @@ if (mode === "plugin-layout") {
   ];
 }
 if (mode === "artwork") {
+  packages[0].installed = packages[0].enabled = packages[0].loaded = false;
   const mock = (slug, name, icon) => ({
     ...packages[1],
     package: "@magpie-community/" + slug,
@@ -138,7 +139,10 @@ if (mode === "artwork") {
 const get = (name) => packages.find((p) => p.package === name);
 export async function PluginDirectory(refresh) {
   if (mode === "server") throw Error("Server called desktop-only plugin API");
+  if (refresh) window.catalogRequests = (window.catalogRequests ?? 0) + 1;
   if (mode === "offline" && refresh) throw Error("Offline");
+  if (mode === "plugins" && !window.catalogRequests)
+    return structuredClone(packages.filter(p => p.installed));
   return ["plugins", "plugin-layout", "offline", "artwork"].includes(mode) ? structuredClone(packages) : [];
 }
 export async function ReviewPlugin(name) {
