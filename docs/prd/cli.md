@@ -1,6 +1,6 @@
 # 命令行
 
-状态：Final v3 已收敛定稿。本 PRD 定义完整的命令行产品需求与兼容契约，并按阶段分批交付。**P0a、P0b 已交付，当前 PR（`feat/cli-p1a`）交付 P1a**，其余阶段（P1b / P2 / P3）均为规划阶段。各章节与验收项均显式标注阶段归属，确保文档与当前实现一致。
+状态：Final v3 已收敛定稿。本 PRD 定义完整的命令行产品需求与兼容契约，并按阶段分批交付。**P0a、P0b、P1a 已交付，当前 PR（`feat/cli-p1b`）交付 P1b**，其余阶段（P2 / P3）均为规划阶段。各章节与验收项均显式标注阶段归属，确保文档与当前实现一致。
 
 ## 分阶段交付总览
 
@@ -8,8 +8,8 @@
 | :--- | :--- | :--- |
 | **P0a** | 已交付 | 流分离与退出码、`desktop.AppName()`/`DefaultPort()` 开发隔离、裸 `--version`/`-v` 与长参数 `--verbose`、启动器根参数预拆分与子进程环境清理、`--client-key`、终端转义净化、双语结构化错误与诚实 `outcome`、纯只读 `source_store` 与 `usage` 偏好/直播打码、`model [get\|set\|clear]`、Windows 可回滚原子 CLI 安装、Server 二进制 CLI 分发 |
 | **P0b** | 已交付 | 统一 `Backend` 与解耦 CLI `--json` DTO、`models`、`agent [list\|inspect]` / `agents`、`status`、`doctor`（无宿主依赖 / `--offline`）、`connect`、安全 `env`、`healthcheck`、`setting validate`、`version`、`completion` |
-| **P1a** | **已交付（当前 PR）** | 宿主生命周期独占锁 `.akproxy.lock` 与 `profile.json` 所有权协议（`ownershipProtocol: 1`）、`init [--host <ip>] [--migrate-lock] [--json]`、最小不可变 `runtime.json` 与 Tier 1 本机回环控制面 `/_akproxy/v1/*`、`localIPCBackend` 接入统一 `Backend`、`serve`、`start`/`stop`/`restart`/`port-fix`、`log`/`logs`、全局 `-y`/`--yes` 生效 |
-| **P1b** | 规划中 | 共享 `settings_schema.go` 与多键 `setting set`、`login` 与 `account`/`source`/`key`/`setting` 核心 CRUD |
+| **P1a** | 已交付 | 宿主生命周期独占锁 `.akproxy.lock` 与 `profile.json` 所有权协议（`ownershipProtocol: 1`）、`init [--host <ip>] [--migrate-lock] [--json]`、最小不可变 `runtime.json` 与 Tier 1 本机回环控制面 `/_akproxy/v1/*`、`localIPCBackend` 接入统一 `Backend`、`serve`、`start`/`stop`/`restart`/`port-fix`、`log`/`logs`、全局 `-y`/`--yes` 生效 |
+| **P1b** | **已交付（当前 PR）** | 离线 Tier 2 写门禁（`CLI_MIGRATION_REQUIRED` / 默认目录校验后自动初始化 / 自定义目录 `CONFIG_NOT_INITIALIZED`）与 Tier 1 CRUD 控制面路由、共享 9 键 `settings_schema.go` 与多键 `setting [list\|get\|set\|reset\|validate]`（`settings`/`config`）、`key [list\|add\|label\|rotate\|rm]`/`keys`、`source [list\|show\|templates\|add\|refresh\|rm]`/`sources`、`login` 与 `account [list\|show\|login\|reauth\|refresh\|rm]`/`accounts` |
 | **P2** | 规划中（依赖 PR `#54`/`#55`） | 仅本机 Tier 1 IPC 的 `plugin`/`plugins` 生命周期与审批门禁、统一插件账号与额度（本机实时 / 远程仅缓存）、加固远程 Tier 3 `/api/v1/*`（无口令 `403`、默认 HTTPS、远程插件二次解析拦截）与远程登录对齐 |
 | **P3** | 规划中（依赖 PR `#45` 重构） | 仅本机两步式 `import [scan\|apply]`，以及按需延后项（`log -f`、`plugin move\|prefer\|update --all`、桌面纯 UI 偏好、`app open\|quit`、`usage wait`） |
 
@@ -43,7 +43,7 @@
 
 - `stdout` 仅输出命令结果数据（普通文本、单值或合法 UTF-8 JSON）；`stderr` 仅输出错误信息、交互提问与人类模式告警。
 - `--json` 模式下禁止交互提问与散文告警，输出 2 空格缩进且不转义 HTML 字符的 JSON。
-- `usage [服务] --json` 严格保持既有顶层 JSON 数组（`[]SubscriptionUsageEntry`）向后兼容；其他命令的 `--json` 成功输出使用独立于前端 Wails 绑定的 CLI 数据结构（`[P0a]` 覆盖 `model` 子命令，`[P0b]` 覆盖全部只读发现、连接与诊断命令，`[P1a]` 覆盖 `init`、`start`、`stop`、`restart`、`port-fix`、`log`，`[P1b+]` 覆盖后续新增命令）。对于完成检测但返回负向结果的诊断/探测命令（`doctor`、`healthcheck`、`setting validate`，退出码 `1`），`--json` 将其结构化报告 DTO（`DoctorDTO` / `HealthcheckDTO` / `SettingsValidateDTO`）写入 `stdout` 且 `stderr` 为空。
+- `usage [服务] --json` 严格保持既有顶层 JSON 数组（`[]SubscriptionUsageEntry`）向后兼容；其他命令的 `--json` 成功输出使用独立于前端 Wails 绑定的 CLI 数据结构（`[P0a]` 覆盖 `model` 子命令，`[P0b]` 覆盖全部只读发现、连接与诊断命令，`[P1a]` 覆盖 `init`、`start`、`stop`、`restart`、`port-fix`、`log`，`[P1b]` 覆盖 `setting`、`key`/`keys`、`source`/`sources`、`login`、`account`/`accounts`，`[P2+]` 覆盖后续新增命令）。对于完成检测但返回负向结果的诊断/探测命令（`doctor`、`healthcheck`、`setting validate`，退出码 `1`），`--json` 将其结构化报告 DTO（`DoctorDTO` / `HealthcheckDTO` / `SettingsValidateDTO`）写入 `stdout` 且 `stderr` 为空。
 - 所有来自外部账号、厂商套餐、上游诊断、插件描述或日志的不可信文本在写入终端前剥离 C0/C1 控制字符及 ANSI/CSI/OSC 等转义序列，防止剪贴板注入（OSC 52）与终端伪造。
 
 ### 3. 版本、详细日志与快路径 `[P0a/P0b]`
@@ -90,7 +90,7 @@
 | `--verbose` | — | `[P0a]` | 人类错误输出展示脱敏诊断细节（仅长参数） |
 | `-h`, `--help` | — | `[P0a]` | 快路径帮助（零磁盘/网络副作用） |
 | `-v`, `--version` | — | `[P0a]` | 输出裸 `<Version>\n` |
-| `-y`, `--yes` | — | `[P1a]` | 非交互环境确认破坏性或停机操作（`[P1a]` 用于 `stop`，`[P1b]` 扩展至 CRUD 删除/轮换，`[P2]` 插件授权还须绑定审阅产物） |
+| `-y`, `--yes` | — | `[P1a/P1b]` | 非交互环境确认破坏性或停机操作（`[P1a]` 用于 `stop`，`[P1b]` 扩展至 `key rm`/`key rotate`、`source rm` 与 `account rm`，`[P2]` 插件授权还须绑定审阅产物） |
 | `--server <url>` | `AKPROXY_SERVER` | `[P2]` | 指定远程 Server 管理端地址（非回环默认要求 HTTPS） |
 | `--allow-insecure-http` | — | `[P2]` | 显式允许非回环 `--server` 使用明文 HTTP |
 | `--token-env <VAR>` / `--token-stdin` | `AKPROXY_WEB_TOKEN` | `[P2]` | 远程管理端 Basic 口令来源（不提供明文 `--token` 命令行参数） |
@@ -99,9 +99,9 @@
 ### 7. 敏感输入、只读边界与初始化规则
 
 - **纯只读零写入 `[P0a/P0b]`**：所有只读路径绝不创建缺失配置目录，绝不隐式把遗留 v1 `sources.json` 写回磁盘（仅内存解码为 v2 视图）；未知参数或参数校验失败一律零磁盘写入。
-- **区分无宿主依赖与纯网络离线 `[P0a/P0b/P1a]`**：`usage`、`doctor` 默认不依赖运行中宿主但会联网查询；`model get`（不带 `--effective`）、`model clear`、`agent list`/`agents`、`doctor --offline`、`setting validate`、`log`/`logs`、`version`、`completion` 严格不访问网络；`connect` 与 `env` 零外部/上游网络请求（存在运行中本机宿主时查询本机回环 Tier 1 `/_akproxy/v1/status`，否则纯离线读取本地配置）。
-- **凭据输入与脱敏 `[P0a/P0b/P1a/P1b+]`**：启动器启动子进程前清理环境中的 `AKPROXY_WEB_TOKEN` 等管理与控制面凭据（`[P0a]`）；`usage` 遵循 `app.json` 的 `livestream` 直播打码偏好并支持 `--unredacted`（`[P0a]`）；`doctor`、`agent inspect`、`connect` 默认脱敏敏感信息（`[P0b]`）；`env` 未传 `--reveal` 时只输出 `*_BASE_URL` 并在 `stderr` 提示，绝不输出伪造遮罩占位密钥（`[P0b]`）；`log`/`logs` 输出经 `termsafe` 净化剥离控制字符（`[P1a]`）；一切导入密钥/口令的写命令提供 `--*-stdin`、`--*-env` 或隐藏 TTY 输入，不强制明文放进命令行参数（`[P1b+]`）。
-- **Day-1 初始化与防误建 `[P1a]`**：以有效配置状态（`config.yaml` 存在且可读）而非空目录存在与否判定初始化（适配 Docker 空挂载卷）；默认配置目录在参数校验通过后允许自动初始化；需已初始化配置的操作命令（如不带 `--init` 的 `serve`）遇到未初始化的自定义 `--config-dir` 时以 `CONFIG_NOT_INITIALIZED`（退出码 `2`）快速失败，需显式运行 `init` 或 `serve --init`（`status`、`doctor`、`setting validate` 等显式检查/校验命令则直接检查未初始化自定义目录）；已存在但损坏或不完整的配置拒绝静默覆盖（`CONFIG_READ_FAILED`）。
+- **区分无宿主依赖与纯网络离线 `[P0a/P0b/P1a/P1b]`**：`usage`、`doctor` 默认不依赖运行中宿主但会联网查询；`model get`（不带 `--effective`）、`model clear`、`agent list`/`agents`、`doctor --offline`、`setting validate`、`log`/`logs`、`version`、`completion` 严格不访问网络；`setting list`/`setting get`、`key list`/`keys`、`source list`/`sources`、`source show`、`account show`、`connect` 与 `env` **零外部/上游网络请求**（`source show` 与 `account show` 绝不触发上游探测或额度刷新；存在运行中本机宿主时查询本机回环 Tier 1 `/_akproxy/v1/*`，否则纯离线读取本地配置）。
+- **凭据输入与脱敏 `[P0a/P0b/P1a/P1b]`**：启动器启动子进程前清理环境中的 `AKPROXY_WEB_TOKEN` 等管理与控制面凭据（`[P0a]`）；`usage` 遵循 `app.json` 的 `livestream` 直播打码偏好并支持 `--unredacted`（`[P0a]`）；`doctor`、`agent inspect`、`connect`、`key list`/`keys`、`source list`/`sources`、`account list`/`accounts`、`setting list`/`setting get` 默认脱敏敏感信息（`[P0b/P1b]`）；`env` 未传 `--reveal` 时只输出 `*_BASE_URL` 并在 `stderr` 提示，绝不输出伪造遮罩占位密钥（`[P0b]`）；`log`/`logs` 输出经 `termsafe` 净化剥离控制字符（`[P1a]`）；一切导入密钥/口令的写命令提供 `--*-stdin`、`--*-env` 或隐藏 TTY 输入，不强制明文放进命令行参数（`[P1b]`）。
+- **Day-1 初始化与离线写门禁 `[P1a/P1b]`**：以有效配置状态（`config.yaml` 存在且可读）而非空目录存在与否判定初始化（适配 Docker 空挂载卷）；默认配置目录在参数校验通过后允许自动初始化（`[P1b]` 覆盖 `setting set`/`reset`、`key add`、`source add`、`login` 等离线写操作）；需已初始化配置的操作命令（如不带 `--init` 的 `serve` 及各 P1b 离线写命令）遇到未初始化的自定义 `--config-dir` 时以 `CONFIG_NOT_INITIALIZED`（退出码 `2`、`outcome: "unchanged"`）快速失败，需显式运行 `init` 或 `serve --init`（`status`、`doctor`、`setting validate` 等显式检查/校验命令则直接检查未初始化自定义目录）；离线写命令遇到已初始化但缺少 `ownershipProtocol >= 1` 的遗留无锁配置时以 `CLI_MIGRATION_REQUIRED`（退出码 `2`、`outcome: "unchanged"`）拒绝写入；已存在但损坏或不完整的配置拒绝静默覆盖（`CONFIG_READ_FAILED`）。
 
 ## 已交付能力（P0a）
 
@@ -197,7 +197,7 @@
 - `version [--json]`：快路径零磁盘、零 `UserConfigDir` 输出完整构建与实例元数据（版本、提交、构建模式、平台架构、Go 版本、实例名与默认端口），与保持裸 `<Version>\n` 的 `-v`/`--version` 职责分离。
 - `completion <bash|zsh|fish|powershell>`（别名 `completions`）：快路径零磁盘、零 `UserConfigDir` 按当前构建实例名（`akproxy` 或 `akproxy-dev`）动态生成 Shell 补全脚本；未知 Shell 名称或未知参数返回退出码 `2`。
 
-## 已交付能力（P1a，当前 PR）
+## 已交付能力（P1a）
 
 ### 1. 宿主生命周期独占锁、所有权协议与 `init`
 
@@ -227,17 +227,67 @@
 - **`port-fix [--json]`**：经 Tier 1 控制面调用宿主 `SwitchToAvailablePort()` 切换至可用端口以解决 `PORT_IN_USE`。
 - **`log [--path] [-n <lines>]`**（薄复数快捷命令 `logs`）：纯本机离线只读查看运行日志文件路径（`--path`）或经 `termsafe` 净化的最近 `N` 行日志（日志文件缺失时安全处理；实时跟踪 `-f` 延后至 P3）。
 
-## 规划阶段能力（P1b – P3）
+## 已交付能力（P1b，当前 PR）
 
-> 以下章节记录 Final v3 已确认但**尚未在当前 P1a PR 中交付**的后续阶段需求，待对应阶段实现时同步提升稳定契约至 `docs/spec.md`。
+### 1. 离线 Tier 2 写入门禁与 Tier 1 控制面 CRUD 路由
 
-### P1b：核心 CRUD 与多键设置 `[规划中]`
+- **运行中宿主路由**：存在经活体校验的本机宿主时，P1b 所有设置、密钥、API 来源与账号变更均通过 Tier 1 本机回环控制面 `/_akproxy/v1/*` 执行（复用同一回环 `Host`、`Origin`/`Referer`/`Sec-Fetch-*` 拒绝、常时 256-bit Bearer token 校验与 `Proxy: nil` 禁重定向规则）：
+  - 设置：`GET /_akproxy/v1/settings`、`POST /_akproxy/v1/settings/{apply,reset}`
+  - 客户端密钥：`GET /_akproxy/v1/keys`（默认脱敏，仅 `?reveal=1` 返回明文）、`POST /_akproxy/v1/keys/{add,label,rotate,delete}`
+  - API 来源：`GET /_akproxy/v1/sources`、`GET /_akproxy/v1/sources/{show,templates}`、`POST /_akproxy/v1/sources/{add,refresh,delete}`
+  - 账号与订阅：`GET /_akproxy/v1/accounts`、`GET /_akproxy/v1/accounts/show`、`POST /_akproxy/v1/accounts/{login,reauth,refresh,delete}`
+  - 错误响应除 `AppError` 字段外显式携带诚实 `outcome`。
+- **离线 Tier 2 写门禁**：无运行中宿主时，所有 P1b 写命令在参数校验通过后获取独占 `.akproxy.lock`：
+  - 遇损坏配置返回 `CONFIG_READ_FAILED`（零写入）；
+  - 遇未初始化自定义 `--config-dir` 返回 `CONFIG_NOT_INITIALIZED`（退出码 `2`、`outcome: "unchanged"`，须先运行 `init` 或 `serve --init`）；
+  - 遇未初始化默认配置目录，在参数校验通过后执行自动初始化；
+  - 遇已初始化但缺少 `ownershipProtocol >= 1` 的遗留无锁配置，返回 `CLI_MIGRATION_REQUIRED`（退出码 `2`、`outcome: "unchanged"`），要求启动一次 P1a+ 宿主或关闭旧宿主后运行 `init --migrate-lock`。
+  - 取锁失败且控制面不可达时返回 `CLI_DAEMON_CONFLICT`（`outcome: "unchanged"`），绝不降级直写。
 
-- **离线写入协议校验**：离线 CLI 写入遇到已初始化但缺少 `ownershipProtocol >= 1` 的遗留无锁配置时，返回 `CLI_MIGRATION_REQUIRED`（退出码 `2`，`outcome: "unchanged"`），要求启动一次 P1a+ 宿主或运行 `init --migrate-lock`。
-- **账号与登录**：`login <service>`、`account [list|show|login|reauth|refresh|rm]`（复数 `accounts [service]`），覆盖十家内置订阅的浏览器 OAuth、设备码、无浏览器回调粘贴、Key 绑定与同账号同站点重授权；`account show` 严格纯离线不触发探测或额度查询。
-- **API 来源**：`source [list|show|templates|add|refresh|rm]`（复数 `sources`），管理 `sources.json` 中的模板/手动 API 来源并保留 `config.yaml` 注释；`source show` 严格纯离线展示快照。
-- **客户端密钥**：`key [list|add|label|rotate|rm]`（复数 `keys`）；破坏性变更（`label`/`rotate`/`rm`）强制使用稳定 `sha256` 前缀或唯一标签；保留至少一把客户端密钥不变量。
-- **核心设置**：`setting [list|get|set|reset]`（在 P0b 已交付 `validate` 基础上补全读写子命令，别名 `settings` / `config`），支持单键与多键 `set k1=v1 k2=v2`（联合校验、每文件至多一写、至多一次监听重启），覆盖 9 项核心点分键：`service.listen`、`service.port`、`service.proxy-url`、`service.routing-strategy`、`service.debug`、`app.language`、`app.livestream`、`app.usage-percent-mode`、`app.usage-reset-mode`。
+### 2. 规范 9 键核心设置（`setting` / `settings` / `config`）
+
+- 共享单一事实来源 `internal/desktop/settings_schema.go`，覆盖以下 9 项核心点分键（桌面纯 UI 偏好 `theme`/`sound`/`pacing`/`update.*` 仍延后至 P3）：
+
+| 规范键 | 存储文件 | 允许值 / 类型 | 默认值 | 运行中宿主副作用 |
+| :--- | :--- | :--- | :--- | :--- |
+| `service.listen` | `config.yaml` | `local` \| `all` \| `<ip-or-host>` | `local`（`127.0.0.1`） | 平滑监听重启 |
+| `service.port` | `config.yaml` | `1..65535` 整数 | `desktop.DefaultPort()`（`8317` / `18317`） | 平滑监听重启 |
+| `service.proxy-url` | `config.yaml` | `system` \| `""` \| `http\|https\|socks5\|socks5h://...` | `system`（`""`） | 零重启热重载（`get`/`list` 脱敏 userinfo） |
+| `service.routing-strategy` | `config.yaml` | `round-robin` \| `weighted-round-robin` \| `fill-first` | `round-robin` | 零重启热重载 |
+| `service.debug` | `config.yaml` | `on` \| `off`（兼容 `true`\|`false`） | `off` | 零重启热重载 |
+| `app.language` | `app.json` | `system` \| `zh-CN` \| `en` | `system` | 立即生效 |
+| `app.livestream` | `app.json` | `on` \| `off`（兼容 `true`\|`false`） | `off` | 立即生效 |
+| `app.usage-percent-mode` | `app.json` | `left` \| `used` | `left` | 立即生效 |
+| `app.usage-reset-mode` | `app.json` | `countdown` \| `exact` | `countdown` | 立即生效 |
+
+- 子命令：`setting [list|get <key>|set <k=v>...|set <k> <v>|reset <key>|validate] [--json]`（别名 `settings`、`config`；`validate` 为 P0b 已交付纯只读校验）。未知键提供拼写纠错建议（`did you mean`）并返回退出码 `2`、`outcome: "unchanged"`。
+- **多键联合写入不变量**：`set k1=v1 k2=v2` 在任何落盘前统一校验全部键与值（任一非法即零写入并返回 `outcome: "unchanged"`）；每个底层存储文件（`config.yaml` / `app.json`）至多写入一次，运行中宿主至多触发一次监听重启；若 `config.yaml` 已落盘但监听重启失败（如 `PORT_IN_USE`）诚实报告 `outcome: "persisted"`，若 `config.yaml` 成功而 `app.json` 失败诚实报告 `outcome: "partial"`。
+
+### 3. 客户端密钥管理（`key` / `keys`）
+
+- 提供 `key [list|add|label|rotate|rm]` 与薄复数快捷命令 `keys`（等价 `key list`）。
+- **脱敏与输入**：`list` 默认脱敏显示（`index`、8 位 `sha256` 前缀 `id`、`label`、`keyMask`、`createdAt`），仅传 `--reveal` 时展示明文；`add` 支持 `--label <name>`、`--value-stdin` 与 `--value-env <VAR>`，省略值时自动生成 `sk-<48hex>` 并仅在本次返回中打印完整新密钥。
+- **稳定引用与不变量**：`label <stable-ref> <name|--clear>`、`rotate <stable-ref>` 与 `rm <stable-ref>` **强制使用稳定标识**——至少 6 位十六进制 `sha256` 前缀（可选 `sha256:` 前缀，存在歧义时拒绝）或唯一标签，**禁止使用会随增删漂移的数字序号**。
+- **至少一把密钥与零停机轮换**：删除最后一把密钥以 `NO_CLIENT_KEYS` 拒绝；`rotate` 生成新密钥并保留原标签与 `>=1` 不变量，面向生产零停机场景推荐两步式 `key add` → 迁移客户端 → `key rm`。
+- **确认门禁**：非交互环境下执行 `rm` 或 `rotate` 缺少全局 `-y`/`--yes` 时返回 `CLI_CONFIRM_REQUIRED`（退出码 `2`、`outcome: "unchanged"`）。
+
+### 4. API 来源管理（`source` / `sources`）
+
+- 提供 `source [list|show|templates|add|refresh|rm]` 与薄复数快捷命令 `sources`（等价 `source list`），统一管理 `APISources("custom")`（不含订阅 Key 计划）。
+- `list [--search <q>] [--json] [--unredacted]` 使用纯只读解码器读取 `sources.json` 并默认脱敏密钥；`show <id> [--json]` 为**严格纯只读快照**，绝不触发上游探测；`templates [--refresh] [--search <q>] [--json]` 浏览或刷新 `models.dev` 可反代模板。
+- `add` 支持 `<template-id>` 或 `--url <base-url>`，凭据输入支持 `--api-key-stdin`、`--api-key-env <VAR>` 或交互终端隐藏输入（不强制明文放进命令行参数），提交前完成上游探测并在不破坏 `config.yaml` 注释的前提下写入 `sources.json`；`refresh <id>` 重新探测并热重载。
+- `rm <id>` 在非交互环境下缺少 `-y`/`--yes` 时返回 `CLI_CONFIRM_REQUIRED`（退出码 `2`、`outcome: "unchanged"`）；损坏的 `sources.json` 返回 `CONFIG_READ_FAILED` 且绝不按空列表覆写。
+
+### 5. 账号与订阅登录（`login` / `account` / `accounts`）
+
+- 提供顶层快捷命令 `login <service>` 与 `account [list|show|login|reauth|refresh|rm]`、薄复数快捷命令 `accounts [service]`（等价 `account list [service]`），覆盖全部十家内置订阅（浏览器 OAuth、设备码与 Key 计划）。
+- `login <service>` / `account login <service>` 支持 `--site kimi|kimi-ai`、`--no-open`、`--timeout <dur>` 以及 Key 计划的 `--api-key-stdin`/`--api-key-env <VAR>`；交互式设备码登录（`copilot`/`meta`）及设备码账号重授权拒绝 `--json`（`CLI_NON_INTERACTIVE`，退出码 `2`、`outcome: "unchanged"`）以维护 `--json` 输出流纯净。
+- `account show <id> [--json] [--unredacted]` 为**严格纯只读快照**，绝不触发上游探测或额度查询。
+- `account reauth <id>` 强制执行 `sameAccountStore` 同账号同站点重授权校验（登录到不同账号时不写入，拒绝缺少稳定身份标识的旧版时间戳 Kimi 凭据文件）；`account refresh <id>` 刷新 Key 计划模型目录；`account rm <id>` 删除 OAuth 凭据或 Key 计划记录并在非交互环境下要求 `-y`/`--yes`（否则 `CLI_CONFIRM_REQUIRED`，退出码 `2`、`outcome: "unchanged"`）。
+
+## 规划阶段能力（P2 – P3）
+
+> 以下章节记录 Final v3 已确认但**尚未在当前 P1b PR 中交付**的后续阶段需求，待对应阶段实现时同步提升稳定契约至 `docs/spec.md`。
 
 ### P2：插件生命周期与加固远程控制面 `[规划中，依赖 PR #54/#55]`
 
@@ -271,7 +321,7 @@
 5. **`healthcheck` 与快路径隔离**：`healthcheck` 显式提供 `--url`、`--port` 或 `--admin` 时不调用 `UserConfigDir` 且零磁盘访问；默认探测 `/healthz`，`--admin` 探测 `/health`（与 `--port` 组合时以 `--port` 覆盖管理端口，否则采用 `WAILS_SERVER_HOST`/`127.0.0.1` 与 `WAILS_SERVER_PORT`/`8080`）；`--wait --timeout` 按期轮询并响应中断（`130`）；回环直连禁代理禁重定向；退出码严格区分 `0`/`1`/`2`（`--json` 下退出码 `1` 输出 `HealthcheckDTO` 至 `stdout` 且 `stderr` 为空，退出码 `2` 或 `130` 输出错误信封至 `stderr` 且 `stdout` 为空）。
 6. **`setting validate`、`version`、`completion` 与实例/双语门禁**：`setting validate [--json]`（`settings`/`config` 别名）纯只读校验全部配置文件，对未初始化自定义 `--config-dir` 直接在报告中指出缺失 `config.yaml` 并返回退出码 `1`（`--json` 下输出 `SettingsValidateDTO` 至 `stdout` 且 `stderr` 为空；无法解析配置目录或用法错误返回退出码 `2` 且向 `stderr` 输出错误信封）；`version [--json]` 与 `completion <bash|zsh|fish|powershell>`（`completions` 别名）走快路径不依赖 `HOME`/`XDG_CONFIG_HOME` 且零磁盘写入；`-v`/`--version` 维持裸 `<Version>\n`；以 `akproxy-dev` 构建时 `version`、`status`、`completion` 与文案同步隔离至 `akproxy-dev` 与默认端口 `18317`；`--lang en` 零未翻译中文泄漏，新增代码全部通过 `internal/cli` AST 守卫。
 
-### P1a 验收（当前 PR 门禁）
+### P1a 验收（已交付回归门禁）
 
 1. **宿主独占锁与 `profile.json` 迁移**：桌面、`akproxy-server` 与 `akproxy serve` 在初始化前取得 `.akproxy.lock` 并持续持有至退出，写入 `profile.json`（`{"ownershipProtocol": 1}`）；并发取锁失败且 `runtime.json` 不可达时返回 `CLI_DAEMON_CONFLICT`（`outcome: "unchanged"`）不降级直写。
 2. **`init` 与有效配置判定**：空目录（如 Docker 空挂载卷）判定为未初始化，`init [--host <ip>] [--json]` 显式创建有效配置并写入 `ownershipProtocol: 1`；对已初始化有效配置幂等，对损坏配置返回 `CONFIG_READ_FAILED` 拒绝覆写；`init --migrate-lock` 为遗留无锁有效配置完成一次性迁移且不提供 `--force-offline`。
@@ -279,8 +329,15 @@
 4. **`localIPCBackend` 无缝发现**：运行中宿主存在时，`status`、`doctor`、`models`、`agent inspect`、启动器、`connect` 与 `env` 自动经 `localIPCBackend` 获取 Tier 1 实时地址与状态（通配监听地址改写为 `127.0.0.1`），无运行中宿主时安全回退本机只读/探测实现。
 5. **`serve` 排空与生命周期命令**：`serve [--init] [--host] [--port] [--public-url] [--drain <dur>]` 在自定义未初始化目录且无 `--init` 时以 `CONFIG_NOT_INITIALIZED`（退出码 `2`）拒绝；`--public-url` 复用 `desktop.ParsePublicURL` 且错误不回显原始输入；收到 `SIGTERM` 立即将 `/healthz` 切为 `503` 并按 `--drain`/`AKPROXY_DRAIN`（默认 `7s`，无隐藏环境推断）排空退出。`start [--wait --timeout]` 在无宿主时报 `SERVICE_NOT_RUNNING`；`stop` 在非交互缺少 `-y`/`--yes` 时报 `CLI_CONFIRM_REQUIRED`（退出码 `2`，`outcome: "unchanged"`）；`restart [--wait --timeout]` 与 `port-fix` 经 Tier 1 生效；`log [--path] [-n <lines>]`（复数 `logs`）纯离线读取并经 `termsafe` 净化。
 
-### P1b – P3 验收（规划阶段门禁）
+### P1b 验收（当前 PR 门禁）
 
-- **`[P1b]` 迁移拦截与核心 CRUD**：遗留无锁配置拒绝离线 CRUD 写入直至经 P1a+ 宿主或 `init --migrate-lock` 迁移（`CLI_MIGRATION_REQUIRED`）；多键 `setting set` 单次校验并至多触发一次重启；`key rm/rotate/label` 拒绝易变序号并守住至少一把密钥不变量。
+1. **离线写门禁与 Tier 1 路由**：未迁移旧配置（`ownershipProtocol < 1`）执行任意 P1b 离线写操作均返回 `CLI_MIGRATION_REQUIRED`（退出码 `2`、`outcome: "unchanged"`、零写入）；未初始化自定义 `--config-dir` 返回 `CONFIG_NOT_INITIALIZED`（退出码 `2`、`outcome: "unchanged"`）；默认目录仅在参数校验通过后自动初始化；运行中宿主存在时全部 P1b CRUD 与设置变更经 Tier 1 `/_akproxy/v1/*` 执行并携带诚实 `outcome`。
+2. **规范 9 键设置与多键写入**：`setting`/`settings`/`config` 的 `list`/`get`/`set`/`reset`/`validate` 准确覆盖全部 9 个规范键并脱敏 `service.proxy-url` 凭据；多键 `set k1=v1 k2=v2` 先联合校验（非法键/值零写入、`outcome: "unchanged"`），每存储文件至多一写、运行中宿主至多一次监听重启，并在重启失败或部分成功时诚实返回 `persisted`/`partial`。
+3. **`key` / `keys` 稳定引用与零停机轮换**：`key list`/`keys` 默认脱敏（仅 `--reveal` 输出明文）；`key add` 支持 `--value-stdin`/`--value-env` 与 `--label`；`label`/`rotate`/`rm` 强制要求稳定 `sha256` 前缀（`>=6` 位十六进制）或唯一标签并拒绝歧义或易变序号；守住至少一把客户端密钥不变量；非交互 `rm`/`rotate` 缺 `-y`/`--yes` 返回 `CLI_CONFIRM_REQUIRED`（退出码 `2`、`outcome: "unchanged"`）；写入保留 `config.yaml` 注释。
+4. **`source` / `sources`**：`source` 仅管理 `APISources("custom")`；`source show` 纯只读零探测；`source add` 支持 `--api-key-stdin`/`--api-key-env`/隐藏 TTY 并保留 `config.yaml` 注释；损坏 `sources.json` 拒覆写；非交互 `rm` 缺 `-y`/`--yes` 返回 `CLI_CONFIRM_REQUIRED`（退出码 `2`、`outcome: "unchanged"`）。
+5. **`login` / `account` / `accounts`**：覆盖十家内置订阅的浏览器 OAuth、设备码与 Key 计划，支持 `--site kimi|kimi-ai`、`--no-open`、`--timeout` 与 `--api-key-stdin`/`--api-key-env`；`account show` 纯只读零探测；`reauth` 执行 `sameAccountStore` 校验并拒绝缺少稳定 ID 的旧版时间戳 Kimi 文件；非交互 `rm` 缺 `-y`/`--yes` 返回 `CLI_CONFIRM_REQUIRED`（退出码 `2`、`outcome: "unchanged"`）。
+
+### P2 – P3 验收（规划阶段门禁）
+
 - **`[P2]` 插件审批与远程边界**：`plugin review` 冷目录自动刷新；非交互 `plugin install --yes` 未绑定审阅产物或扩展权限未重新确认均被拒绝；P2 拒绝 `RequiresLocalService` 插件；Server 无 `AKPROXY_WEB_TOKEN` 时 `/api/v1/*` 返回 `403 REMOTE_API_DISABLED` JSON；非回环 `--server` 默认拒绝明文 HTTP；远程拒绝直接及间接插件变更且远程 `usage` 仅返回插件缓存快照；`--target plugins` 容器内 `docker exec` 走本机 Tier 1 回环成功。
 - **`[P3]` 本机导入**：`import scan` 仅输出脱敏标识，跳过 Gemini CLI，不覆盖已有凭据，远程 `--server` 拒绝。

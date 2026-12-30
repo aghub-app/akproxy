@@ -17,12 +17,37 @@ const (
 	// HeaderAppVersion identifies the host build version on every response.
 	HeaderAppVersion = "X-Akproxy-Version"
 
+	// MediaTypeNDJSON is the streaming media type used when device-code frames are emitted during login/reauth.
+	MediaTypeNDJSON = "application/x-ndjson"
+
 	// Tier 1 local loopback control endpoints.
 	PathStatus         = "/_akproxy/v1/status"
 	PathServiceStart   = "/_akproxy/v1/service/start"
 	PathServiceStop    = "/_akproxy/v1/service/stop"
 	PathServiceRestart = "/_akproxy/v1/service/restart"
 	PathServicePortFix = "/_akproxy/v1/service/port-fix"
+
+	// Tier 1 CRUD endpoints (settings, client keys, API sources, accounts).
+	PathSettings         = "/_akproxy/v1/settings"
+	PathSettingsApply    = "/_akproxy/v1/settings/apply"
+	PathSettingsReset    = "/_akproxy/v1/settings/reset"
+	PathKeys             = "/_akproxy/v1/keys"
+	PathKeysAdd          = "/_akproxy/v1/keys/add"
+	PathKeysLabel        = "/_akproxy/v1/keys/label"
+	PathKeysRotate       = "/_akproxy/v1/keys/rotate"
+	PathKeysDelete       = "/_akproxy/v1/keys/delete"
+	PathSources          = "/_akproxy/v1/sources"
+	PathSourcesShow      = "/_akproxy/v1/sources/show"
+	PathSourcesTemplates = "/_akproxy/v1/sources/templates"
+	PathSourcesAdd       = "/_akproxy/v1/sources/add"
+	PathSourcesRefresh   = "/_akproxy/v1/sources/refresh"
+	PathSourcesDelete    = "/_akproxy/v1/sources/delete"
+	PathAccounts         = "/_akproxy/v1/accounts"
+	PathAccountsShow     = "/_akproxy/v1/accounts/show"
+	PathAccountsLogin    = "/_akproxy/v1/accounts/login"
+	PathAccountsReauth   = "/_akproxy/v1/accounts/reauth"
+	PathAccountsRefresh  = "/_akproxy/v1/accounts/refresh"
+	PathAccountsDelete   = "/_akproxy/v1/accounts/delete"
 )
 
 var (
@@ -82,13 +107,140 @@ type StatusPayload struct {
 
 // ErrorResponse is the structured JSON error envelope returned by control endpoints.
 type ErrorResponse struct {
-	Error desktop.AppError `json:"error"`
+	Error   desktop.AppError `json:"error"`
+	Outcome string           `json:"outcome,omitempty"`
+}
+
+// SettingsListResponse wraps GET /_akproxy/v1/settings responses.
+type SettingsListResponse struct {
+	Values []desktop.SettingValue `json:"values"`
+}
+
+// SettingsApplyRequest is the JSON body for POST /_akproxy/v1/settings/apply.
+type SettingsApplyRequest struct {
+	Updates map[string]string `json:"updates"`
+}
+
+// SettingsResetRequest is the JSON body for POST /_akproxy/v1/settings/reset.
+type SettingsResetRequest struct {
+	Key string `json:"key"`
+}
+
+// KeysListResponse wraps GET /_akproxy/v1/keys responses.
+type KeysListResponse struct {
+	Keys []desktop.ClientKeyRecord `json:"keys"`
+}
+
+// KeyAddRequest is the JSON body for POST /_akproxy/v1/keys/add.
+type KeyAddRequest struct {
+	Value string `json:"value,omitempty"`
+	Label string `json:"label,omitempty"`
+}
+
+// KeyLabelRequest is the JSON body for POST /_akproxy/v1/keys/label.
+type KeyLabelRequest struct {
+	Ref   string `json:"ref"`
+	Label string `json:"label,omitempty"`
+	Clear bool   `json:"clear,omitempty"`
+}
+
+// KeyRefRequest is the JSON body for POST /_akproxy/v1/keys/rotate and /delete.
+type KeyRefRequest struct {
+	Ref string `json:"ref"`
+}
+
+// KeyMutationResponse wraps add/label/rotate/delete client key responses.
+type KeyMutationResponse struct {
+	Key desktop.ClientKeyRecord `json:"key"`
+}
+
+// SourcesListResponse wraps GET /_akproxy/v1/sources responses.
+type SourcesListResponse struct {
+	Sources []desktop.APISource `json:"sources"`
+}
+
+// ProviderTemplatesResponse wraps GET /_akproxy/v1/sources/templates responses.
+type ProviderTemplatesResponse struct {
+	Templates []desktop.ProviderTemplate `json:"templates"`
+}
+
+// SourceAddRequest is the JSON body for POST /_akproxy/v1/sources/add.
+// Set either TemplateID or BaseURL (never both).
+type SourceAddRequest struct {
+	TemplateID string `json:"templateId,omitempty"`
+	BaseURL    string `json:"baseUrl,omitempty"`
+	APIKey     string `json:"apiKey"`
+}
+
+// SourceIDRequest is the JSON body for POST /_akproxy/v1/sources/refresh and /delete.
+type SourceIDRequest struct {
+	ID string `json:"id"`
+}
+
+// SourceMutationResponse wraps add/refresh API source responses.
+type SourceMutationResponse struct {
+	Source desktop.APISource `json:"source"`
+}
+
+// DeleteResponse confirms deletion of a resource by ID.
+type DeleteResponse struct {
+	Deleted bool   `json:"deleted"`
+	ID      string `json:"id"`
+}
+
+// AccountsListResponse wraps GET /_akproxy/v1/accounts responses.
+type AccountsListResponse struct {
+	Accounts []desktop.AccountRecord `json:"accounts"`
+}
+
+// AccountLoginRequest is the JSON body for POST /_akproxy/v1/accounts/login.
+type AccountLoginRequest struct {
+	Service        string                        `json:"service"`
+	Site           string                        `json:"site,omitempty"`
+	APIKey         string                        `json:"apiKey,omitempty"`
+	NoOpen         bool                          `json:"noOpen,omitempty"`
+	TimeoutSeconds int                           `json:"timeoutSeconds,omitempty"`
+	OnDeviceCode   func(desktop.DeviceLoginCode) `json:"-"`
+}
+
+// AccountReauthRequest is the JSON body for POST /_akproxy/v1/accounts/reauth.
+type AccountReauthRequest struct {
+	ID             string                        `json:"id"`
+	NoOpen         bool                          `json:"noOpen,omitempty"`
+	TimeoutSeconds int                           `json:"timeoutSeconds,omitempty"`
+	OnDeviceCode   func(desktop.DeviceLoginCode) `json:"-"`
+}
+
+// AccountAuthStreamEvent is one NDJSON frame streamed during POST /_akproxy/v1/accounts/{login,reauth}
+// when Accept: application/x-ndjson is requested and a device-code prompt is emitted.
+type AccountAuthStreamEvent struct {
+	Type       string                   `json:"type"`
+	DeviceCode *desktop.DeviceLoginCode `json:"deviceCode,omitempty"`
+	Result     *desktop.LoginResult     `json:"result,omitempty"`
+	Error      *desktop.AppError        `json:"error,omitempty"`
+	Outcome    string                   `json:"outcome,omitempty"`
+}
+
+// AccountIDRequest is the JSON body for POST /_akproxy/v1/accounts/refresh and /delete.
+type AccountIDRequest struct {
+	ID string `json:"id"`
+}
+
+// AccountMutationResponse wraps refresh/delete account responses.
+type AccountMutationResponse struct {
+	Account desktop.AccountRecord `json:"account"`
 }
 
 // HTTPStatusForError maps a structured desktop.AppError code to a clean HTTP status code.
 func HTTPStatusForError(appErr *desktop.AppError) int {
 	if appErr == nil {
 		return http.StatusInternalServerError
+	}
+	if appErr.Params != nil {
+		switch appErr.Params["reason"] {
+		case "invalid_value", "invalid_ref", "numeric_index_rejected":
+			return http.StatusBadRequest
+		}
 	}
 	switch appErr.Code {
 	case desktop.ErrCodePortInUse,
@@ -97,6 +249,7 @@ func HTTPStatusForError(appErr *desktop.AppError) int {
 		desktop.ErrCodeServiceNotRunning,
 		desktop.ErrCodeDuplicateSource,
 		desktop.ErrCodeDuplicateClientKey,
+		desktop.ErrCodeAccountMismatch,
 		desktop.ErrCodeUpdateBusy:
 		return http.StatusConflict
 	case desktop.ErrCodeInvalidPort,

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -88,6 +89,36 @@ type Backend interface {
 	StopService(ctx context.Context) (*control.StatusPayload, error)
 	RestartService(ctx context.Context) (*control.StatusPayload, error)
 	PortFix(ctx context.Context) (*control.StatusPayload, error)
+
+	// P1b Settings
+	ListSettings(ctx context.Context) ([]desktop.SettingValue, error)
+	GetSetting(ctx context.Context, key string) (desktop.SettingValue, error)
+	ApplySettings(ctx context.Context, updates map[string]string) (desktop.SettingsApplyResult, error)
+	ResetSetting(ctx context.Context, key string) (desktop.SettingsApplyResult, error)
+
+	// P1b Client API Keys
+	ListClientKeys(ctx context.Context, reveal bool) ([]desktop.ClientKeyRecord, error)
+	AddClientKey(ctx context.Context, value, label string) (desktop.ClientKeyRecord, error)
+	LabelClientKey(ctx context.Context, ref, label string, clear bool) (desktop.ClientKeyRecord, error)
+	RotateClientKey(ctx context.Context, ref string) (desktop.ClientKeyRecord, error)
+	DeleteClientKey(ctx context.Context, ref string) (desktop.ClientKeyRecord, error)
+
+	// P1b Custom API Sources
+	ListCustomSources(ctx context.Context, search string) ([]desktop.APISource, error)
+	ShowCustomSource(ctx context.Context, id string) (desktop.APISourceDetail, error)
+	ListProviderTemplates(ctx context.Context, refresh bool, search string) ([]desktop.ProviderTemplate, error)
+	AddTemplateSource(ctx context.Context, templateID, apiKey string) (desktop.APISource, error)
+	AddCustomSource(ctx context.Context, apiKey, rawBaseURL string) (desktop.APISource, error)
+	RefreshCustomSource(ctx context.Context, id string) (desktop.APISource, error)
+	DeleteCustomSource(ctx context.Context, id string) error
+
+	// P1b Accounts & Subscriptions
+	ListAccounts(ctx context.Context, serviceFilter string) ([]desktop.AccountRecord, error)
+	ShowAccount(ctx context.Context, id string) (desktop.AccountDetailRecord, error)
+	LoginAccount(ctx context.Context, req desktop.LoginRequest) (desktop.LoginResult, error)
+	ReauthorizeAccount(ctx context.Context, id string, req desktop.LoginRequest) (desktop.LoginResult, error)
+	RefreshAccount(ctx context.Context, id string) (desktop.AccountRecord, error)
+	DeleteAccount(ctx context.Context, id string) (desktop.AccountRecord, error)
 }
 
 // Test hooks for local inspection and Tier 1 discovery helpers.
@@ -107,13 +138,23 @@ func newLocalOfflineBackend(ctx *cliContext) Backend {
 }
 
 func (b *localOfflineBackend) Capabilities() Capabilities {
+	canMutate := false
+	if b != nil && b.ctx != nil {
+		if paths, err := b.ctx.paths(); err == nil {
+			if initialized, initErr := desktop.IsProfileInitialized(paths); initErr == nil && initialized {
+				if proto, protoErr := desktop.ReadOwnershipProtocol(paths); protoErr == nil && proto >= desktop.OwnershipProtocolVersion {
+					canMutate = true
+				}
+			}
+		}
+	}
 	return Capabilities{
 		Mode:                  BackendModeLocalOffline,
 		CanControlService:     false,
 		CanManagePlugins:      false,
 		CanRunLivePluginUsage: false,
 		CanImportLocal:        false,
-		CanMutateOffline:      false,
+		CanMutateOffline:      canMutate,
 		SupportsRemoteLogin:   false,
 	}
 }
@@ -600,6 +641,359 @@ func (b *localOfflineBackend) PortFix(_ context.Context) (*control.StatusPayload
 	return nil, b.noLiveHostError()
 }
 
+// --- P1b localOfflineBackend CRUD ---
+
+func (b *localOfflineBackend) allowDefaultAutoInit() bool {
+	return !b.ctx.customConfigDir
+}
+
+func (b *localOfflineBackend) ListSettings(reqCtx context.Context) ([]desktop.SettingValue, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return nil, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return nil, err
+	}
+	vals, err := desktop.ListSettingsReadOnly(paths)
+	if err != nil {
+		return nil, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return vals, nil
+}
+
+func (b *localOfflineBackend) GetSetting(reqCtx context.Context, key string) (desktop.SettingValue, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.SettingValue{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.SettingValue{}, err
+	}
+	val, err := desktop.GetSettingReadOnly(paths, key)
+	if err != nil {
+		return desktop.SettingValue{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return val, nil
+}
+
+func (b *localOfflineBackend) ApplySettings(reqCtx context.Context, updates map[string]string) (desktop.SettingsApplyResult, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.SettingsApplyResult{Outcome: string(OutcomeUnchanged)}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.SettingsApplyResult{Outcome: string(OutcomeUnchanged)}, err
+	}
+	res, err := desktop.ApplySettingsOffline(paths, updates, b.allowDefaultAutoInit())
+	if err != nil {
+		return res, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return res, nil
+}
+
+func (b *localOfflineBackend) ResetSetting(reqCtx context.Context, key string) (desktop.SettingsApplyResult, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.SettingsApplyResult{Outcome: string(OutcomeUnchanged)}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.SettingsApplyResult{Outcome: string(OutcomeUnchanged)}, err
+	}
+	res, err := desktop.ResetSettingOffline(paths, key, b.allowDefaultAutoInit())
+	if err != nil {
+		return res, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return res, nil
+}
+
+func (b *localOfflineBackend) ListClientKeys(reqCtx context.Context, reveal bool) ([]desktop.ClientKeyRecord, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return nil, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return nil, err
+	}
+	// Read with plaintext internally so CLI applies opaque masking (<16 runes),
+	// then scrub PlainKey whenever reveal is false.
+	records, err := desktop.ListClientKeysReadOnly(paths, true)
+	if err != nil {
+		return nil, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	for i := range records {
+		if records[i].PlainKey != "" {
+			records[i].KeyMask = maskClientKeyForCLI(records[i].PlainKey)
+		}
+		if !reveal {
+			records[i].PlainKey = ""
+		}
+	}
+	return records, nil
+}
+
+func (b *localOfflineBackend) AddClientKey(reqCtx context.Context, value, label string) (desktop.ClientKeyRecord, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.ClientKeyRecord{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.ClientKeyRecord{}, err
+	}
+	rec, err := desktop.AddClientKeyOffline(reqCtx, paths, b.allowDefaultAutoInit(), value, label)
+	if err != nil {
+		return desktop.ClientKeyRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	if rec.PlainKey != "" {
+		rec.KeyMask = maskClientKeyForCLI(rec.PlainKey)
+	}
+	return rec, nil
+}
+
+func (b *localOfflineBackend) LabelClientKey(reqCtx context.Context, ref, label string, clear bool) (desktop.ClientKeyRecord, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.ClientKeyRecord{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.ClientKeyRecord{}, err
+	}
+	rec, err := desktop.LabelClientKeyOffline(reqCtx, paths, b.allowDefaultAutoInit(), ref, label, clear)
+	if err != nil {
+		return desktop.ClientKeyRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	rec.KeyMask = sanitizeKeyMaskForCLI(rec)
+	return rec, nil
+}
+
+func (b *localOfflineBackend) RotateClientKey(reqCtx context.Context, ref string) (desktop.ClientKeyRecord, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.ClientKeyRecord{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.ClientKeyRecord{}, err
+	}
+	rec, err := desktop.RotateClientKeyOffline(reqCtx, paths, b.allowDefaultAutoInit(), ref)
+	if err != nil {
+		return desktop.ClientKeyRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	if rec.PlainKey != "" {
+		rec.KeyMask = maskClientKeyForCLI(rec.PlainKey)
+	}
+	return rec, nil
+}
+
+func (b *localOfflineBackend) DeleteClientKey(reqCtx context.Context, ref string) (desktop.ClientKeyRecord, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.ClientKeyRecord{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.ClientKeyRecord{}, err
+	}
+	rec, err := desktop.DeleteClientKeyOffline(reqCtx, paths, b.allowDefaultAutoInit(), ref)
+	if err != nil {
+		return desktop.ClientKeyRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	rec.KeyMask = sanitizeKeyMaskForCLI(rec)
+	return rec, nil
+}
+
+func (b *localOfflineBackend) ListCustomSources(reqCtx context.Context, search string) ([]desktop.APISource, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return nil, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return nil, err
+	}
+	sources, err := desktop.ListCustomSourcesReadOnly(paths, search)
+	if err != nil {
+		return nil, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return sources, nil
+}
+
+func (b *localOfflineBackend) ShowCustomSource(reqCtx context.Context, id string) (desktop.APISourceDetail, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.APISourceDetail{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.APISourceDetail{}, err
+	}
+	detail, err := desktop.ShowCustomSourceReadOnly(paths, id)
+	if err != nil {
+		return desktop.APISourceDetail{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return detail, nil
+}
+
+func (b *localOfflineBackend) ListProviderTemplates(reqCtx context.Context, refresh bool, search string) ([]desktop.ProviderTemplate, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return nil, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return nil, err
+	}
+	templates, err := desktop.ListProviderTemplatesReadOnly(reqCtx, paths, refresh, search)
+	if err != nil {
+		return nil, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return templates, nil
+}
+
+func (b *localOfflineBackend) AddTemplateSource(reqCtx context.Context, templateID, apiKey string) (desktop.APISource, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.APISource{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.APISource{}, err
+	}
+	src, err := desktop.AddTemplateSourceOffline(reqCtx, paths, b.allowDefaultAutoInit(), templateID, apiKey)
+	if err != nil {
+		return desktop.APISource{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return src, nil
+}
+
+func (b *localOfflineBackend) AddCustomSource(reqCtx context.Context, apiKey, rawBaseURL string) (desktop.APISource, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.APISource{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.APISource{}, err
+	}
+	src, err := desktop.AddCustomSourceOffline(reqCtx, paths, b.allowDefaultAutoInit(), apiKey, rawBaseURL)
+	if err != nil {
+		return desktop.APISource{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return src, nil
+}
+
+func (b *localOfflineBackend) RefreshCustomSource(reqCtx context.Context, id string) (desktop.APISource, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.APISource{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.APISource{}, err
+	}
+	src, err := desktop.RefreshCustomSourceOffline(reqCtx, paths, b.allowDefaultAutoInit(), id)
+	if err != nil {
+		return desktop.APISource{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return src, nil
+}
+
+func (b *localOfflineBackend) DeleteCustomSource(reqCtx context.Context, id string) error {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return err
+	}
+	if err := desktop.DeleteCustomSourceOffline(reqCtx, paths, b.allowDefaultAutoInit(), id); err != nil {
+		return mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return nil
+}
+
+func (b *localOfflineBackend) ListAccounts(reqCtx context.Context, serviceFilter string) ([]desktop.AccountRecord, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return nil, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return nil, err
+	}
+	accts, err := desktop.ListAccountsReadOnly(paths, serviceFilter)
+	if err != nil {
+		return nil, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return accts, nil
+}
+
+func (b *localOfflineBackend) ShowAccount(reqCtx context.Context, id string) (desktop.AccountDetailRecord, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.AccountDetailRecord{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.AccountDetailRecord{}, err
+	}
+	detail, err := desktop.ShowAccountReadOnly(paths, id)
+	if err != nil {
+		return desktop.AccountDetailRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return detail, nil
+}
+
+func (b *localOfflineBackend) LoginAccount(reqCtx context.Context, req desktop.LoginRequest) (desktop.LoginResult, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.LoginResult{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.LoginResult{}, err
+	}
+	res, err := desktop.LoginAccountOffline(reqCtx, paths, b.allowDefaultAutoInit(), req)
+	if err != nil {
+		return desktop.LoginResult{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return res, nil
+}
+
+func (b *localOfflineBackend) ReauthorizeAccount(reqCtx context.Context, id string, req desktop.LoginRequest) (desktop.LoginResult, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.LoginResult{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.LoginResult{}, err
+	}
+	res, err := desktop.ReauthorizeAccountOffline(reqCtx, paths, b.allowDefaultAutoInit(), id, req)
+	if err != nil {
+		return desktop.LoginResult{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return res, nil
+}
+
+func (b *localOfflineBackend) RefreshAccount(reqCtx context.Context, id string) (desktop.AccountRecord, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.AccountRecord{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.AccountRecord{}, err
+	}
+	rec, err := desktop.RefreshAccountOffline(reqCtx, paths, b.allowDefaultAutoInit(), id)
+	if err != nil {
+		return desktop.AccountRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return rec, nil
+}
+
+func (b *localOfflineBackend) DeleteAccount(reqCtx context.Context, id string) (desktop.AccountRecord, error) {
+	if reqCtx != nil && reqCtx.Err() != nil {
+		return desktop.AccountRecord{}, interruptedError(reqCtx.Err())
+	}
+	paths, err := b.ctx.paths()
+	if err != nil {
+		return desktop.AccountRecord{}, err
+	}
+	rec, err := desktop.DeleteManagedAccountOffline(reqCtx, paths, b.allowDefaultAutoInit(), id)
+	if err != nil {
+		return desktop.AccountRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
+	}
+	return rec, nil
+}
+
 // --- Tier 1 local loopback IPC backend ---
 
 type localIPCBackend struct {
@@ -839,6 +1233,349 @@ func (b *localIPCBackend) PortFix(reqCtx context.Context) (*control.StatusPayloa
 	}
 	b.status = st
 	return st, nil
+}
+
+// --- P1b localIPCBackend CRUD ---
+
+func (b *localIPCBackend) ipcPaths() desktop.Paths {
+	if b.ctx != nil {
+		if p, err := b.ctx.paths(); err == nil {
+			return p
+		}
+	}
+	return desktop.Paths{}
+}
+
+func (b *localIPCBackend) ListSettings(reqCtx context.Context) ([]desktop.SettingValue, error) {
+	vals, err := b.client.ListSettings(reqCtx)
+	if err != nil {
+		return nil, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnchanged)
+	}
+	return vals, nil
+}
+
+func (b *localIPCBackend) GetSetting(reqCtx context.Context, key string) (desktop.SettingValue, error) {
+	val, err := b.client.GetSetting(reqCtx, key)
+	if err != nil {
+		return desktop.SettingValue{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnchanged)
+	}
+	return val, nil
+}
+
+func (b *localIPCBackend) ApplySettings(reqCtx context.Context, updates map[string]string) (desktop.SettingsApplyResult, error) {
+	res, err := b.client.ApplySettings(reqCtx, updates)
+	if err != nil {
+		return res, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	return res, nil
+}
+
+func (b *localIPCBackend) ResetSetting(reqCtx context.Context, key string) (desktop.SettingsApplyResult, error) {
+	res, err := b.client.ResetSetting(reqCtx, key)
+	if err != nil {
+		return res, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	return res, nil
+}
+
+func (b *localIPCBackend) ListClientKeys(reqCtx context.Context, reveal bool) ([]desktop.ClientKeyRecord, error) {
+	records, err := b.client.ListClientKeys(reqCtx, reveal)
+	if err != nil {
+		return nil, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnchanged)
+	}
+	for i := range records {
+		records[i].KeyMask = sanitizeKeyMaskForCLI(records[i])
+		if !reveal {
+			records[i].PlainKey = ""
+		}
+	}
+	return records, nil
+}
+
+func (b *localIPCBackend) AddClientKey(reqCtx context.Context, value, label string) (desktop.ClientKeyRecord, error) {
+	rec, err := b.client.AddClientKey(reqCtx, value, label)
+	if err != nil {
+		return desktop.ClientKeyRecord{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	rec.KeyMask = sanitizeKeyMaskForCLI(rec)
+	return rec, nil
+}
+
+func (b *localIPCBackend) LabelClientKey(reqCtx context.Context, ref, label string, clear bool) (desktop.ClientKeyRecord, error) {
+	rec, err := b.client.LabelClientKey(reqCtx, ref, label, clear)
+	if err != nil {
+		return desktop.ClientKeyRecord{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	rec.KeyMask = sanitizeKeyMaskForCLI(rec)
+	return rec, nil
+}
+
+func (b *localIPCBackend) RotateClientKey(reqCtx context.Context, ref string) (desktop.ClientKeyRecord, error) {
+	rec, err := b.client.RotateClientKey(reqCtx, ref)
+	if err != nil {
+		return desktop.ClientKeyRecord{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	rec.KeyMask = sanitizeKeyMaskForCLI(rec)
+	return rec, nil
+}
+
+func (b *localIPCBackend) DeleteClientKey(reqCtx context.Context, ref string) (desktop.ClientKeyRecord, error) {
+	rec, err := b.client.DeleteClientKey(reqCtx, ref)
+	if err != nil {
+		return desktop.ClientKeyRecord{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	rec.KeyMask = sanitizeKeyMaskForCLI(rec)
+	return rec, nil
+}
+
+func (b *localIPCBackend) ListCustomSources(reqCtx context.Context, search string) ([]desktop.APISource, error) {
+	sources, err := b.client.ListCustomSources(reqCtx, search)
+	if err != nil {
+		return nil, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnchanged)
+	}
+	return sources, nil
+}
+
+func (b *localIPCBackend) ShowCustomSource(reqCtx context.Context, id string) (desktop.APISourceDetail, error) {
+	detail, err := b.client.ShowCustomSource(reqCtx, id)
+	if err != nil {
+		return desktop.APISourceDetail{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnchanged)
+	}
+	return detail, nil
+}
+
+func (b *localIPCBackend) ListProviderTemplates(reqCtx context.Context, refresh bool, search string) ([]desktop.ProviderTemplate, error) {
+	templates, err := b.client.ListProviderTemplates(reqCtx, refresh, search)
+	if err != nil {
+		return nil, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnchanged)
+	}
+	return templates, nil
+}
+
+func (b *localIPCBackend) AddTemplateSource(reqCtx context.Context, templateID, apiKey string) (desktop.APISource, error) {
+	src, err := b.client.AddSource(reqCtx, control.SourceAddRequest{
+		TemplateID: templateID,
+		APIKey:     apiKey,
+	})
+	if err != nil {
+		return desktop.APISource{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	return src, nil
+}
+
+func (b *localIPCBackend) AddCustomSource(reqCtx context.Context, apiKey, rawBaseURL string) (desktop.APISource, error) {
+	src, err := b.client.AddSource(reqCtx, control.SourceAddRequest{
+		BaseURL: rawBaseURL,
+		APIKey:  apiKey,
+	})
+	if err != nil {
+		return desktop.APISource{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	return src, nil
+}
+
+func (b *localIPCBackend) RefreshCustomSource(reqCtx context.Context, id string) (desktop.APISource, error) {
+	src, err := b.client.RefreshCustomSource(reqCtx, id)
+	if err != nil {
+		return desktop.APISource{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	return src, nil
+}
+
+func (b *localIPCBackend) DeleteCustomSource(reqCtx context.Context, id string) error {
+	if err := b.client.DeleteCustomSource(reqCtx, id); err != nil {
+		return mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	return nil
+}
+
+func (b *localIPCBackend) ListAccounts(reqCtx context.Context, serviceFilter string) ([]desktop.AccountRecord, error) {
+	accts, err := b.client.ListAccounts(reqCtx, serviceFilter)
+	if err != nil {
+		return nil, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnchanged)
+	}
+	return accts, nil
+}
+
+func (b *localIPCBackend) ShowAccount(reqCtx context.Context, id string) (desktop.AccountDetailRecord, error) {
+	detail, err := b.client.ShowAccount(reqCtx, id)
+	if err != nil {
+		return desktop.AccountDetailRecord{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnchanged)
+	}
+	return detail, nil
+}
+
+func (b *localIPCBackend) LoginAccount(reqCtx context.Context, req desktop.LoginRequest) (desktop.LoginResult, error) {
+	ctrlReq := control.AccountLoginRequest{
+		Service:      req.Service,
+		Site:         req.Site,
+		APIKey:       req.APIKey,
+		NoOpen:       req.NoOpen,
+		OnDeviceCode: req.OnDeviceCode,
+	}
+	if req.Timeout > 0 {
+		secs := int(math.Ceil(req.Timeout.Seconds()))
+		if secs < 1 {
+			secs = 1
+		}
+		ctrlReq.TimeoutSeconds = secs
+	}
+	res, err := b.client.LoginAccount(reqCtx, ctrlReq)
+	if err != nil {
+		return desktop.LoginResult{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	return res, nil
+}
+
+func (b *localIPCBackend) ReauthorizeAccount(reqCtx context.Context, id string, req desktop.LoginRequest) (desktop.LoginResult, error) {
+	ctrlReq := control.AccountReauthRequest{
+		ID:           id,
+		NoOpen:       req.NoOpen,
+		OnDeviceCode: req.OnDeviceCode,
+	}
+	if req.Timeout > 0 {
+		secs := int(math.Ceil(req.Timeout.Seconds()))
+		if secs < 1 {
+			secs = 1
+		}
+		ctrlReq.TimeoutSeconds = secs
+	}
+	res, err := b.client.ReauthorizeAccount(reqCtx, ctrlReq)
+	if err != nil {
+		return desktop.LoginResult{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	return res, nil
+}
+
+func (b *localIPCBackend) RefreshAccount(reqCtx context.Context, id string) (desktop.AccountRecord, error) {
+	rec, err := b.client.RefreshAccount(reqCtx, id)
+	if err != nil {
+		return desktop.AccountRecord{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	return rec, nil
+}
+
+func (b *localIPCBackend) DeleteAccount(reqCtx context.Context, id string) (desktop.AccountRecord, error) {
+	rec, err := b.client.DeleteAccount(reqCtx, id)
+	if err != nil {
+		return desktop.AccountRecord{}, mapBackendError(reqCtx, b.ctx, b.ipcPaths(), err, OutcomeUnknown)
+	}
+	return rec, nil
+}
+
+func sanitizeKeyMaskForCLI(rec desktop.ClientKeyRecord) string {
+	if rec.PlainKey != "" {
+		return maskClientKeyForCLI(rec.PlainKey)
+	}
+	if strings.Contains(rec.KeyMask, "••••") {
+		return "••••••••"
+	}
+	return rec.KeyMask
+}
+
+func parseDesktopOutcome(raw string, fallback Outcome) Outcome {
+	switch Outcome(strings.TrimSpace(raw)) {
+	case OutcomeUnchanged, OutcomePersisted, OutcomeApplied, OutcomePartial, OutcomeUnknown:
+		return Outcome(strings.TrimSpace(raw))
+	default:
+		if fallback != "" {
+			return fallback
+		}
+		return OutcomeUnknown
+	}
+}
+
+// mapBackendError maps desktop/control CRUD & offline-lock errors into typed
+// CLIError values with accurate exit codes and preserved honest outcomes.
+func mapBackendError(reqCtx context.Context, ctx *cliContext, paths desktop.Paths, err error, defaultOutcome Outcome) error {
+	if err == nil {
+		return nil
+	}
+	var ce *CLIError
+	if errors.As(err, &ce) && ce != nil {
+		return ce
+	}
+	if errors.Is(err, control.ErrStaleDaemon) {
+		return newCLIError(ErrCodeCLIStaleDaemon, OutcomeUnchanged, 1, "", nil, err)
+	}
+	if errors.Is(err, desktop.ErrProfileMigrationRequired) {
+		return newCLIError(ErrCodeCLIMigrationRequired, OutcomeUnchanged, 2, "", nil, err)
+	}
+	if errors.Is(err, desktop.ErrProfileNotInitialized) {
+		params := map[string]string{}
+		if ctx != nil && ctx.customConfigDir {
+			params["custom"] = "true"
+			if paths.Root != "" {
+				params["dir"] = paths.Root
+			}
+		}
+		return newCLIError(ErrCodeConfigNotInitialized, OutcomeUnchanged, 2, "", params, err)
+	}
+	if errors.Is(err, desktop.ErrProfileLocked) {
+		return newCLIError(ErrCodeCLIDaemonConflict, OutcomeUnchanged, 1, "", nil, err)
+	}
+
+	outcome := parseDesktopOutcome(desktop.ErrorOutcome(err), defaultOutcome)
+
+	if (reqCtx != nil && reqCtx.Err() != nil) || isInterruptError(err) {
+		if outcome != "" && outcome != OutcomeUnchanged {
+			return newCLIError(ErrCodeCLIInterrupted, outcome, 130, "", nil, err)
+		}
+		return interruptedError(err)
+	}
+
+	var appErr *desktop.AppError
+	hasAppErr := errors.As(err, &appErr) && appErr != nil
+
+	if errors.Is(err, desktop.ErrNumericClientKeyRef) ||
+		(hasAppErr && appErr.Params != nil && appErr.Params["resource"] == "client_key" && appErr.Params["reason"] == "numeric_index_rejected") {
+		return usageError("client_key_numeric_index", nil, err)
+	}
+	if errors.Is(err, desktop.ErrAmbiguousClientKeyRef) ||
+		(hasAppErr && appErr.Params != nil && appErr.Params["resource"] == "client_key" && appErr.Params["reason"] == "ambiguous") {
+		return usageError("client_key_ambiguous", nil, err)
+	}
+	if hasAppErr && appErr.Params != nil && appErr.Params["resource"] == "client_key" && appErr.Params["reason"] == "invalid_ref" {
+		return usageError("client_key_short_sha256", nil, err)
+	}
+	if hasAppErr && appErr.Code == desktop.ErrCodeConfigWrite && appErr.Params != nil &&
+		appErr.Params["resource"] == "client_key" && appErr.Params["reason"] == "invalid_value" {
+		return usageError("empty_label", nil, err)
+	}
+	if errors.Is(err, desktop.ErrUnknownSettingKey) ||
+		(hasAppErr && appErr.Code == desktop.ErrCodeNotFound && appErr.Params != nil && appErr.Params["resource"] == "setting") {
+		params := map[string]string{}
+		if hasAppErr && appErr.Params != nil {
+			if k := strings.TrimSpace(appErr.Params["key"]); k != "" {
+				params["key"] = k
+				if sug := strings.TrimSpace(appErr.Params["suggestion"]); sug != "" {
+					params["suggestion"] = sug
+				} else if sug := desktop.SuggestSettingKey(k); sug != "" {
+					params["suggestion"] = sug
+				}
+			}
+		}
+		return usageError("unknown_setting_key", params, err)
+	}
+	if errors.Is(err, desktop.ErrInvalidSettingValue) ||
+		(hasAppErr && appErr.Params != nil && appErr.Params["resource"] == "setting" &&
+			(appErr.Params["reason"] == "invalid_value" || appErr.Params["reason"] == "empty")) {
+		params := map[string]string{}
+		if hasAppErr && appErr.Params != nil {
+			if k := strings.TrimSpace(appErr.Params["key"]); k != "" {
+				params["key"] = k
+			}
+			if exp := strings.TrimSpace(appErr.Params["expected"]); exp != "" {
+				params["expected"] = exp
+			}
+		}
+		return usageError("invalid_setting_value", params, err)
+	}
+
+	if hasAppErr {
+		return wrapWithOutcome(appErr, outcome)
+	}
+	return wrapWithOutcome(err, outcome)
 }
 
 func mapServiceControlError(reqCtx context.Context, action string, err error) error {
