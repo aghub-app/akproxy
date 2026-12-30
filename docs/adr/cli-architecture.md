@@ -22,7 +22,7 @@
   - 当首个命令词为启动器时，拒绝未知前置标志以及 `--json` 等不兼容根标志（退出码 `2`、`outcome: "unchanged"`），解析前置根标志后将启动器动词之后的全部参数原样透传给子进程；保留 `akproxy claude --help` 透传给 `claude`，同时支持 `akproxy -h claude` 与 `akproxy help claude` 展示 `akproxy` 自身帮助。
   - 启动子进程前清理环境变量中的管理口令与控制面敏感令牌（如 `AKPROXY_WEB_TOKEN`）。
 - 为所有命令统一设置自定义 `SetFlagErrorFunc`（映射至 `CLI_USAGE_ERROR`、退出码 `2`、`outcome: "unchanged"`）和 `notFlag` 位置参数守卫（允许 `"-"` 与负数）。
-- 将路径解析移出 `cmd/akproxy/main.go` 改为按需延迟解析（`--config-dir` > `AKPROXY_CONFIG_DIR` > `desktop.Resolve()`），确保 `-h`/`--help`、`-v`/`--version`、`version`、`completion` 以及显式指定目标（`--url`/`--port`）的 `healthcheck` 走快路径，在缺少 `HOME`/`XDG_CONFIG_HOME` 的精简环境中也可无副作用执行。
+- 将路径解析移出 `cmd/akproxy/main.go` 改为按需延迟解析（`--config-dir` > `AKPROXY_CONFIG_DIR` > `desktop.Resolve()`），确保 `-h`/`--help`、`-v`/`--version`、`version`、`completion` 以及显式指定目标（`--url`/`--port`/`--admin`）的 `healthcheck` 走快路径，在缺少 `HOME`/`XDG_CONFIG_HOME` 的精简环境中也可无副作用执行。
 
 ### 2. 标志命名、开发隔离与向后兼容约束（Q5、Q7）
 
@@ -105,5 +105,5 @@
 ## 验证
 
 - **P0a 验证门禁（已交付）**：`internal/termsafe` 转义净化单测；`desktop.AppName()`/`DefaultPort()`/`ResolveDir()`/`ParsePublicURL()` 单测；遗留 v1 `sources.json` 只读夹具零写入测试；Windows 运行中占用可执行文件替换与 promote 失败回滚测试；`contract_test.go` 覆盖 `pflag` 预拆分全矩阵、全命令树未知参数零写入、双语 `ErrorCode` 无中文泄漏与 `internal/cli` AST 守卫；`usage --json` 与裸 `--version` 兼容测试；macOS/Windows/Linux CI 与 Server 构建检查。
-- **P0b 验证门禁（当前 PR）**：统一 `Backend`/`Capabilities` 与解耦 CLI JSON DTO 单测；`models`、`agent`/`agents`/`agent inspect`、`status`、`doctor`（`0`/`1`/`2` 退出码、默认脱敏、`--offline` 零联网）、`connect`、`env`（无 `--reveal` 不输出占位密钥与多 Shell 转义）、`healthcheck`（显式 `--url`/`--port` 快路径零 `UserConfigDir`、`--wait`/`--timeout`/`--admin`）、`setting validate`、`version` 与 `completion` 契约测试；未初始化目录与遗留 v1 `sources.json` 零写入测试；全命令树未知参数零写入、`akproxy-dev` 实例隔离与双语/AST 守卫验证。
+- **P0b 验证门禁（当前 PR）**：统一 `Backend`/`Capabilities` 与解耦 CLI JSON DTO 单测；`models`、`agent`/`agents`/`agent inspect`、`status`、`doctor`（`0`/`1`/`2` 退出码、默认脱敏、`--offline` 零联网）、`connect`、`env`（无 `--reveal` 不输出占位密钥与多 Shell 转义）、`healthcheck`（显式 `--url`/`--port`/`--admin` 快路径零 `UserConfigDir`、`--admin` 组合 `--port` 覆盖管理端口、`--wait`/`--timeout`）、`setting validate`、`version` 与 `completion` 契约测试；未初始化目录与遗留 v1 `sources.json` 零写入测试；全命令树未知参数零写入、`akproxy-dev` 实例隔离与双语/AST 守卫验证。
 - **P1–P3 验证门禁（后续阶段）**：`-race` 宿主与离线 CLI 并发锁测试、旧配置迁移测试、空 Docker 挂载卷 `init`/`serve --init` 测试、真实 Wails Server Mode 集成测试（无口令 `403`、Basic Auth、HTTPS 默认、远程插件二次解析拦截、远程缓存配额、`--target plugins` 容器内 `docker exec`）及冷目录/审批绑定/扩权门禁/导入不泄密测试。
