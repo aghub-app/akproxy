@@ -32,6 +32,10 @@ var (
 
 	// ErrProfileNotInitialized indicates a profile root has no initialized config.yaml.
 	ErrProfileNotInitialized = errors.New("profile is not initialized")
+
+	// ErrProfileMigrationRequired indicates an initialized legacy profile lacks
+	// ownershipProtocol >= 1 in profile.json and must be migrated before offline writes.
+	ErrProfileMigrationRequired = errors.New("profile requires ownership protocol migration")
 )
 
 // ProfileMeta describes the ownership protocol metadata stored in <root>/profile.json.
