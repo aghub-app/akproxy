@@ -50,9 +50,7 @@ func looksLikeBcrypt(s string) bool {
 	return true
 }
 
-var credentialWeightSections = map[string]bool{
-	"api-keys":             true,
-	"openai-compatibility": true,
+var flatCredentialWeightSections = map[string]bool{
 	"gemini-api-key":       true,
 	"interactions-api-key": true,
 	"claude-api-key":       true,
@@ -97,10 +95,10 @@ func validateConfigAnchors(node *yaml.Node, anchors map[string]*yaml.Node) error
 	return nil
 }
 
-// validateRawWeightNodes enforces that any explicit non-null `weight` mapping
-// value inside top-level credential sections is an integer scalar (dereferencing
-// YAML aliases so `weight: *floatWeight` fails while unrelated `payload` fields
-// named `weight` remain allowed).
+// validateRawWeightNodes enforces SDK weight.go semantics: explicit `weight`
+// keys on credential entries must be integer scalars (`!!int`, rejecting floats,
+// strings, and `!!null`) without descending into unrelated nested maps such as
+// `headers` or `models`.
 func validateRawWeightNodes(root *yaml.Node) error {
 	root = derefYAMLAlias(root)
 	if root == nil || root.Kind != yaml.MappingNode {
@@ -108,8 +106,21 @@ func validateRawWeightNodes(root *yaml.Node) error {
 	}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		keyNode := derefYAMLAlias(root.Content[i])
-		if keyNode != nil && keyNode.Kind == yaml.ScalarNode && credentialWeightSections[keyNode.Value] {
-			if err := validateWeightSubtree(root.Content[i+1], map[*yaml.Node]bool{}); err != nil {
+		if keyNode == nil || keyNode.Kind != yaml.ScalarNode {
+			continue
+		}
+		valNode := derefYAMLAlias(root.Content[i+1])
+		switch {
+		case flatCredentialWeightSections[keyNode.Value]:
+			if err := validateWeightSequence(valNode); err != nil {
+				return err
+			}
+		case keyNode.Value == "openai-compatibility":
+			if err := validateOpenAICompatWeights(valNode); err != nil {
+				return err
+			}
+		case keyNode.Value == "api-keys":
+			if err := validateV8APIKeysWeights(valNode); err != nil {
 				return err
 			}
 		}
@@ -117,32 +128,88 @@ func validateRawWeightNodes(root *yaml.Node) error {
 	return nil
 }
 
-func validateWeightSubtree(node *yaml.Node, visiting map[*yaml.Node]bool) error {
-	node = derefYAMLAlias(node)
-	if node == nil || visiting[node] {
+func validateWeightSequence(seq *yaml.Node) error {
+	seq = derefYAMLAlias(seq)
+	if seq == nil || seq.Kind != yaml.SequenceNode {
 		return nil
 	}
-	visiting[node] = true
-	defer delete(visiting, node)
-
-	switch node.Kind {
-	case yaml.DocumentNode, yaml.SequenceNode:
-		for _, child := range node.Content {
-			if err := validateWeightSubtree(child, visiting); err != nil {
-				return err
-			}
+	for _, item := range seq.Content {
+		if err := validateWeightMappingDirect(item); err != nil {
+			return err
 		}
-	case yaml.MappingNode:
-		for i := 0; i+1 < len(node.Content); i += 2 {
-			keyNode := derefYAMLAlias(node.Content[i])
-			valNode := derefYAMLAlias(node.Content[i+1])
-			if keyNode != nil && keyNode.Kind == yaml.ScalarNode && keyNode.Value == "weight" {
-				if valNode == nil || valNode.Kind != yaml.ScalarNode || (valNode.Tag != "!!int" && valNode.Tag != "!!null") {
-					return errors.New("weight must be an integer")
+	}
+	return nil
+}
+
+func validateWeightMappingDirect(mapping *yaml.Node) error {
+	mapping = derefYAMLAlias(mapping)
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		keyNode := derefYAMLAlias(mapping.Content[i])
+		if keyNode == nil || keyNode.Kind != yaml.ScalarNode || keyNode.Value != "weight" {
+			continue
+		}
+		valNode := derefYAMLAlias(mapping.Content[i+1])
+		if valNode == nil || valNode.Kind != yaml.ScalarNode || valNode.Tag != "!!int" {
+			return errors.New("weight must be an integer")
+		}
+		var weight int64
+		if err := valNode.Decode(&weight); err != nil {
+			return errors.New("weight must be an integer")
+		}
+	}
+	return nil
+}
+
+func validateOpenAICompatWeights(seq *yaml.Node) error {
+	seq = derefYAMLAlias(seq)
+	if seq == nil || seq.Kind != yaml.SequenceNode {
+		return nil
+	}
+	for _, provider := range seq.Content {
+		provider = derefYAMLAlias(provider)
+		if provider == nil || provider.Kind != yaml.MappingNode {
+			continue
+		}
+		for i := 0; i+1 < len(provider.Content); i += 2 {
+			keyNode := derefYAMLAlias(provider.Content[i])
+			if keyNode != nil && keyNode.Kind == yaml.ScalarNode && keyNode.Value == "api-key-entries" {
+				if err := validateWeightSequence(provider.Content[i+1]); err != nil {
+					return err
 				}
 			}
-			if err := validateWeightSubtree(valNode, visiting); err != nil {
+		}
+	}
+	return nil
+}
+
+func validateV8APIKeysWeights(node *yaml.Node) error {
+	node = derefYAMLAlias(node)
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		provSeq := derefYAMLAlias(node.Content[i+1])
+		if provSeq == nil || provSeq.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range provSeq.Content {
+			item = derefYAMLAlias(item)
+			if item == nil || item.Kind != yaml.MappingNode {
+				continue
+			}
+			if err := validateWeightMappingDirect(item); err != nil {
 				return err
+			}
+			for j := 0; j+1 < len(item.Content); j += 2 {
+				subKey := derefYAMLAlias(item.Content[j])
+				if subKey != nil && subKey.Kind == yaml.ScalarNode && (subKey.Value == "keys" || subKey.Value == "api-key-entries") {
+					if err := validateWeightSequence(item.Content[j+1]); err != nil {
+						return err
+					}
+				}
 			}
 		}
 	}
