@@ -55,6 +55,10 @@ func dispatchServerArgs(args []string, stdout, stderr io.Writer, runDeviceWorker
 		if cli.Version == "dev" && version != "" {
 			cli.Version = version
 		}
+		if cli.BuildCommit == "" && buildRevision != "" {
+			cli.BuildCommit = buildRevision
+		}
+		cli.BuildMode = buildMode
 		err := cli.Execute(stdout, stderr, args)
 		return true, cli.ExitCode(err)
 	}
