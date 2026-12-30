@@ -32,6 +32,7 @@ type ServerConfig struct {
 	Token      string // Optional; generated via desktop.GenerateControlToken when empty.
 	Runtime    *desktop.Runtime
 	Controller ServiceController // Optional override for tests; defaults to Runtime adapter.
+	CRUD       CRUDController    // Optional override for tests; defaults to Controller if it implements CRUDController.
 }
 
 // Server serves the authenticated Tier 1 loopback HTTP control plane on 127.0.0.1:0.
@@ -40,6 +41,7 @@ type Server struct {
 	mode       string
 	token      string
 	controller ServiceController
+	crud       CRUDController
 
 	listener net.Listener
 	addr     string
@@ -87,11 +89,19 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		return nil, errors.New("unexpected non-TCP control listener address")
 	}
 
+	crud := cfg.CRUD
+	if crud == nil {
+		if c, ok := controller.(CRUDController); ok {
+			crud = c
+		}
+	}
+
 	s := &Server{
 		version:    version,
 		mode:       mode,
 		token:      token,
 		controller: controller,
+		crud:       crud,
 		listener:   ln,
 		addr:       ln.Addr().String(),
 		port:       strconv.Itoa(tcpAddr.Port),
@@ -99,6 +109,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		serveDone:  make(chan struct{}),
 	}
 	s.registerDefaultRoutes()
+	s.registerCRUDRoutes()
 	s.httpSrv = &http.Server{
 		Handler:           s.securityMiddleware(s.mux),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -171,7 +182,7 @@ func (s *Server) registerDefaultRoutes() {
 	s.mux.HandleFunc(PathServiceRestart, s.requireMethod(http.MethodPost, s.handleServiceRestart))
 	s.mux.HandleFunc(PathServicePortFix, s.requireMethod(http.MethodPost, s.handleServicePortFix))
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		writeAppError(w, http.StatusNotFound, desktop.NewAppError(desktop.ErrCodeNotFound, "endpoint not found", "", nil))
+		writeAppErrorWithOutcome(w, http.StatusNotFound, desktop.NewAppError(desktop.ErrCodeNotFound, "endpoint not found", "", map[string]string{"resource": "endpoint"}), desktop.OutcomeUnchanged)
 	})
 }
 
@@ -294,14 +305,70 @@ func (s *Server) handleServicePortFix(w http.ResponseWriter, _ *http.Request) {
 
 func writeClassifiedError(w http.ResponseWriter, err error) {
 	appErr := desktop.ClassifyError(err)
-	writeAppError(w, HTTPStatusForError(appErr), appErr)
+	outcome := desktop.ErrorOutcome(err)
+	if outcome == "" {
+		outcome = defaultOutcomeForAppError(appErr)
+	}
+	writeAppErrorWithOutcome(w, HTTPStatusForError(appErr), appErr, outcome)
+}
+
+func defaultOutcomeForAppError(appErr *desktop.AppError) string {
+	if appErr == nil {
+		return desktop.OutcomeUnknown
+	}
+	switch appErr.Code {
+	case desktop.ErrCodePortInUse,
+		desktop.ErrCodeNoAvailablePort,
+		desktop.ErrCodeNoClientKeys,
+		desktop.ErrCodeDuplicateClientKey,
+		desktop.ErrCodeInvalidPort,
+		desktop.ErrCodeInvalidListenHost,
+		desktop.ErrCodeInvalidListenScope,
+		desktop.ErrCodeInvalidProxyURL,
+		desktop.ErrCodeInvalidRouting,
+		desktop.ErrCodeTLSCertRequired,
+		desktop.ErrCodeInvalidAuthDir,
+		desktop.ErrCodeServiceNotRunning,
+		desktop.ErrCodeServiceAlreadyUp,
+		desktop.ErrCodeInvalidBaseURL,
+		desktop.ErrCodeEmptyAPIKey,
+		desktop.ErrCodeAuthInvalid,
+		desktop.ErrCodeNoModelsDetected,
+		desktop.ErrCodeDuplicateSource,
+		desktop.ErrCodeUnsupportedProvider,
+		desktop.ErrCodeTemplateNotSelected,
+		desktop.ErrCodeTemplateNotProxy,
+		desktop.ErrCodeCatalogUnavailable,
+		desktop.ErrCodeKeyValidationFailed,
+		desktop.ErrCodeInvalidCallback,
+		desktop.ErrCodeLoginExpired,
+		desktop.ErrCodeLoginInProgress,
+		desktop.ErrCodeLoginCancelled,
+		desktop.ErrCodeAccountMismatch,
+		desktop.ErrCodeInvalidAccount,
+		desktop.ErrCodeNotFound,
+		desktop.ErrCodeAppNotReady,
+		desktop.ErrCodeInvalidLanguage,
+		desktop.ErrCodeInvalidCheckInterval,
+		desktop.ErrCodeConfigRead:
+		return desktop.OutcomeUnchanged
+	default:
+		return desktop.OutcomeUnknown
+	}
 }
 
 func writeAppError(w http.ResponseWriter, statusCode int, appErr *desktop.AppError) {
+	writeAppErrorWithOutcome(w, statusCode, appErr, desktop.OutcomeUnchanged)
+}
+
+func writeAppErrorWithOutcome(w http.ResponseWriter, statusCode int, appErr *desktop.AppError, outcome string) {
 	if appErr == nil {
 		appErr = desktop.NewAppError(desktop.ErrCodeUnknown, "internal error", "", nil)
 	}
-	writeJSON(w, statusCode, ErrorResponse{Error: *appErr})
+	if strings.TrimSpace(outcome) == "" {
+		outcome = defaultOutcomeForAppError(appErr)
+	}
+	writeJSON(w, statusCode, ErrorResponse{Error: *appErr, Outcome: outcome})
 }
 
 func writeJSON(w http.ResponseWriter, statusCode int, v any) {

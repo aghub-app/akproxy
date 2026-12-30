@@ -196,7 +196,11 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, reqBody, respB
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, respBody any) error {
-	if c == nil || c.http == nil {
+	return c.doJSONWithClient(ctx, c.http, method, path, reqBody, respBody)
+}
+
+func (c *Client) doJSONWithClient(ctx context.Context, httpClient *http.Client, method, path string, reqBody, respBody any) error {
+	if c == nil || httpClient == nil {
 		return ErrControlUnavailable
 	}
 	if ctx == nil {
@@ -220,7 +224,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, respB
 		req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -238,9 +242,6 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, respB
 	if ctrlVer == "" || ctrlVer != ControlVersion {
 		return fmt.Errorf("%w: unexpected control version %q (HTTP %d)", ErrStaleDaemon, ctrlVer, resp.StatusCode)
 	}
-	if resp.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("%w: endpoint %s returned 404", ErrStaleDaemon, path)
-	}
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if respBody != nil {
@@ -252,8 +253,29 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, respB
 	}
 
 	var errResp ErrorResponse
-	if json.Unmarshal(body, &errResp) == nil && errResp.Error.Code != "" {
+	decodedErr := json.Unmarshal(body, &errResp) == nil && errResp.Error.Code != ""
+
+	if resp.StatusCode == http.StatusNotFound {
+		// Distinguish domain resource-not-found (e.g. source/account/key/setting)
+		// from an unregistered route on a stale daemon.
+		if decodedErr && errResp.Error.Code == desktop.ErrCodeNotFound &&
+			errResp.Error.Params != nil &&
+			errResp.Error.Params["resource"] != "" &&
+			errResp.Error.Params["resource"] != "endpoint" {
+			appErr := errResp.Error
+			if errResp.Outcome != "" {
+				return desktop.WrapOutcomeError(errResp.Outcome, &appErr)
+			}
+			return &appErr
+		}
+		return fmt.Errorf("%w: endpoint %s returned 404", ErrStaleDaemon, path)
+	}
+
+	if decodedErr {
 		appErr := errResp.Error
+		if errResp.Outcome != "" {
+			return desktop.WrapOutcomeError(errResp.Outcome, &appErr)
+		}
 		return &appErr
 	}
 	return fmt.Errorf("control plane returned HTTP %d", resp.StatusCode)
