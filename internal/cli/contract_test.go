@@ -1328,12 +1328,29 @@ func TestSecretRedactionInClientKeyAndFlagErrors(t *testing.T) {
 		}
 	}
 
-	// Verify redactSecrets handles embedded quotes/escapes in double- and single-quoted values.
+	// Verify redactSecrets handles embedded quotes/escapes, mixed quotes, and truncated JSON.
 	if got := redactSecrets(`{"access_token":"a'b\"c","ok":"1"}`); strings.Contains(got, `a'b`) || !strings.Contains(got, `"ok":"1"`) {
 		t.Fatalf("redactSecrets double-quoted with escapes = %q", got)
 	}
 	if got := redactSecrets(`secret='a"b\'c' ok=1`); strings.Contains(got, `a"b`) || !strings.Contains(got, `ok=1`) {
 		t.Fatalf("redactSecrets single-quoted with escapes = %q", got)
+	}
+	if got := redactSecrets(`{"access_token": 'mixed_secret_789', "ok":"1"}`); strings.Contains(got, "mixed_secret_789") || !strings.Contains(got, `"ok":"1"`) {
+		t.Fatalf("redactSecrets mixed quotes = %q", got)
+	}
+	if got := redactSecrets(`{"access_token":"trunc_secret_789`); strings.Contains(got, "trunc_secret_789") {
+		t.Fatalf("redactSecrets truncated JSON = %q", got)
+	}
+	// Positional arg errors containing mixed-quote or truncated JSON secrets must redact them.
+	for _, argSecret := range []string{`--{"access_token":"trunc_pos_999`, `--"password": 'mix_pos_999'`} {
+		var out, errOut bytes.Buffer
+		err := Execute(&out, &errOut, []string{"--json", "--lang", "en", "model", "set", "--", argSecret}, WithPaths(paths))
+		if err == nil || ExitCode(err) != 2 {
+			t.Fatalf("positional secret %q expected exit 2: err=%v exit=%d", argSecret, err, ExitCode(err))
+		}
+		if strings.Contains(errOut.String(), "trunc_pos_999") || strings.Contains(errOut.String(), "mix_pos_999") {
+			t.Fatalf("positional secret leaked in stderr: %q", errOut.String())
+		}
 	}
 }
 
@@ -1544,14 +1561,27 @@ api-keys:
 		t.Fatalf("usage goat --json expected [] and empty stderr, got out=%q err=%q", legacyOut.String(), legacyErr.String())
 	}
 
-	// 3. Empty, non-mapping, multi-doc, or unsupported config-version YAML fails with ErrCodeConfigRead.
+	// 2e. Valid multi-doc YAML uses the first document (matching SDK decodeConfigStream).
+	rootMulti := t.TempDir()
+	pathsMulti := desktop.ResolveDir(rootMulti)
+	cfgMulti := fmt.Sprintf("host: \"127.0.0.1\"\nport: 9123\napi-keys:\n  - %q\n---\nnotes: ok\n", wantKey1)
+	if err := os.WriteFile(pathsMulti.Config, []byte(cfgMulti), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base, key, err = resolveProxyClient(pathsMulti, 0, false, "", false)
+	if err != nil || base != "http://127.0.0.1:9123" || key != wantKey1 {
+		t.Fatalf("valid multi-doc yaml = (%q, %q, %v)", base, key, err)
+	}
+
+	// 3. Empty, non-mapping, malformed trailing multi-doc, unsupported config-version, or semantically invalid YAML fails with ErrCodeConfigRead.
 	for _, badYAML := range []string{
 		"",
 		"   \n",
 		"- not-a-map\n",
 		"just-a-scalar",
-		"host: 127.0.0.1\nport: 8317\n---\nhost: 127.0.0.2\n",
+		"host: 127.0.0.1\nport: 8317\n---\n: bad\n",
 		"config-version: 99\nserver:\n  port: 8317\n",
+		"host: 127.0.0.1\nport: 8317\ntrusted-proxies:\n  - \"not-a-cidr\"\napi-keys:\n  - \"client-bad-proxy\"\n",
 	} {
 		r := t.TempDir()
 		p := desktop.ResolveDir(r)
@@ -1798,6 +1828,29 @@ func TestModelClearAndPostWriteOutcomeAndLocaleFallback(t *testing.T) {
 		t.Fatalf("ClearModelID on absent cli.json created files: %v (err=%v)", entries, err)
 	}
 
+	// 2b. Contended .cli.json.lock honors context cancellation (exit 130, OutcomeUnchanged).
+	lockDir := t.TempDir()
+	lockedPath := filepath.Join(lockDir, "cli.json")
+	if err := os.WriteFile(lockedPath, []byte(`{"model":{"id":"existing"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unlockHeld, err := acquireFileLockContext(context.Background(), modelLockPath(lockedPath))
+	if err != nil {
+		t.Fatalf("acquire held lock: %v", err)
+	}
+	t.Cleanup(unlockHeld)
+	lockCtx, lockCancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	t.Cleanup(lockCancel)
+	if err := WriteModelIDContext(lockCtx, lockedPath, "blocked"); err == nil || ExitCode(err) != 130 {
+		t.Fatalf("WriteModelIDContext under held lock expected exit 130, got err=%v exit=%d", err, ExitCode(err))
+	}
+	lockCtx2, lockCancel2 := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	t.Cleanup(lockCancel2)
+	if _, _, err := ClearModelIDContext(lockCtx2, lockedPath); err == nil || ExitCode(err) != 130 {
+		t.Fatalf("ClearModelIDContext under held lock expected exit 130, got err=%v exit=%d", err, ExitCode(err))
+	}
+	unlockHeld()
+
 	dirRoot := t.TempDir()
 	dirCliJSON := filepath.Join(dirRoot, "cli.json")
 	if err := os.Mkdir(dirCliJSON, 0o700); err != nil {
@@ -1813,7 +1866,7 @@ func TestModelClearAndPostWriteOutcomeAndLocaleFallback(t *testing.T) {
 	// 3. Post-mutation stdout write error reports OutcomeApplied (NOT OutcomeUnchanged).
 	paths := setupIsolatedProfile(t, 8317, []string{"sk-outcome-111111"}, nil)
 	var errOut bytes.Buffer
-	err := Execute(failingWriter{}, &errOut, []string{"--json", "--lang", "en", "model", "set", "m-applied", "--force"}, WithPaths(paths))
+	err = Execute(failingWriter{}, &errOut, []string{"--json", "--lang", "en", "model", "set", "m-applied", "--force"}, WithPaths(paths))
 	if err == nil {
 		t.Fatal("expected stdout write error")
 	}
@@ -1903,6 +1956,9 @@ func TestHelperProcessSleep(t *testing.T) {
 		return
 	}
 	signal.Ignore(os.Interrupt)
+	if readyFile := os.Getenv("AKPROXY_TEST_READY_FILE"); readyFile != "" {
+		_ = os.WriteFile(readyFile, []byte("ready"), 0o600)
+	}
 	time.Sleep(30 * time.Second)
 	os.Exit(0)
 }
@@ -1918,21 +1974,38 @@ func TestStartProcessContextBoundedInterruptGracePeriod(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(tempDir) })
 
+	readyFile := filepath.Join(t.TempDir(), "child-ready")
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	readyErr := make(chan error, 1)
 	go func() {
-		time.Sleep(50 * time.Millisecond)
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, statErr := os.Stat(readyFile); statErr == nil {
+				cancel()
+				readyErr <- nil
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 		cancel()
+		readyErr <- errors.New("timed out waiting for child ready file")
 	}()
 
 	startTime := time.Now()
 	launch := Launch{
 		Argv: []string{os.Args[0], "-test.run=^TestHelperProcessSleep$"},
-		Env:  map[string]string{"AKPROXY_TEST_SLEEP_CHILD": "1"},
-		Dir:  tempDir,
+		Env: map[string]string{
+			"AKPROXY_TEST_SLEEP_CHILD": "1",
+			"AKPROXY_TEST_READY_FILE":  readyFile,
+		},
+		Dir: tempDir,
 	}
 	err = startProcessContext(ctx, launch)
 	elapsed := time.Since(startTime)
+	if rErr := <-readyErr; rErr != nil {
+		t.Fatal(rErr)
+	}
 	if err == nil || ExitCode(err) != 130 {
 		t.Fatalf("expected exit 130 on cancelled child, got err=%v exit=%d", err, ExitCode(err))
 	}

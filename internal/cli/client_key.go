@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/url"
@@ -50,15 +51,36 @@ func parseClientConfig(raw []byte) (desktop.Listen, []string, error) {
 			OutcomeUnchanged,
 		)
 	}
-	var extra yaml.Node
-	if err := dec.Decode(&extra); err != io.EOF {
+	for {
+		var extra yaml.Node
+		err := dec.Decode(&extra)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return desktop.Listen{}, nil, wrapWithOutcome(
+				desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
+				OutcomeUnchanged,
+			)
+		}
+	}
+	var cfg config.Config
+	cfg.CredentialInFlight.SnapshotInterval = "2s"
+	cfg.CredentialInFlight.StaleAfter = "10s"
+	cfg.CredentialInFlight.MaxPartBytes = 256 * 1024
+	cfg.CredentialInFlight.MaxPartCount = 64
+	cfg.CredentialInFlight.MaxRevisionBytes = 16 * 1024 * 1024
+	cfg.CredentialInFlight.MaxAggregateGroups = 100000
+	cfg.CredentialInFlight.MaxDetails = 10000
+	cfg.CredentialInFlight.MaxStringBytes = 256
+	cfg.CredentialInFlight.StagingRetention = "1m"
+	if err := doc.Content[0].Decode(&cfg); err != nil {
 		return desktop.Listen{}, nil, wrapWithOutcome(
-			desktop.NewAppError(desktop.ErrCodeConfigRead, "", "", nil),
+			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
 			OutcomeUnchanged,
 		)
 	}
-	var cfg config.Config
-	if err := doc.Content[0].Decode(&cfg); err != nil {
+	if err := validateSDKConfig(&cfg); err != nil {
 		return desktop.Listen{}, nil, wrapWithOutcome(
 			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
 			OutcomeUnchanged,
@@ -71,6 +93,47 @@ func parseClientConfig(raw []byte) (desktop.Listen, []string, error) {
 		TLSCert:    cfg.TLS.Cert,
 		TLSKey:     cfg.TLS.Key,
 	}, cfg.APIKeys, nil
+}
+
+func validateSDKConfig(cfg *config.Config) error {
+	for _, raw := range cfg.TrustedProxies {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			return errors.New("empty trusted-proxies entry")
+		}
+		if net.ParseIP(entry) == nil {
+			if _, _, err := net.ParseCIDR(entry); err != nil {
+				return err
+			}
+		}
+	}
+	cfg.CredentialConcurrency = cfg.CredentialConcurrency.WithDefaults()
+	if err := cfg.CredentialInFlight.Validate(); err != nil {
+		return err
+	}
+	if err := cfg.ValidateCredentialWeights(); err != nil {
+		return err
+	}
+	if err := cfg.Codex.LiveMediaRelay.Validate(); err != nil {
+		return err
+	}
+	if err := cfg.Antigravity.Validate(); err != nil {
+		return err
+	}
+	if err := cfg.Meta.Validate(); err != nil {
+		return err
+	}
+	cfg.KVStore.ThoughtSignatureTTL = strings.TrimSpace(cfg.KVStore.ThoughtSignatureTTL)
+	cfg.KVStore.SyncMode = strings.ToLower(strings.TrimSpace(cfg.KVStore.SyncMode))
+	cfg.KVStore.SyncInterval = strings.TrimSpace(cfg.KVStore.SyncInterval)
+	if err := cfg.KVStore.Validate(); err != nil {
+		return err
+	}
+	secretKey := cfg.RemoteManagement.SecretKey
+	if len(secretKey) > 72 && !strings.HasPrefix(secretKey, "$2") {
+		return errors.New("remote-management secret-key exceeds bcrypt 72-byte limit")
+	}
+	return nil
 }
 
 func resolveProxyClient(paths desktop.Paths, portOverride int, portSet bool, keyRef string, keyRefSet bool) (string, string, error) {

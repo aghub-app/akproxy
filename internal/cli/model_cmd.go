@@ -172,7 +172,7 @@ func selectModelWithClient(reqCtx context.Context, stdout io.Writer, paths deskt
 	if !slices.Contains(models, chosen) {
 		return newCLIError(ErrCodeCLINoModels, OutcomeUnchanged, 1, "", nil, nil)
 	}
-	if err := WriteModelID(filepath.Join(paths.Root, "cli.json"), chosen); err != nil {
+	if err := WriteModelIDContext(reqCtx, filepath.Join(paths.Root, "cli.json"), chosen); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(stdout, termsafe.Line(chosen)); err != nil {
@@ -309,7 +309,7 @@ func runModelSet(reqCtx context.Context, ctx *cliContext, rawID string, force bo
 	if reqCtx.Err() != nil {
 		return interruptedError(reqCtx.Err())
 	}
-	if err := WriteModelID(filepath.Join(paths.Root, "cli.json"), id); err != nil {
+	if err := WriteModelIDContext(reqCtx, filepath.Join(paths.Root, "cli.json"), id); err != nil {
 		return err
 	}
 	if ctx.flags.jsonOut {
@@ -347,7 +347,7 @@ func runModelClear(reqCtx context.Context, ctx *cliContext) error {
 	if reqCtx.Err() != nil {
 		return interruptedError(reqCtx.Err())
 	}
-	existed, prev, err := ClearModelID(filepath.Join(paths.Root, "cli.json"))
+	existed, prev, err := ClearModelIDContext(reqCtx, filepath.Join(paths.Root, "cli.json"))
 	if err != nil {
 		return err
 	}

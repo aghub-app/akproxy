@@ -74,10 +74,22 @@ func startProcessContext(ctx context.Context, launch Launch) error {
 			}
 			return interruptedError(ctx.Err())
 		case <-timer.C:
-			if cmd.Process != nil {
-				_ = cmd.Process.Kill()
+			select {
+			case err := <-waitDone:
+				if err != nil {
+					return err
+				}
+				return interruptedError(ctx.Err())
+			default:
 			}
-			<-waitDone
+			var killErr error
+			if cmd.Process != nil {
+				killErr = cmd.Process.Kill()
+			}
+			waitErr := <-waitDone
+			if killErr != nil && waitErr != nil {
+				return waitErr
+			}
 			return interruptedError(ctx.Err())
 		}
 	}

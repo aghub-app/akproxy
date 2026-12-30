@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -52,18 +53,33 @@ func ReadModelID(path string) (string, error) {
 // WriteModelID atomically stores the selected default model in cli.json while
 // holding the per-directory .cli.json.lock file lock.
 func WriteModelID(path, id string) error {
+	return WriteModelIDContext(context.Background(), path, id)
+}
+
+// WriteModelIDContext atomically stores the selected default model in cli.json
+// with cancellable lock acquisition.
+func WriteModelIDContext(ctx context.Context, path, id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return errNoModel
 	}
-	unlock, err := acquireFileLock(modelLockPath(path))
+	if ctx != nil && ctx.Err() != nil {
+		return interruptedError(ctx.Err())
+	}
+	unlock, err := acquireFileLockContext(ctx, modelLockPath(path))
 	if err != nil {
+		if isInterruptError(err) {
+			return err
+		}
 		return wrapWithOutcome(
 			desktop.WrapAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{"resource": "model"}, err),
 			OutcomeUnchanged,
 		)
 	}
 	defer unlock()
+	if ctx != nil && ctx.Err() != nil {
+		return interruptedError(ctx.Err())
+	}
 
 	doc := struct {
 		Model struct {
@@ -88,20 +104,35 @@ func WriteModelID(path, id string) error {
 }
 
 // ClearModelID removes cli.json if it is a regular readable file (idempotent,
-// zero writes when absent). Serialized with WriteModelID via .cli.json.lock and
-// verified with os.SameFile between Lstat and the opened file descriptor.
+// zero writes when absent).
 func ClearModelID(path string) (existed bool, previous string, err error) {
+	return ClearModelIDContext(context.Background(), path)
+}
+
+// ClearModelIDContext removes cli.json if it is a regular readable file
+// (idempotent, zero writes when absent), serialized with WriteModelIDContext
+// via cancellable .cli.json.lock and verified with os.SameFile.
+func ClearModelIDContext(ctx context.Context, path string) (existed bool, previous string, err error) {
 	if _, preErr := os.Lstat(path); errors.Is(preErr, os.ErrNotExist) {
 		return false, "", nil
 	}
-	unlock, lockErr := acquireFileLock(modelLockPath(path))
+	if ctx != nil && ctx.Err() != nil {
+		return false, "", interruptedError(ctx.Err())
+	}
+	unlock, lockErr := acquireFileLockContext(ctx, modelLockPath(path))
 	if lockErr != nil {
+		if isInterruptError(lockErr) {
+			return false, "", lockErr
+		}
 		return false, "", wrapWithOutcome(
 			desktop.WrapAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{"resource": "model"}, lockErr),
 			OutcomeUnchanged,
 		)
 	}
 	defer unlock()
+	if ctx != nil && ctx.Err() != nil {
+		return false, "", interruptedError(ctx.Err())
+	}
 
 	lstatInfo, statErr := os.Lstat(path)
 	if statErr != nil {
@@ -161,6 +192,26 @@ func ClearModelID(path string) (existed bool, previous string, err error) {
 	}
 	if prev, decErr := decodeModelID(body); decErr == nil {
 		previous = prev
+	}
+
+	if ctx != nil && ctx.Err() != nil {
+		return false, "", interruptedError(ctx.Err())
+	}
+	finalInfo, finalErr := os.Lstat(path)
+	if finalErr != nil {
+		if errors.Is(finalErr, os.ErrNotExist) {
+			return false, "", nil
+		}
+		return false, "", wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", map[string]string{"resource": "model"}, finalErr),
+			OutcomeUnchanged,
+		)
+	}
+	if !os.SameFile(lstatInfo, finalInfo) || !finalInfo.Mode().IsRegular() {
+		return false, "", wrapWithOutcome(
+			desktop.NewAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{"resource": "model"}),
+			OutcomeUnchanged,
+		)
 	}
 
 	if rmErr := os.Remove(path); rmErr != nil {

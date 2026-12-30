@@ -2,6 +2,11 @@
 
 package cli
 
-func acquireFileLock(string) (func(), error) {
+import "context"
+
+func acquireFileLockContext(ctx context.Context, _ string) (func(), error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, interruptedError(ctx.Err())
+	}
 	return func() {}, nil
 }

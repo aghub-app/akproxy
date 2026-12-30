@@ -395,6 +395,7 @@ var credentialPatterns = []struct {
 	{regexp.MustCompile(`(?i)(\\"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|token|authorization)\\"\s*[:=]\s*\\")((?:\\[^"]|[^"\\])*)(\\")`), `${1}[REDACTED]${3}`},
 	{regexp.MustCompile(`(?i)("?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|token|authorization)"?\s*[:=]\s*")((?:\\.|[^"\\])*)(")`), `${1}[REDACTED]${3}`},
 	{regexp.MustCompile(`(?i)('?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|token|authorization)'?\s*[:=]\s*')((?:\\.|[^'\\])*)(')`), `${1}[REDACTED]${3}`},
+	{regexp.MustCompile(`(?i)(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|token|authorization)["']?\s*[:=]\s*\\?["'])([^"'\r\n]{4,})`), `${1}[REDACTED]`},
 	{regexp.MustCompile(`(?i)(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|token|authorization)\s*[:=]\s*)([^\s"'&,;}\\]{4,})`), "${1}[REDACTED]"},
 }
 
