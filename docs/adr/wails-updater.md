@@ -12,6 +12,7 @@ Wails v3 迁移已独立提交，见 `wails-v3.md`。现有 CI 仅将 DMG 上传
 - 使用官方 `app.Updater`、GitHub provider、无窗口模式及 helper 替换/重启机制，不自行实现下载器或二进制替换。
 - GitHub Release 是更新来源；客户端自身不保存或请求用户额外配置 GitHub 凭据。当本机已安装并登录 GitHub CLI（`gh`）时，仅对 GitHub API 主机自动通过 `gh auth token --hostname github.com` 附加鉴权（短时缓存、不透传至重定向后的资产 CDN、收到 401 时失效缓存并匿名重试一次），以避开共享代理出口 IP 的匿名 60 次/小时配额。若 REST API 仍触发限流（HTTP 403/429），生产环境自动降级至 `github.com/aghub-app/akproxy` 的网页跳转（正式版 `/releases/latest`）或发布源（RC `/releases.atom`）并拉取对应版本的 `SHA256SUMS`，沿用同样的 SemVer 规则与 SHA-256 校验；降级亦不可用时返回结构化 `GITHUB_RATE_LIMIT` 错误（含恢复时间与前往服务设置动作）。桌面和 CLI 保留标签去掉 v 后的完整版本。macOS 短版本使用三段数字，构建号使用纯数字版本或 CI 构建序号，避免把 RC 后缀传给公证工具。
 - 两个 GitHub provider 共用资产与校验规则，按线程安全的通道选择。正式版走 latest。RC 走包含预发布的列表。Wails 3.2.0 只请求前 10 条且取首个非草稿项。RC 列表传输将每页改为 100 条，按 GitHub 的 `Link` 中的 `rel="next"` 在原地址递增页码，沿用一次检查的 30 秒总时限。跨页过滤草稿、标签与发布类型不符的记录和非 RC 预发布，按 SemVer 保留最高版本。后续页失败则整次检查失败，避免用不完整的列表选版。保留 Wails 的当前版本比较、资产匹配、下载与校验，避免单纯过滤首项漏掉被 alpha 遮住的正式版或 RC。
+- Windows 桌面端检查已安装 CLI 版本和调用 GitHub CLI 查询授权时以 `CREATE_NO_WINDOW` 启动子进程，保留标准输出管道和原超时。该行为仅限后台探测，不用于交互式 Agent。
 - 两个通道的版本查询、校验文件和更新包下载均经过桌面应用的出站客户端。RC 仅在客户端副本上包装原有传输以筛选列表响应，保留每次请求的代理选择、超时和重定向策略。
 - 更新资产按平台/架构精确匹配。要求 SHA256SUMS 中有匹配项，不接受缺失校验元数据的资产。SHA-256 证明下载完整性，信任边界仍是 HTTPS 和仓库发布权限；它不等同于独立发布签名。
 - macOS 更新 ZIP 包含 arm64/amd64 通用的完整签名、公证并 stapled 的 `.app`；DMG 用于首次安装。Windows ZIP、Linux tar.gz 更新包只含一个 amd64 桌面可执行文件，满足 Wails 单个顶层条目的限制。另发文件名带 `-full` 的完整安装包，将同版本 CLI 与桌面程序放在一起。旧版更新器仍按原文件名取包，应用内升级只更新桌面程序。

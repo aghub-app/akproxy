@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	sysproxy "github.com/mar0ls/go-sysproxy"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -30,8 +29,8 @@ func proxyEnv(t *testing.T, proxy string) {
 
 func TestSystemProxySelection(t *testing.T) {
 	proxyEnv(t, "")
-	native := sysproxy.ProxyConfig{}
-	lookup := func() sysproxy.ProxyConfig { return native }
+	native := staticProxy{}
+	lookup := func() staticProxy { return native }
 	check := func(plain, secure string) {
 		t.Helper()
 		cfg := systemProxyConfig(lookup)

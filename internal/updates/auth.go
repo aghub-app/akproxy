@@ -7,11 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"akproxy/internal/probe"
 )
 
 // ErrRateLimited indicates GitHub rejected an update API request due to rate limiting.
@@ -61,7 +62,7 @@ func GHTokenProvider(findBinary func(string) (string, bool)) func(context.Contex
 		}
 		runCtx, cancel := context.WithTimeout(ctx, ghTokenTimeout)
 		defer cancel()
-		out, err := exec.CommandContext(runCtx, ghPath, "auth", "token", "--hostname", "github.com").Output()
+		out, err := probe.CommandContext(runCtx, ghPath, "auth", "token", "--hostname", "github.com").Output()
 		if err != nil {
 			return ""
 		}
