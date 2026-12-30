@@ -3,10 +3,12 @@
 package desktop
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unsafe"
 
@@ -21,9 +23,20 @@ var (
 	winRemoveUserPath = func(home string) error { return updateUserPath(filepath.Join(home, ".local", "bin"), false) }
 )
 
+func cliInstallBaseName(dest string) string {
+	base := filepath.Base(dest)
+	if strings.EqualFold(filepath.Ext(base), ".exe") {
+		base = base[:len(base)-4]
+	}
+	return base
+}
+
 func cliInstallLockPath(dest string) string {
-	base := strings.TrimSuffix(filepath.Base(dest), ".exe")
-	return filepath.Join(filepath.Dir(dest), "."+base+"-cli.lock")
+	return filepath.Join(filepath.Dir(dest), "."+cliInstallBaseName(dest)+"-cli.lock")
+}
+
+func cliInstallBackupsPath(dest string) string {
+	return filepath.Join(filepath.Dir(dest), "."+cliInstallBaseName(dest)+"-cli.backups")
 }
 
 func acquireCLIInstallLock(lockPath string) (func(), error) {
@@ -43,39 +56,130 @@ func acquireCLIInstallLock(lockPath string) (func(), error) {
 	}, nil
 }
 
-func removeStaleCLIBackups(dest string) {
-	_ = os.Remove(dest + ".old")
-	entries, err := os.ReadDir(filepath.Dir(dest))
-	if err != nil {
-		return
-	}
-	prefix := filepath.Base(dest) + ".old-"
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), prefix) {
-			_ = os.Remove(filepath.Join(filepath.Dir(dest), entry.Name()))
-		}
-	}
-}
-
-func hasStaleCLIBackups(dest string) bool {
-	if _, err := os.Lstat(dest + ".old"); err == nil {
-		return true
-	}
-	entries, err := os.ReadDir(filepath.Dir(dest))
-	if err != nil {
-		return false
-	}
-	prefix := filepath.Base(dest) + ".old-"
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), prefix) {
+func containsTrackedPath(list []string, target string) bool {
+	for _, item := range list {
+		if pathEqual(item, target) {
 			return true
 		}
 	}
 	return false
 }
 
+func readTrackedBackups(dest string) ([]string, error) {
+	raw, err := os.ReadFile(cliInstallBackupsPath(dest))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	destDir := filepath.Dir(dest)
+	var out []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		p := strings.TrimSuffix(line, "\r")
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		if !pathEqual(filepath.Dir(p), destDir) || pathEqual(p, dest) {
+			continue
+		}
+		if !containsTrackedPath(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func writeTrackedBackups(dest string, paths []string) error {
+	ledger := cliInstallBackupsPath(dest)
+	if len(paths) == 0 {
+		if err := os.Remove(ledger); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	body := strings.Join(paths, "\n") + "\n"
+	tmp, err := os.CreateTemp(filepath.Dir(ledger), ".akproxy-backups-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	_, writeErr := tmp.WriteString(body)
+	var syncErr error
+	if writeErr == nil {
+		syncErr = tmp.Sync()
+	}
+	closeErr := tmp.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if syncErr != nil {
+		return syncErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err := os.Rename(tmpPath, ledger); err != nil {
+		return err
+	}
+	cleanupTmp = false
+	return nil
+}
+
+// recoverMissingCLILocked restores dest from the newest existing tracked backup
+// when a previous install crashed or failed rollback and left dest absent.
+func recoverMissingCLILocked(dest string) error {
+	if _, err := os.Lstat(dest); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	backups, err := readTrackedBackups(dest)
+	if err != nil || len(backups) == 0 {
+		return err
+	}
+	var lastErr error
+	for i := len(backups) - 1; i >= 0; i-- {
+		candidate := backups[i]
+		if _, statErr := os.Lstat(candidate); statErr != nil {
+			continue
+		}
+		if renameErr := cliInstallRename(candidate, dest); renameErr != nil {
+			lastErr = renameErr
+			continue
+		}
+		backups = slices.Delete(backups, i, i+1)
+		_ = writeTrackedBackups(dest, backups)
+		return nil
+	}
+	return lastErr
+}
+
+// pruneTrackedBackupsLocked removes only installer-owned backups explicitly
+// recorded in .<AppName>-cli.backups. Callers must ensure dest is present
+// (or intentionally removed) before pruning.
+func pruneTrackedBackupsLocked(dest string) {
+	backups, err := readTrackedBackups(dest)
+	if err != nil || len(backups) == 0 {
+		return
+	}
+	var remaining []string
+	for _, b := range backups {
+		if rmErr := os.Remove(b); rmErr != nil && !os.IsNotExist(rmErr) {
+			remaining = append(remaining, b)
+		}
+	}
+	_ = writeTrackedBackups(dest, remaining)
+}
+
 func cleanupStaleCLIInstall(dest string) {
-	if !hasStaleCLIBackups(dest) {
+	if _, err := os.Lstat(cliInstallBackupsPath(dest)); err != nil {
 		return
 	}
 	unlock, err := acquireCLIInstallLock(cliInstallLockPath(dest))
@@ -83,7 +187,25 @@ func cleanupStaleCLIInstall(dest string) {
 		return
 	}
 	defer unlock()
-	removeStaleCLIBackups(dest)
+
+	// Restore missing dest first so a failed prior rollback is never wiped out.
+	_ = recoverMissingCLILocked(dest)
+	if _, err := os.Lstat(dest); err != nil {
+		return
+	}
+	pruneTrackedBackupsLocked(dest)
+}
+
+func cleanupRemovedCLIInstall(dest string) {
+	if _, err := os.Lstat(cliInstallBackupsPath(dest)); err != nil {
+		return
+	}
+	unlock, err := acquireCLIInstallLock(cliInstallLockPath(dest))
+	if err != nil {
+		return
+	}
+	defer unlock()
+	pruneTrackedBackupsLocked(dest)
 }
 
 func stageCLIBinary(bundled, stage string) error {
@@ -118,31 +240,66 @@ func stageCLIBinary(bundled, stage string) error {
 	return nil
 }
 
-func moveExistingCLIToBackup(dest string) (string, error) {
+func chooseBackupPathLocked(dest string, tracked []string) (string, error) {
 	primary := dest + ".old"
-	err := cliInstallRename(dest, primary)
-	if err == nil {
+	_, statErr := os.Lstat(primary)
+	if os.IsNotExist(statErr) {
 		return primary, nil
 	}
-	// If dest.old is still mapped by an earlier running CLI process, move dest
-	// aside to a unique backup path so the new version can still be promoted.
-	if _, statErr := os.Lstat(primary); statErr == nil {
-		pid := os.Getpid()
-		for i := 0; i < 64; i++ {
-			candidate := fmt.Sprintf("%s.old-%d", dest, pid)
-			if i > 0 {
-				candidate = fmt.Sprintf("%s.old-%d-%d", dest, pid, i)
-			}
-			if _, existsErr := os.Lstat(candidate); existsErr == nil {
-				continue
-			}
-			if fallbackErr := cliInstallRename(dest, candidate); fallbackErr == nil {
-				return candidate, nil
-			}
-			break
+	// Only reuse dest.old when it is already tracked by this installer; an
+	// untracked dest.old belongs to the user and must never be overwritten.
+	if statErr == nil && containsTrackedPath(tracked, primary) {
+		if rmErr := os.Remove(primary); rmErr == nil || os.IsNotExist(rmErr) {
+			return primary, nil
 		}
 	}
-	return "", err
+	pid := os.Getpid()
+	for i := 0; i < 1024; i++ {
+		candidate := fmt.Sprintf("%s.old-%d-%d", dest, pid, i)
+		if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("no available backup path for %s", filepath.Base(dest))
+}
+
+func moveExistingCLIToBackupLocked(dest string) (string, []string, error) {
+	backups, err := readTrackedBackups(dest)
+	if err != nil {
+		return "", nil, err
+	}
+	backup, err := chooseBackupPathLocked(dest, backups)
+	if err != nil {
+		return "", backups, err
+	}
+	alreadyTracked := containsTrackedPath(backups, backup)
+	nextBackups := backups
+	if !alreadyTracked {
+		nextBackups = append(append([]string(nil), backups...), backup)
+	}
+	// Record backup ownership BEFORE renaming dest -> backup so a crash between
+	// renames remains recoverable on the next startup.
+	if err := writeTrackedBackups(dest, nextBackups); err != nil {
+		return "", backups, err
+	}
+	if err := cliInstallRename(dest, backup); err != nil {
+		if !alreadyTracked {
+			_ = writeTrackedBackups(dest, backups)
+		}
+		return "", backups, err
+	}
+	return backup, nextBackups, nil
+}
+
+func untrackBackup(backups []string, target string) []string {
+	out := make([]string, 0, len(backups))
+	for _, b := range backups {
+		if pathEqual(b, target) {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
 }
 
 func installCLIBinary(bundled, dest string) error {
@@ -155,12 +312,13 @@ func installCLIBinary(bundled, dest string) error {
 	}
 	defer unlock()
 
+	// Recover missing dest before staging so a failed stage cannot leave dest gone.
+	_ = recoverMissingCLILocked(dest)
+
 	stage := dest + ".new-" + fmt.Sprintf("%d", os.Getpid())
 	if err := stageCLIBinary(bundled, stage); err != nil {
 		return err
 	}
-
-	removeStaleCLIBackups(dest)
 
 	_, statErr := os.Lstat(dest)
 	if statErr != nil && !os.IsNotExist(statErr) {
@@ -169,8 +327,9 @@ func installCLIBinary(bundled, dest string) error {
 	}
 	hadDest := statErr == nil
 	backup := ""
+	var backups []string
 	if hadDest {
-		backup, err = moveExistingCLIToBackup(dest)
+		backup, backups, err = moveExistingCLIToBackupLocked(dest)
 		if err != nil {
 			_ = os.Remove(stage)
 			return WrapAppError(ErrCodeCLIInstallFailed, "无法替换已有的 akproxy 命令", "", map[string]string{"reason": "replace"}, err)
@@ -178,18 +337,19 @@ func installCLIBinary(bundled, dest string) error {
 	}
 
 	if err := cliInstallRename(stage, dest); err != nil {
-		if hadDest && backup != "" {
-			_ = cliInstallRename(backup, dest)
-		}
 		_ = os.Remove(stage)
+		if hadDest && backup != "" {
+			if rbErr := cliInstallRename(backup, dest); rbErr != nil {
+				// Keep backup tracked in .<AppName>-cli.backups for recovery on next start.
+				return WrapAppError(ErrCodeCLIInstallFailed, "无法安装 akproxy 命令", "", map[string]string{"reason": "install"}, errors.Join(err, rbErr))
+			}
+			_ = writeTrackedBackups(dest, untrackBackup(backups, backup))
+		}
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法安装 akproxy 命令", "", map[string]string{"reason": "install"}, err)
 	}
 
-	if backup != "" {
-		// Best-effort immediate removal; if a running CLI process still holds
-		// backup open, subsequent startups clean it up via cleanupStaleCLIInstall.
-		_ = os.Remove(backup)
-	}
+	// Only delete tracked backups AFTER dest has been promoted successfully.
+	pruneTrackedBackupsLocked(dest)
 	return nil
 }
 

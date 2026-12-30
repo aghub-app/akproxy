@@ -48,8 +48,7 @@ func Resolve() (Paths, error) {
 // ResolveDir builds the app-owned config and account locations under an explicit root
 // without consulting os.UserConfigDir().
 func ResolveDir(root string) Paths {
-	root = strings.TrimSpace(root)
-	if root == "" {
+	if strings.TrimSpace(root) == "" {
 		return Paths{}
 	}
 	root = filepath.Clean(root)

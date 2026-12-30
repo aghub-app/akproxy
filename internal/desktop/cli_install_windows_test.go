@@ -266,3 +266,170 @@ func TestWindowsCLIInstallConcurrentSerialization(t *testing.T) {
 		t.Fatalf("dest content = %q (err=%v), want %q", got, err, payload)
 	}
 }
+
+func TestWindowsCLIInstallPreservesUserBackups(t *testing.T) {
+	stubWindowsUserPath(t)
+	home := t.TempDir()
+	dest := cliCommandPath(home)
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	userOld := dest + ".old"
+	userNamed := dest + ".old-before-upgrade"
+	userOldData := []byte("user-saved-dot-old")
+	userNamedData := []byte("user-saved-before-upgrade")
+	if err := os.WriteFile(userOld, userOldData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userNamed, userNamedData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	v1 := filepath.Join(t.TempDir(), "v1.exe")
+	v2 := filepath.Join(t.TempDir(), "v2.exe")
+	if err := os.WriteFile(v1, []byte("cli-v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v2, []byte("cli-v2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := syncCLIInstall(home, v1, true, "dev"); err != nil {
+		t.Fatalf("v1 install failed: %v", err)
+	}
+	if err := syncCLIInstall(home, v2, true, "dev"); err != nil {
+		t.Fatalf("v2 upgrade failed: %v", err)
+	}
+
+	if got, err := os.ReadFile(dest); err != nil || string(got) != "cli-v2" {
+		t.Fatalf("dest = %q (err=%v), want cli-v2", got, err)
+	}
+	if got, err := os.ReadFile(userOld); err != nil || !bytes.Equal(got, userOldData) {
+		t.Fatalf("user-owned %s was modified or deleted: %q (err=%v)", userOld, got, err)
+	}
+	if got, err := os.ReadFile(userNamed); err != nil || !bytes.Equal(got, userNamedData) {
+		t.Fatalf("user-owned %s was modified or deleted: %q (err=%v)", userNamed, got, err)
+	}
+	if _, err := os.Lstat(cliInstallBackupsPath(dest)); !os.IsNotExist(err) {
+		t.Fatalf("backups ledger should be unlinked once installer backups are cleaned, err=%v", err)
+	}
+}
+
+func TestWindowsCLIInstallRecoversAfterPromoteAndRollbackFailure(t *testing.T) {
+	stubWindowsUserPath(t)
+	home := t.TempDir()
+	dest := cliCommandPath(home)
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v1Bytes := []byte("original-v1-must-recover")
+	v2Bytes := []byte("failing-v2-payload")
+	if err := os.WriteFile(dest, v1Bytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bundledV2 := filepath.Join(t.TempDir(), "akproxy-cli.exe")
+	if err := os.WriteFile(bundledV2, v2Bytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	stage := dest + ".new-" + fmt.Sprintf("%d", os.Getpid())
+	origRename := cliInstallRename
+	restoreRename := func() { cliInstallRename = origRename }
+	t.Cleanup(restoreRename)
+
+	promoteErr := errors.New("simulated promote failure")
+	rollbackErr := errors.New("simulated rollback failure")
+	cliInstallRename = func(oldpath, newpath string) error {
+		if oldpath == stage && newpath == dest {
+			return promoteErr
+		}
+		if newpath == dest && strings.HasPrefix(oldpath, dest+".old") {
+			return rollbackErr
+		}
+		return origRename(oldpath, newpath)
+	}
+
+	err := installCLIBinary(bundledV2, dest)
+	if err == nil || ClassifyError(err).Code != ErrCodeCLIInstallFailed {
+		t.Fatalf("installCLIBinary err = %v, want CLI_INSTALL_FAILED", err)
+	}
+	if !errors.Is(err, promoteErr) || !errors.Is(err, rollbackErr) {
+		t.Fatalf("expected joined promote and rollback errors, got %v", err)
+	}
+	if _, statErr := os.Lstat(dest); !os.IsNotExist(statErr) {
+		t.Fatalf("dest should be absent after double failure, err=%v", statErr)
+	}
+	tracked, readErr := readTrackedBackups(dest)
+	if readErr != nil || len(tracked) != 1 {
+		t.Fatalf("tracked backups = %v (err=%v), want 1 tracked backup", tracked, readErr)
+	}
+
+	// Restore normal rename; next startup/install with a broken/missing bundled
+	// binary must STILL recover dest first instead of wiping the tracked backup.
+	restoreRename()
+	missingBundled := filepath.Join(t.TempDir(), "missing-akproxy-cli.exe")
+	if err := syncCLIInstall(home, missingBundled, true, "dev"); err == nil {
+		t.Fatal("expected syncCLIInstall with missing bundled binary to fail staging")
+	}
+
+	got, readDestErr := os.ReadFile(dest)
+	if readDestErr != nil || !bytes.Equal(got, v1Bytes) {
+		t.Fatalf("dest after recovery = %q (err=%v), want %q", got, readDestErr, v1Bytes)
+	}
+	if _, statErr := os.Lstat(tracked[0]); !os.IsNotExist(statErr) {
+		t.Fatalf("recovered backup %s should have been moved back to dest, err=%v", tracked[0], statErr)
+	}
+	if _, statErr := os.Lstat(cliInstallBackupsPath(dest)); !os.IsNotExist(statErr) {
+		t.Fatalf("backups ledger should be removed after recovery, err=%v", statErr)
+	}
+}
+
+func TestWindowsCLIInstallRetainsPathWhileOtherAppInstanceInstalled(t *testing.T) {
+	origEnsure, origRemove := winEnsureUserPath, winRemoveUserPath
+	origApp := appDirName
+	t.Cleanup(func() {
+		winEnsureUserPath = origEnsure
+		winRemoveUserPath = origRemove
+		appDirName = origApp
+	})
+
+	removePathCalls := 0
+	winEnsureUserPath = func(string) error { return nil }
+	winRemoveUserPath = func(string) error {
+		removePathCalls++
+		return nil
+	}
+
+	home := t.TempDir()
+	bundled := filepath.Join(t.TempDir(), "akproxy-cli.exe")
+	if err := os.WriteFile(bundled, []byte("cli-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	appDirName = "akproxy"
+	if err := syncCLIInstall(home, bundled, true, "dev"); err != nil {
+		t.Fatalf("install akproxy failed: %v", err)
+	}
+	appDirName = "akproxy-dev"
+	if err := syncCLIInstall(home, bundled, true, "dev"); err != nil {
+		t.Fatalf("install akproxy-dev failed: %v", err)
+	}
+
+	// Removing akproxy-dev must retain shared ~/.local/bin PATH while akproxy remains installed.
+	if err := syncCLIInstall(home, "", false, "dev"); err != nil {
+		t.Fatalf("remove akproxy-dev failed: %v", err)
+	}
+	if removePathCalls != 0 {
+		t.Fatalf("removeUserPath called %d times while akproxy still installed, want 0", removePathCalls)
+	}
+
+	// Removing the last remaining instance must now drop ~/.local/bin from PATH.
+	appDirName = "akproxy"
+	if err := syncCLIInstall(home, "", false, "dev"); err != nil {
+		t.Fatalf("remove akproxy failed: %v", err)
+	}
+	if removePathCalls != 1 {
+		t.Fatalf("removeUserPath called %d times after last instance removed, want 1", removePathCalls)
+	}
+}

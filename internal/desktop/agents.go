@@ -225,6 +225,18 @@ func agentSearchDirs() []string {
 	return dirs
 }
 
+func scrubbedLoginShellEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && (strings.EqualFold(key, "AKPROXY_WEB_TOKEN") || strings.EqualFold(key, "AKPROXY_CONTROL_TOKEN")) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 func readLoginShellPath() []string {
 	loginShellPathOnce.Do(func() {
 		shell := strings.TrimSpace(os.Getenv("SHELL"))
@@ -233,7 +245,9 @@ func readLoginShellPath() []string {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, shell, "-lc", `printf '%s' "$PATH"`).Output()
+		cmd := exec.CommandContext(ctx, shell, "-lc", `printf '%s' "$PATH"`)
+		cmd.Env = scrubbedLoginShellEnv(os.Environ())
+		out, err := cmd.Output()
 		if err != nil {
 			return
 		}

@@ -131,7 +131,40 @@ func syncCLIInstall(home, bundled string, enabled bool, version string) error {
 	if err := removeInstalledCLI(home); err != nil {
 		return err
 	}
+	if hasOtherInstalledCLI(home) {
+		return nil
+	}
 	return removeUserPath(home)
+}
+
+func hasOtherInstalledCLI(home string) bool {
+	binDir := filepath.Join(home, ".local", "bin")
+	entries, err := os.ReadDir(binDir)
+	if err != nil {
+		return false
+	}
+	selfMarker := "." + AppName() + "-cli"
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, ".") || !strings.HasSuffix(name, "-cli") || pathEqual(name, selfMarker) {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(binDir, name))
+		if err != nil {
+			continue
+		}
+		target := strings.TrimSpace(string(body))
+		if target == "" || !pathEqual(filepath.Dir(target), binDir) {
+			continue
+		}
+		if info, err := os.Stat(target); err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func removeInstalledCLI(home string) error {
@@ -150,7 +183,7 @@ func removeInstalledCLI(home string) error {
 	if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"}, err)
 	}
-	cleanupStaleCLIInstall(dest)
+	cleanupRemovedCLIInstall(dest)
 	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"}, err)
 	}

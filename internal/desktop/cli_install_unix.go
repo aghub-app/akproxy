@@ -29,3 +29,5 @@ func removeUserPath(home string) error {
 }
 
 func cleanupStaleCLIInstall(string) {}
+
+func cleanupRemovedCLIInstall(string) {}

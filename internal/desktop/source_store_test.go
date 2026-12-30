@@ -359,3 +359,75 @@ claude-api-key:
 		t.Fatalf("mutating write did not persist v2 upgrade: %s (err=%v)", persisted, err)
 	}
 }
+
+func TestSourceStoppedV1ReadThenUserEditThenDeletePreservesEditedYAML(t *testing.T) {
+	r := newTestRuntimeWithCatalog(t, nil)
+	base := defaultConfig(r.paths.Auth, "client") + `
+openai-compatibility:
+  - name: akproxy-custom-legacy
+    base-url: https://custom.example/v1
+    api-key-entries: [{api-key: custom-fixture}]
+    models: [{name: custom-m1, alias: custom-m1}]
+`
+	sourceWrite(t, r.paths.Config, base)
+	legacyV1 := `{"version":1,"sources":[{"id":"legacy-custom","page":"custom","apiKey":"custom-fixture","label":"custom.example","baseUrl":"https://custom.example/v1","protocol":"openai","bindings":{"openaiNames":["akproxy-custom-legacy"]}}]}`
+	sourceWrite(t, r.sourcesPath(), legacyV1)
+
+	// 1. Stopped runtime reads legacy v1 without writing to disk, caching the confirmed v2 view.
+	gotSources, err := r.APISources("all")
+	if err != nil || len(gotSources) != 1 || gotSources[0].ModelCount != 1 {
+		t.Fatalf("APISources(all) = %+v, err=%v", gotSources, err)
+	}
+	if string(sourceBytes(t, r.sourcesPath())) != legacyV1 {
+		t.Fatal("read-only APISources mutated v1 sources.json")
+	}
+
+	// Verify caller mutation of a decoded snapshot cannot corrupt the cache.
+	r.editMu.Lock()
+	firstDecode, err := r.readSourcesLocked()
+	r.editMu.Unlock()
+	if err != nil || len(firstDecode.Sources) != 1 || len(firstDecode.Legacy) != 1 {
+		t.Fatalf("readSourcesLocked = %+v, err=%v", firstDecode, err)
+	}
+	firstDecode.Sources[0].ID = "corrupted-in-caller"
+	firstDecode.Legacy[0] = "corrupted-fingerprint"
+
+	// 2. User edits config.yaml before any write-path migration occurs.
+	editedBase := strings.ReplaceAll(base, "custom-m1", "user-edited")
+	sourceWrite(t, r.paths.Config, editedBase)
+
+	// 3. DeleteAPISource reuses the cached pre-edit Legacy fingerprint, so the
+	// user's edited YAML node is NOT fingerprinted or shadowed.
+	if err := r.DeleteAPISource("legacy-custom"); err != nil {
+		t.Fatalf("DeleteAPISource failed: %v", err)
+	}
+	if r.legacySources != nil {
+		t.Fatal("legacySources cache should be cleared after saving v2")
+	}
+	_, cfg, err := r.projectLocked()
+	if err != nil {
+		t.Fatalf("projectLocked failed: %v", err)
+	}
+	if len(cfg.OpenAICompatibility) != 1 || len(cfg.OpenAICompatibility[0].Models) != 1 || cfg.OpenAICompatibility[0].Models[0].Name != "user-edited" {
+		t.Fatalf("user-edited YAML node was shadowed or lost: %+v", cfg.OpenAICompatibility)
+	}
+
+	// 4. Changing v1 bytes on disk invalidates any cached snapshot.
+	otherV1 := `{"version":1,"sources":[{"id":"legacy-other","page":"custom","apiKey":"custom-fixture","label":"custom.example","baseUrl":"https://custom.example/v1","protocol":"openai","bindings":{"openaiNames":["akproxy-custom-legacy"]}}]}`
+	sourceWrite(t, r.sourcesPath(), legacyV1)
+	if _, err := r.APISources("all"); err != nil {
+		t.Fatal(err)
+	}
+	sourceWrite(t, r.sourcesPath(), otherV1)
+	afterSwap, err := r.APISources("all")
+	if err != nil || len(afterSwap) != 1 || afterSwap[0].ID != "legacy-other" {
+		t.Fatalf("cache did not invalidate when sources.json bytes changed: %+v (err=%v)", afterSwap, err)
+	}
+	if err := os.Remove(r.sourcesPath()); err != nil {
+		t.Fatal(err)
+	}
+	afterRemove, err := r.APISources("all")
+	if err != nil || len(afterRemove) != 0 || r.legacySources != nil {
+		t.Fatalf("cache did not clear when sources.json disappeared: %+v (err=%v)", afterRemove, err)
+	}
+}

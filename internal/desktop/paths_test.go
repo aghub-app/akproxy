@@ -66,6 +66,18 @@ func TestResolveDirAndResolve(t *testing.T) {
 		t.Fatalf("ResolveDir() = %+v, want %+v", got, want)
 	}
 
+	// Preserve valid leading/trailing spaces in explicit directory names.
+	spaced := filepath.Join(t.TempDir(), " spaced dir ")
+	gotSpaced := ResolveDir(spaced)
+	wantSpaced := Paths{
+		Root:   spaced,
+		Config: filepath.Join(spaced, "config.yaml"),
+		Auth:   filepath.Join(spaced, "auths"),
+	}
+	if gotSpaced != wantSpaced {
+		t.Fatalf("ResolveDir(spaced) = %+v, want %+v", gotSpaced, wantSpaced)
+	}
+
 	base := t.TempDir()
 	t.Setenv("HOME", base)
 	t.Setenv("XDG_CONFIG_HOME", base)
