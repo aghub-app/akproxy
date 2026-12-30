@@ -405,6 +405,57 @@ func TestControlClientBypassesProxyAndRefusesRedirectsAndNonLoopback(t *testing.
 	}
 }
 
+func TestControlClientRejectsNonLoopbackResolvedDNSAndChecksTimeoutsAndEmptyHost(t *testing.T) {
+	if defaultClientTimeout != 65*time.Second {
+		t.Fatalf("defaultClientTimeout = %v, want 65s", defaultClientTimeout)
+	}
+	if defaultProbeTimeout != 3*time.Second {
+		t.Fatalf("defaultProbeTimeout = %v, want 3s", defaultProbeTimeout)
+	}
+
+	// Simulate poisoned localhost DNS resolving to a public non-loopback IP.
+	prevLookup := lookupIPAddr
+	t.Cleanup(func() { lookupIPAddr = prevLookup })
+	lookupIPAddr = func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("203.0.113.10")}}, nil
+	}
+
+	client, err := NewClient("localhost:54321", "super-secret-token")
+	if err != nil {
+		t.Fatalf("NewClient(localhost) error = %v", err)
+	}
+	defer client.CloseIdleConnections()
+
+	if _, err := client.Status(context.Background()); err == nil || !errors.Is(err, ErrControlUnavailable) {
+		t.Fatalf("Status() on poisoned localhost DNS = %v, want ErrControlUnavailable", err)
+	}
+
+	// Empty discovery host in runtime.json must be rejected by ProbeLive.
+	root := t.TempDir()
+	paths := desktop.ResolveDir(root)
+	fc := &fakeController{port: 8317, running: true}
+	srv, err := NewServer(ServerConfig{Version: "1.0.5", Mode: desktop.RuntimeModeHeadless, Controller: fc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close(context.Background()) })
+
+	disc, err := srv.Discovery()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disc.Host == "" {
+		t.Fatal("NewRuntimeDiscovery returned empty Host; expected hostname or localhost fallback")
+	}
+	disc.Host = ""
+	if err := desktop.WriteRuntimeDiscovery(paths, disc); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ProbeLive(context.Background(), paths); !errors.Is(err, ErrControlUnavailable) {
+		t.Fatalf("ProbeLive(empty host) = %v, want ErrControlUnavailable", err)
+	}
+}
+
 func TestProbeLiveAndRuntimeEndToEndControl(t *testing.T) {
 	root := t.TempDir()
 	paths := desktop.ResolveDir(root)

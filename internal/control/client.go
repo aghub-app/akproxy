@@ -18,10 +18,50 @@ import (
 )
 
 const (
-	defaultClientTimeout = 30 * time.Second
-	defaultProbeTimeout  = 1500 * time.Millisecond
+	defaultClientTimeout = 65 * time.Second
+	defaultProbeTimeout  = 3 * time.Second
 	maxResponseBytes     = 4 << 20
 )
+
+var lookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+	return net.DefaultResolver.LookupIPAddr(ctx, host)
+}
+
+func dialLoopbackOnly(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("%w: invalid dial address", ErrControlUnavailable)
+		}
+		if ip := net.ParseIP(host); ip != nil {
+			if !ip.IsLoopback() {
+				return nil, fmt.Errorf("%w: refused non-loopback IP %s", ErrControlUnavailable, ip.String())
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		}
+		ips, err := lookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("%w: no addresses resolved for %s", ErrControlUnavailable, host)
+		}
+		for _, ipAddr := range ips {
+			if !ipAddr.IP.IsLoopback() {
+				return nil, fmt.Errorf("%w: refused non-loopback resolved IP %s", ErrControlUnavailable, ipAddr.IP.String())
+			}
+		}
+		var lastErr error
+		for _, ipAddr := range ips {
+			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		return nil, lastErr
+	}
+}
 
 // Client calls a local Tier 1 loopback control plane over an isolated Proxy: nil
 // transport that refuses redirects and validates X-Akproxy-Control-Version.
@@ -60,6 +100,10 @@ func NewClient(addr, token string) (*Client, error) {
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
+	transport.DialContext = dialLoopbackOnly(&net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+	})
 	httpClient := &http.Client{
 		Timeout:   defaultClientTimeout,
 		Transport: transport,
@@ -238,13 +282,17 @@ func ProbeLive(ctx context.Context, paths desktop.Paths) (*Client, *StatusPayloa
 	if disc.ProtocolVersion != 0 && disc.ProtocolVersion != desktop.RuntimeProtocolVersion {
 		return nil, nil, fmt.Errorf("%w: protocol version %d", ErrStaleDaemon, disc.ProtocolVersion)
 	}
-	if discHost := strings.TrimSpace(disc.Host); discHost != "" {
-		if curHost, hostErr := os.Hostname(); hostErr == nil {
-			curHost = strings.TrimSpace(curHost)
-			if curHost != "" && !strings.EqualFold(discHost, curHost) {
-				return nil, nil, fmt.Errorf("%w: host mismatch", ErrControlUnavailable)
-			}
-		}
+	discHost := strings.TrimSpace(disc.Host)
+	if discHost == "" {
+		return nil, nil, fmt.Errorf("%w: empty discovery host", ErrControlUnavailable)
+	}
+	curHost, _ := os.Hostname()
+	curHost = strings.TrimSpace(curHost)
+	if curHost == "" {
+		curHost = "localhost"
+	}
+	if !strings.EqualFold(discHost, curHost) {
+		return nil, nil, fmt.Errorf("%w: host mismatch", ErrControlUnavailable)
 	}
 	if _, _, splitErr := net.SplitHostPort(strings.TrimSpace(disc.ControlAddr)); splitErr != nil {
 		return nil, nil, fmt.Errorf("%w: invalid controlAddr", ErrControlUnavailable)

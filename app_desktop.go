@@ -36,7 +36,9 @@ func (a *App) acquireHostLock() error {
 	if err != nil {
 		return err
 	}
-	lock, err := desktop.AcquireProfileLock(paths.Root)
+	lockCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	lock, err := desktop.AcquireProfileLockContext(lockCtx, paths.Root)
 	if err != nil {
 		if errors.Is(err, desktop.ErrProfileLocked) {
 			return fmt.Errorf("another %s instance already owns profile %s", desktop.AppName(), paths.Root)
