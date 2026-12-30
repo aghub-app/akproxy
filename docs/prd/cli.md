@@ -99,7 +99,7 @@
 ### 7. 敏感输入、只读边界与初始化规则
 
 - **纯只读零写入 `[P0a/P0b]`**：所有只读路径绝不创建缺失配置目录，绝不隐式把遗留 v1 `sources.json` 写回磁盘（仅内存解码为 v2 视图）；未知参数或参数校验失败一律零磁盘写入。
-- **区分无宿主依赖与纯网络离线 `[P0a/P0b/P1a]`**：`usage`、`doctor` 默认不依赖运行中宿主但会联网查询；`model get`（不带 `--effective`）、`model clear`、`agent list`/`agents`、`connect`、`env`、`doctor --offline`、`setting validate`、`log`/`logs`、`version`、`completion` 严格不访问网络。
+- **区分无宿主依赖与纯网络离线 `[P0a/P0b/P1a]`**：`usage`、`doctor` 默认不依赖运行中宿主但会联网查询；`model get`（不带 `--effective`）、`model clear`、`agent list`/`agents`、`doctor --offline`、`setting validate`、`log`/`logs`、`version`、`completion` 严格不访问网络；`connect` 与 `env` 零外部/上游网络请求（存在运行中本机宿主时查询本机回环 Tier 1 `/_akproxy/v1/status`，否则纯离线读取本地配置）。
 - **凭据输入与脱敏 `[P0a/P0b/P1a/P1b+]`**：启动器启动子进程前清理环境中的 `AKPROXY_WEB_TOKEN` 等管理与控制面凭据（`[P0a]`）；`usage` 遵循 `app.json` 的 `livestream` 直播打码偏好并支持 `--unredacted`（`[P0a]`）；`doctor`、`agent inspect`、`connect` 默认脱敏敏感信息（`[P0b]`）；`env` 未传 `--reveal` 时只输出 `*_BASE_URL` 并在 `stderr` 提示，绝不输出伪造遮罩占位密钥（`[P0b]`）；`log`/`logs` 输出经 `termsafe` 净化剥离控制字符（`[P1a]`）；一切导入密钥/口令的写命令提供 `--*-stdin`、`--*-env` 或隐藏 TTY 输入，不强制明文放进命令行参数（`[P1b+]`）。
 - **Day-1 初始化与防误建 `[P1a]`**：以有效配置状态（`config.yaml` 存在且可读）而非空目录存在与否判定初始化（适配 Docker 空挂载卷）；默认配置目录在参数校验通过后允许自动初始化；需已初始化配置的操作命令（如不带 `--init` 的 `serve`）遇到未初始化的自定义 `--config-dir` 时以 `CONFIG_NOT_INITIALIZED`（退出码 `2`）快速失败，需显式运行 `init` 或 `serve --init`（`status`、`doctor`、`setting validate` 等显式检查/校验命令则直接检查未初始化自定义目录）；已存在但损坏或不完整的配置拒绝静默覆盖（`CONFIG_READ_FAILED`）。
 
@@ -201,7 +201,7 @@
 
 ### 1. 宿主生命周期独占锁、所有权协议与 `init`
 
-- **独占锁 `.akproxy.lock`**：桌面应用、`akproxy-server` 与无头 `akproxy serve` 在调用 `Ensure()` 和加载配置之前获取 OS 级独占锁 `<root>/.akproxy.lock`（Unix `flock` / Windows `LockFileEx`），并持续持有至优雅退出释放全部资源；取锁失败且 `runtime.json` 不可达时返回 `CLI_DAEMON_CONFLICT`（`outcome: "unchanged"`），绝不降级直写。跨机共享网络文件系统（NFS/SMB）不受支持。
+- **独占锁 `.akproxy.lock`**：桌面应用、`akproxy-server` 与无头 `akproxy serve` 在任何目录创建、初始化或配置写入之前获取 OS 级独占锁 `<root>/.akproxy.lock`（Unix `flock` / Windows `LockFileEx`；取锁前允许零写入只读预检，并在持锁后复核状态），并持续持有至优雅退出释放全部资源；取锁失败且 `runtime.json` 不可达时返回 `CLI_DAEMON_CONFLICT`（`outcome: "unchanged"`），绝不降级直写。跨机共享网络文件系统（NFS/SMB）不受支持。
 - **所有权协议标记 `profile.json`**：P1a 起所有宿主在持锁期间写入 `<root>/profile.json`（`{"ownershipProtocol": 1}`），作为后续 P1b 离线 CLI 写入判定协议版本的依据。
 - **`init [--host <ip>] [--migrate-lock] [--json]`**：
   - 按有效配置状态（而非目录存在与否）判定初始化，适配 Docker 空挂载卷场景；
