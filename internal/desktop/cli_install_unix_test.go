@@ -183,6 +183,15 @@ func TestCLIInstallRetainsShellPathWhileOtherAppInstanceInstalled(t *testing.T) 
 		}
 	}
 
+	// Unrelated third-party .*-cli markers must not retain the akproxy PATH block.
+	foreignBin := filepath.Join(home, ".local", "bin", "othertool")
+	if err := os.WriteFile(foreignBin, []byte("other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".local", "bin", ".othertool-cli"), []byte(foreignBin+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	appDirName = "akproxy"
 	if err := syncCLIInstall(home, "", false, "dev"); err != nil {
 		t.Fatal(err)

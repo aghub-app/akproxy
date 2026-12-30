@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,6 +88,28 @@ func (r *Runtime) readSourcesLocked() (apiSourcesFile, error) {
 	return file, err
 }
 
+// decodeConfigYAMLQuiet validates config.yaml via (*config.Config).UnmarshalYAML
+// directly without invoking config.ParseConfigBytes's logrus stderr warnings.
+func decodeConfigYAMLQuiet(raw []byte) error {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
+		return WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return NewAppError(ErrCodeConfigRead, "配置无法读取", "", nil)
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); err != io.EOF {
+		return NewAppError(ErrCodeConfigRead, "配置无法读取", "", nil)
+	}
+	var cfg config.Config
+	if err := doc.Content[0].Decode(&cfg); err != nil {
+		return WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+	}
+	return nil
+}
+
 func (r *Runtime) decodeSourcesLocked() (apiSourcesFile, bool, error) {
 	var file apiSourcesFile
 	raw, err := os.ReadFile(r.sourcesPath())
@@ -99,6 +122,13 @@ func (r *Runtime) decodeSourcesLocked() (apiSourcesFile, bool, error) {
 	}
 	if r.legacySources != nil {
 		if bytes.Equal(r.legacySources.raw, raw) {
+			base, err := os.ReadFile(r.paths.Config)
+			if err != nil {
+				return file, false, err
+			}
+			if err := decodeConfigYAMLQuiet(base); err != nil {
+				return file, false, err
+			}
 			return cloneSourcesFile(r.legacySources.file), true, nil
 		}
 		r.legacySources = nil
@@ -123,8 +153,8 @@ func (r *Runtime) decodeSourcesLocked() (apiSourcesFile, bool, error) {
 		if err != nil {
 			return file, false, err
 		}
-		if _, err := config.ParseConfigBytes(base); err != nil {
-			return file, false, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+		if err := decodeConfigYAMLQuiet(base); err != nil {
+			return file, false, err
 		}
 		if err := file.upgrade(base); err != nil {
 			return file, false, err
@@ -138,19 +168,12 @@ func (r *Runtime) decodeSourcesLocked() (apiSourcesFile, bool, error) {
 	return file, false, nil
 }
 
-// loadSourcesLocked decodes sources.json into its v2 view. Only an active
-// runtime projection (Start/reload with effectivePath set) persists a legacy v1
-// upgrade directly; mutating callers (putSource/DeleteAPISource) persist via
-// commitSourcesLocked, while read-only callers never write to disk.
+// loadSourcesLocked decodes sources.json into its v2 in-memory view without
+// writing to disk. Mutating callers persist via commitSourcesLocked, and
+// reloadLocked persists a legacy v1 upgrade only after projection succeeds.
 func (r *Runtime) loadSourcesLocked() (apiSourcesFile, error) {
-	file, upgraded, err := r.decodeSourcesLocked()
-	if err != nil {
-		return file, err
-	}
-	if upgraded && r.effectivePath != "" {
-		return file, r.saveSourcesLocked(file)
-	}
-	return file, nil
+	file, _, err := r.decodeSourcesLocked()
+	return file, err
 }
 
 func (r *Runtime) saveSourcesLocked(file apiSourcesFile) error {

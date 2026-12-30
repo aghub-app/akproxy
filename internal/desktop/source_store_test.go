@@ -431,3 +431,62 @@ openai-compatibility:
 		t.Fatalf("cache did not clear when sources.json disappeared: %+v (err=%v)", afterRemove, err)
 	}
 }
+
+func TestSourceFailedStartAndCorruptConfigAfterCachedV1Read(t *testing.T) {
+	r := newTestRuntimeWithCatalog(t, nil)
+	base := defaultConfig(r.paths.Auth, "client") + `
+redis-usage-queue-retention-seconds: 3601
+openai-compatibility:
+  - name: akproxy-custom-legacy
+    base-url: https://custom.example/v1
+    api-key-entries: [{api-key: custom-fixture}]
+    models: [{name: custom-m1, alias: custom-m1}]
+`
+	sourceWrite(t, r.paths.Config, base)
+	legacyV1 := `{"version":1,"sources":[{"id":"legacy-custom","page":"custom","apiKey":"custom-fixture","label":"custom.example","baseUrl":"https://custom.example/v1","protocol":"openai","bindings":{"openaiNames":["akproxy-custom-legacy"]}}]}`
+	sourceWrite(t, r.sourcesPath(), legacyV1)
+
+	// 1. Quiet YAML validation succeeds on legacy v1 read (incl. retention warning field).
+	if got, err := r.APISources("all"); err != nil || len(got) != 1 || got[0].ModelCount != 1 {
+		t.Fatalf("APISources(all) = %+v, err=%v", got, err)
+	}
+	if string(sourceBytes(t, r.sourcesPath())) != legacyV1 {
+		t.Fatal("read mutated v1 sources.json")
+	}
+
+	// 2. Corrupt config.yaml: cached v1 read MUST fail cleanly AND Start() MUST fail without mutating sources.json.
+	sourceWrite(t, r.paths.Config, "host: [\ninvalid")
+	if _, err := r.APISources("all"); err == nil {
+		t.Fatal("cached v1 read ignored corrupted config.yaml")
+	}
+	if err := r.Start(); err == nil {
+		t.Cleanup(r.Shutdown)
+		t.Fatal("Start() succeeded with corrupted config.yaml")
+	}
+	if string(sourceBytes(t, r.sourcesPath())) != legacyV1 {
+		t.Fatalf("failed Start() on corrupt YAML mutated v1 sources.json: %s", sourceBytes(t, r.sourcesPath()))
+	}
+
+	// 3. Valid YAML that fails CheckRunnable (no client api-keys): Start() MUST fail without mutating sources.json.
+	unrunnable := strings.Replace(base, "api-keys:\n  - \"client\"", "api-keys: []", 1)
+	sourceWrite(t, r.paths.Config, unrunnable)
+	if err := r.Start(); err == nil {
+		t.Cleanup(r.Shutdown)
+		t.Fatal("Start() succeeded without client api-keys")
+	}
+	if string(sourceBytes(t, r.sourcesPath())) != legacyV1 {
+		t.Fatalf("failed Start() on unrunnable config mutated v1 sources.json: %s", sourceBytes(t, r.sourcesPath()))
+	}
+
+	// 4. decodeConfigYAMLQuiet rejects empty, non-mapping, multi-doc, and unsupported config-version.
+	for name, bad := range map[string]string{
+		"empty":          "",
+		"list":           "- a\n- b\n",
+		"multi_doc":      "host: 127.0.0.1\n---\nhost: 127.0.0.1\n",
+		"unsupported_v":  "config-version: 99\nserver: {port: 8317}\n",
+	} {
+		if err := decodeConfigYAMLQuiet([]byte(bad)); err == nil {
+			t.Errorf("decodeConfigYAMLQuiet(%s) succeeded, want error", name)
+		}
+	}
+}

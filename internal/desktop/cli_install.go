@@ -57,9 +57,19 @@ func ApplyCLIInstall(enabled bool, version string) error {
 	if err != nil {
 		return WrapAppError(ErrCodeCLIInstallFailed, "找不到用户目录", "", map[string]string{"reason": "home"}, err)
 	}
+	return applyCLIInstallAtHome(home, enabled, version, BundledCLI)
+}
+
+func applyCLIInstallAtHome(home string, enabled bool, version string, findBundled func() (string, error)) error {
+	if enabled {
+		// Recover a missing dest from any verified tracked backup before looking
+		// up BundledCLI so a missing bundled binary still restores the prior CLI.
+		recoverInstalledCLI(home)
+	}
 	bundled := ""
 	if enabled {
-		bundled, err = BundledCLI()
+		var err error
+		bundled, err = findBundled()
 		if err != nil {
 			return err
 		}
@@ -88,16 +98,34 @@ func BundledCLI() (string, error) {
 	return candidate, nil
 }
 
-func cliCommandPath(home string) string {
-	name := AppName()
+var managedCLIAppNames = []string{"akproxy", "akproxy-dev"}
+
+func cliBinDir(home string) string {
+	return filepath.Join(home, ".local", "bin")
+}
+
+func cliPathLockPath(home string) string {
+	return filepath.Join(cliBinDir(home), ".akproxy-path.lock")
+}
+
+func cliCommandPathFor(home, appName string) string {
+	name := appName
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	return filepath.Join(home, ".local", "bin", name)
+	return filepath.Join(cliBinDir(home), name)
+}
+
+func cliMarkerPathFor(home, appName string) string {
+	return filepath.Join(cliBinDir(home), "."+appName+"-cli")
+}
+
+func cliCommandPath(home string) string {
+	return cliCommandPathFor(home, AppName())
 }
 
 func cliMarkerPath(home string) string {
-	return filepath.Join(home, ".local", "bin", "."+AppName()+"-cli")
+	return cliMarkerPathFor(home, AppName())
 }
 
 func installedCLIVersion(path string) string {
@@ -111,6 +139,32 @@ func installedCLIVersion(path string) string {
 }
 
 func syncCLIInstall(home, bundled string, enabled bool, version string) error {
+	binDir := cliBinDir(home)
+	lockRequired := enabled
+	if !lockRequired {
+		if info, err := os.Stat(binDir); err == nil && info.IsDir() {
+			lockRequired = true
+		}
+	}
+	if enabled {
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			return WrapAppError(ErrCodeCLIInstallFailed, "无法创建命令目录", "", map[string]string{"reason": "mkdir"}, err)
+		}
+	}
+	if lockRequired {
+		unlockPath, err := acquireCLIPathLock(home)
+		if err != nil {
+			reason := "install"
+			msg := "无法安装 akproxy 命令"
+			if !enabled {
+				reason = "remove"
+				msg = "无法移除 akproxy 命令"
+			}
+			return WrapAppError(ErrCodeCLIInstallFailed, msg, "", map[string]string{"reason": reason}, err)
+		}
+		defer unlockPath()
+	}
+
 	if enabled {
 		dest := cliCommandPath(home)
 		cleanupStaleCLIInstall(dest)
@@ -138,29 +192,20 @@ func syncCLIInstall(home, bundled string, enabled bool, version string) error {
 }
 
 func hasOtherInstalledCLI(home string) bool {
-	binDir := filepath.Join(home, ".local", "bin")
-	entries, err := os.ReadDir(binDir)
-	if err != nil {
-		return false
-	}
-	selfMarker := "." + AppName() + "-cli"
-	for _, entry := range entries {
-		if entry.IsDir() {
+	current := AppName()
+	for _, peer := range managedCLIAppNames {
+		if peer == current {
 			continue
 		}
-		name := entry.Name()
-		if !strings.HasPrefix(name, ".") || !strings.HasSuffix(name, "-cli") || pathEqual(name, selfMarker) {
-			continue
-		}
-		body, err := os.ReadFile(filepath.Join(binDir, name))
+		body, err := os.ReadFile(cliMarkerPathFor(home, peer))
 		if err != nil {
 			continue
 		}
-		target := strings.TrimSpace(string(body))
-		if target == "" || !pathEqual(filepath.Dir(target), binDir) {
+		expected := cliCommandPathFor(home, peer)
+		if strings.TrimSpace(string(body)) != expected {
 			continue
 		}
-		if info, err := os.Stat(target); err == nil && !info.IsDir() {
+		if info, err := os.Stat(expected); err == nil && !info.IsDir() {
 			return true
 		}
 	}

@@ -377,11 +377,217 @@ func TestWindowsCLIInstallRecoversAfterPromoteAndRollbackFailure(t *testing.T) {
 	if readDestErr != nil || !bytes.Equal(got, v1Bytes) {
 		t.Fatalf("dest after recovery = %q (err=%v), want %q", got, readDestErr, v1Bytes)
 	}
-	if _, statErr := os.Lstat(tracked[0]); !os.IsNotExist(statErr) {
-		t.Fatalf("recovered backup %s should have been moved back to dest, err=%v", tracked[0], statErr)
+	if _, statErr := os.Lstat(filepath.Join(filepath.Dir(dest), tracked[0].name)); !os.IsNotExist(statErr) {
+		t.Fatalf("recovered backup %s should have been moved back to dest, err=%v", tracked[0].name, statErr)
 	}
 	if _, statErr := os.Lstat(cliInstallBackupsPath(dest)); !os.IsNotExist(statErr) {
 		t.Fatalf("backups ledger should be removed after recovery, err=%v", statErr)
+	}
+}
+
+func TestWindowsCLIApplyRecoversBeforeBundledCLIFails(t *testing.T) {
+	stubWindowsUserPath(t)
+	home := t.TempDir()
+	dest := cliCommandPath(home)
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v1Bytes := []byte("v1-before-missing-bundle")
+	backupName := filepath.Base(dest) + ".old"
+	backupPath := filepath.Join(filepath.Dir(dest), backupName)
+	if err := os.WriteFile(backupPath, v1Bytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := regularFileSHA256(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTrackedBackups(dest, []trackedBackup{{hash: hash, name: backupName}}); err != nil {
+		t.Fatal(err)
+	}
+
+	missingErr := NewAppError(ErrCodeCLIInstallFailed, "找不到随附的命令行程序", "", map[string]string{"reason": "missing_cli"})
+	err = applyCLIInstallAtHome(home, true, "2.0.0", func() (string, error) {
+		return "", missingErr
+	})
+	if !errors.Is(err, missingErr) {
+		t.Fatalf("applyCLIInstallAtHome err = %v, want %v", err, missingErr)
+	}
+	got, readErr := os.ReadFile(dest)
+	if readErr != nil || !bytes.Equal(got, v1Bytes) {
+		t.Fatalf("dest after ApplyCLIInstall recovery = %q (err=%v), want %q", got, readErr, v1Bytes)
+	}
+	if _, statErr := os.Lstat(cliInstallBackupsPath(dest)); !os.IsNotExist(statErr) {
+		t.Fatalf("backups ledger should be cleaned after recovery, err=%v", statErr)
+	}
+}
+
+func TestWindowsCLIBackupLedgerSecurityAndVerification(t *testing.T) {
+	home := t.TempDir()
+	dest := cliCommandPath(home)
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	validNames := []string{
+		"akproxy.exe.old",
+		"AKPROXY.EXE.OLD",
+		"akproxy.exe.old-1234-0",
+		"akproxy.exe.old-99-42",
+	}
+	for _, name := range validNames {
+		if !isValidBackupBaseName(dest, name) {
+			t.Errorf("isValidBackupBaseName(%q) = false, want true", name)
+		}
+	}
+	invalidNames := []string{
+		"",
+		".",
+		"..",
+		"akproxy.exe",
+		"other.exe.old",
+		"akproxy.exe.old-before-upgrade",
+		"akproxy.exe.old-123",
+		"akproxy.exe.old-abc-0",
+		`..\akproxy.exe.old`,
+		`sub\akproxy.exe.old`,
+		"sub/akproxy.exe.old",
+	}
+	for _, name := range invalidNames {
+		if isValidBackupBaseName(dest, name) {
+			t.Errorf("isValidBackupBaseName(%q) = true, want false", name)
+		}
+	}
+
+	// Place an unrelated file, a checksum-mismatched .old file, and a directory named .old-1-0.
+	victim := filepath.Join(dir, "important.txt")
+	if err := os.WriteFile(victim, []byte("do-not-touch"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mismatchedPath := filepath.Join(dir, "akproxy.exe.old")
+	if err := os.WriteFile(mismatchedPath, []byte("user-modified-content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirBackup := filepath.Join(dir, "akproxy.exe.old-1-0")
+	if err := os.Mkdir(dirBackup, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wrongHash := strings.Repeat("a", 64)
+	tamperedLedger := strings.Join([]string{
+		wrongHash + " important.txt",
+		wrongHash + ` ..\important.txt`,
+		wrongHash + " akproxy.exe.old",
+		wrongHash + " akproxy.exe.old-1-0",
+	}, "\n") + "\n"
+	if err := os.WriteFile(cliInstallBackupsPath(dest), []byte(tamperedLedger), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing dest recovery must refuse checksum-mismatched / non-regular entries.
+	if err := recoverMissingCLILocked(dest); err == nil {
+		t.Fatal("recoverMissingCLILocked succeeded on untrusted directory/mismatched backup")
+	}
+	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+		t.Fatalf("dest should remain absent when backup is untrusted, err=%v", err)
+	}
+
+	// Pruning must NEVER delete unrelated files, directories, or checksum-mismatched files.
+	if err := os.WriteFile(dest, []byte("current-cli"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pruneTrackedBackupsLocked(dest)
+	if got, err := os.ReadFile(victim); err != nil || string(got) != "do-not-touch" {
+		t.Fatalf("unrelated file harmed: %q (err=%v)", got, err)
+	}
+	if got, err := os.ReadFile(mismatchedPath); err != nil || string(got) != "user-modified-content" {
+		t.Fatalf("checksum-mismatched file harmed: %q (err=%v)", got, err)
+	}
+	if info, err := os.Lstat(dirBackup); err != nil || !info.IsDir() {
+		t.Fatalf("directory backup entry harmed: %v (err=%v)", info, err)
+	}
+}
+
+func TestWindowsCLIRecoveryRecencyAndTransientFailure(t *testing.T) {
+	home := t.TempDir()
+	dest := cliCommandPath(home)
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Verify recency ordering when dest.old is reused ahead of an older tracked fallback.
+	olderName := "akproxy.exe.old-999-0"
+	olderPath := filepath.Join(dir, olderName)
+	if err := os.WriteFile(olderPath, []byte("older-v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	olderHash, err := regularFileSHA256(olderPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	primaryName := "akproxy.exe.old"
+	primaryPath := filepath.Join(dir, primaryName)
+	if err := os.WriteFile(primaryPath, []byte("mid-v2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	midHash, err := regularFileSHA256(primaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Primary appears BEFORE olderName initially.
+	if err := writeTrackedBackups(dest, []trackedBackup{
+		{hash: midHash, name: primaryName},
+		{hash: olderHash, name: olderName},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v3Bytes := []byte("newest-v3")
+	if err := os.WriteFile(dest, v3Bytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	chosen, nextBackups, err := moveExistingCLIToBackupLocked(dest)
+	if err != nil {
+		t.Fatalf("moveExistingCLIToBackupLocked failed: %v", err)
+	}
+	if chosen.name != primaryName {
+		t.Fatalf("chosen = %q, want %q", chosen.name, primaryName)
+	}
+	if len(nextBackups) != 2 || nextBackups[0].name != olderName || nextBackups[1].name != primaryName {
+		t.Fatalf("recency order = %+v, want [%s, %s]", nextBackups, olderName, primaryName)
+	}
+
+	// 2. Transient rename failure on newest backup (primaryName / v3) must stop
+	// immediately without falling back to olderName (v1) or pruning primaryName.
+	origRename := cliInstallRename
+	restoreRename := func() { cliInstallRename = origRename }
+	t.Cleanup(restoreRename)
+
+	transientErr := errors.New("transient sharing error")
+	cliInstallRename = func(oldpath, newpath string) error {
+		if pathEqual(oldpath, primaryPath) && pathEqual(newpath, dest) {
+			return transientErr
+		}
+		return origRename(oldpath, newpath)
+	}
+	if err := recoverMissingCLILocked(dest); !errors.Is(err, transientErr) {
+		t.Fatalf("recoverMissingCLILocked err = %v, want %v", err, transientErr)
+	}
+	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+		t.Fatalf("dest must not be overwritten with older backup on transient failure, err=%v", err)
+	}
+	stillTracked, err := readTrackedBackups(dest)
+	if err != nil || len(stillTracked) != 2 || stillTracked[1].name != primaryName {
+		t.Fatalf("newest backup must stay tracked after transient failure: %+v (err=%v)", stillTracked, err)
+	}
+
+	// 3. Once the transient error clears, recovery restores the newest backup (v3).
+	restoreRename()
+	if err := recoverMissingCLILocked(dest); err != nil {
+		t.Fatalf("recoverMissingCLILocked after clear failed: %v", err)
+	}
+	if got, err := os.ReadFile(dest); err != nil || !bytes.Equal(got, v3Bytes) {
+		t.Fatalf("recovered dest = %q (err=%v), want %q", got, err, v3Bytes)
 	}
 }
 
@@ -422,6 +628,15 @@ func TestWindowsCLIInstallRetainsPathWhileOtherAppInstanceInstalled(t *testing.T
 	}
 	if removePathCalls != 0 {
 		t.Fatalf("removeUserPath called %d times while akproxy still installed, want 0", removePathCalls)
+	}
+
+	// Unrelated third-party .* -cli markers must NOT prevent PATH cleanup.
+	foreignBin := filepath.Join(home, ".local", "bin", "othertool.exe")
+	if err := os.WriteFile(foreignBin, []byte("other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".local", "bin", ".othertool-cli"), []byte(foreignBin+"\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	// Removing the last remaining instance must now drop ~/.local/bin from PATH.

@@ -220,10 +220,19 @@ func (r *Runtime) project(file apiSourcesFile) ([]byte, *config.Config, error) {
 	return data, cfg, CheckRunnable(cfg, r.paths.Auth)
 }
 
-func (r *Runtime) projectLocked() ([]byte, *config.Config, error) {
-	file, err := r.loadSourcesLocked()
+func (r *Runtime) projectWithSourcesLocked() ([]byte, *config.Config, apiSourcesFile, bool, error) {
+	file, upgraded, err := r.decodeSourcesLocked()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, apiSourcesFile{}, false, err
 	}
-	return r.project(file)
+	data, cfg, err := r.project(file)
+	if err != nil {
+		return nil, nil, apiSourcesFile{}, false, err
+	}
+	return data, cfg, file, upgraded, nil
+}
+
+func (r *Runtime) projectLocked() ([]byte, *config.Config, error) {
+	data, cfg, _, _, err := r.projectWithSourcesLocked()
+	return data, cfg, err
 }

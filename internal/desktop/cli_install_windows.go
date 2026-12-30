@@ -3,6 +3,8 @@
 package desktop
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +25,22 @@ var (
 	winRemoveUserPath = func(home string) error { return updateUserPath(filepath.Join(home, ".local", "bin"), false) }
 )
 
+var errCLINotRegularFile = errors.New("CLI binary path is not a regular file")
+
+type trackedBackup struct {
+	hash string
+	name string
+}
+
+type backupCheckStatus int
+
+const (
+	backupVerified backupCheckStatus = iota
+	backupMissing
+	backupUntrusted
+	backupError
+)
+
 func cliInstallBaseName(dest string) string {
 	base := filepath.Base(dest)
 	if strings.EqualFold(filepath.Ext(base), ".exe") {
@@ -37,6 +55,10 @@ func cliInstallLockPath(dest string) string {
 
 func cliInstallBackupsPath(dest string) string {
 	return filepath.Join(filepath.Dir(dest), "."+cliInstallBaseName(dest)+"-cli.backups")
+}
+
+func acquireCLIPathLock(home string) (func(), error) {
+	return acquireCLIInstallLock(cliPathLockPath(home))
 }
 
 func acquireCLIInstallLock(lockPath string) (func(), error) {
@@ -56,16 +78,71 @@ func acquireCLIInstallLock(lockPath string) (func(), error) {
 	}, nil
 }
 
-func containsTrackedPath(list []string, target string) bool {
-	for _, item := range list {
-		if pathEqual(item, target) {
-			return true
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
-func readTrackedBackups(dest string) ([]string, error) {
+func isValidSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// isValidBackupBaseName accepts only "<Base>.old" or "<Base>.old-<digits>-<digits>"
+// matching filepath.Base(dest), rejecting path separators, "..", or unrelated names.
+func isValidBackupBaseName(dest, name string) bool {
+	if name == "" || strings.ContainsAny(name, `/\`) || filepath.Base(name) != name || name == "." || name == ".." {
+		return false
+	}
+	base := filepath.Base(dest)
+	if strings.EqualFold(name, base+".old") {
+		return true
+	}
+	prefix := strings.ToLower(base) + ".old-"
+	lower := strings.ToLower(name)
+	if !strings.HasPrefix(lower, prefix) {
+		return false
+	}
+	pidStr, idxStr, ok := strings.Cut(name[len(prefix):], "-")
+	return ok && isASCIIDigits(pidStr) && isASCIIDigits(idxStr)
+}
+
+func findTrackedBackup(list []trackedBackup, name string) int {
+	for i, item := range list {
+		if strings.EqualFold(item.name, name) {
+			return i
+		}
+	}
+	return -1
+}
+
+func untrackBackupName(backups []trackedBackup, name string) []trackedBackup {
+	out := make([]trackedBackup, 0, len(backups))
+	for _, b := range backups {
+		if strings.EqualFold(b.name, name) {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+func readTrackedBackups(dest string) ([]trackedBackup, error) {
 	raw, err := os.ReadFile(cliInstallBackupsPath(dest))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -73,32 +150,46 @@ func readTrackedBackups(dest string) ([]string, error) {
 		}
 		return nil, err
 	}
-	destDir := filepath.Dir(dest)
-	var out []string
+	var out []trackedBackup
 	for _, line := range strings.Split(string(raw), "\n") {
-		p := strings.TrimSuffix(line, "\r")
-		if strings.TrimSpace(p) == "" {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" {
 			continue
 		}
-		if !pathEqual(filepath.Dir(p), destDir) || pathEqual(p, dest) {
+		hash, name, ok := strings.Cut(line, " ")
+		if !ok || !isValidSHA256Hex(hash) || !isValidBackupBaseName(dest, name) {
 			continue
 		}
-		if !containsTrackedPath(out, p) {
-			out = append(out, p)
-		}
+		out = untrackBackupName(out, name)
+		out = append(out, trackedBackup{hash: strings.ToLower(hash), name: name})
 	}
 	return out, nil
 }
 
-func writeTrackedBackups(dest string, paths []string) error {
+func writeTrackedBackups(dest string, entries []trackedBackup) error {
 	ledger := cliInstallBackupsPath(dest)
-	if len(paths) == 0 {
+	if len(entries) == 0 {
 		if err := os.Remove(ledger); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
 	}
-	body := strings.Join(paths, "\n") + "\n"
+	var b strings.Builder
+	for _, entry := range entries {
+		if !isValidSHA256Hex(entry.hash) || !isValidBackupBaseName(dest, entry.name) {
+			continue
+		}
+		b.WriteString(strings.ToLower(entry.hash))
+		b.WriteByte(' ')
+		b.WriteString(entry.name)
+		b.WriteByte('\n')
+	}
+	if b.Len() == 0 {
+		if err := os.Remove(ledger); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(ledger), ".akproxy-backups-*")
 	if err != nil {
 		return err
@@ -110,7 +201,7 @@ func writeTrackedBackups(dest string, paths []string) error {
 			_ = os.Remove(tmpPath)
 		}
 	}()
-	_, writeErr := tmp.WriteString(body)
+	_, writeErr := tmp.WriteString(b.String())
 	var syncErr error
 	if writeErr == nil {
 		syncErr = tmp.Sync()
@@ -132,8 +223,68 @@ func writeTrackedBackups(dest string, paths []string) error {
 	return nil
 }
 
+func regularFileSHA256(path string) (string, error) {
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !linfo.Mode().IsRegular() {
+		return "", errCLINotRegularFile
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return "", errCLINotRegularFile
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func verifyTrackedBackup(dest string, entry trackedBackup) (string, backupCheckStatus, error) {
+	if !isValidSHA256Hex(entry.hash) || !isValidBackupBaseName(dest, entry.name) {
+		return "", backupUntrusted, errors.New("invalid backup ledger entry")
+	}
+	fullPath := filepath.Join(filepath.Dir(dest), entry.name)
+	info, err := os.Lstat(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fullPath, backupMissing, nil
+		}
+		return fullPath, backupError, err
+	}
+	if !info.Mode().IsRegular() {
+		return fullPath, backupUntrusted, errCLINotRegularFile
+	}
+	gotHash, err := regularFileSHA256(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fullPath, backupMissing, nil
+		}
+		if errors.Is(err, errCLINotRegularFile) {
+			return fullPath, backupUntrusted, err
+		}
+		return fullPath, backupError, err
+	}
+	if !strings.EqualFold(gotHash, entry.hash) {
+		return fullPath, backupUntrusted, errors.New("backup checksum mismatch")
+	}
+	return fullPath, backupVerified, nil
+}
+
 // recoverMissingCLILocked restores dest from the newest existing tracked backup
 // when a previous install crashed or failed rollback and left dest absent.
+// If the newest existing candidate fails verification or rename, recovery stops
+// immediately without falling back to an older generation or pruning it.
 func recoverMissingCLILocked(dest string) error {
 	if _, err := os.Lstat(dest); err == nil {
 		return nil
@@ -144,38 +295,75 @@ func recoverMissingCLILocked(dest string) error {
 	if err != nil || len(backups) == 0 {
 		return err
 	}
-	var lastErr error
 	for i := len(backups) - 1; i >= 0; i-- {
-		candidate := backups[i]
-		if _, statErr := os.Lstat(candidate); statErr != nil {
+		entry := backups[i]
+		fullPath, status, checkErr := verifyTrackedBackup(dest, entry)
+		switch status {
+		case backupMissing:
+			backups = slices.Delete(backups, i, i+1)
+			_ = writeTrackedBackups(dest, backups)
 			continue
+		case backupUntrusted, backupError:
+			return checkErr
+		case backupVerified:
+			if renameErr := cliInstallRename(fullPath, dest); renameErr != nil {
+				return renameErr
+			}
+			backups = slices.Delete(backups, i, i+1)
+			_ = writeTrackedBackups(dest, backups)
+			return nil
 		}
-		if renameErr := cliInstallRename(candidate, dest); renameErr != nil {
-			lastErr = renameErr
-			continue
-		}
-		backups = slices.Delete(backups, i, i+1)
-		_ = writeTrackedBackups(dest, backups)
-		return nil
 	}
-	return lastErr
+	return nil
 }
 
-// pruneTrackedBackupsLocked removes only installer-owned backups explicitly
-// recorded in .<AppName>-cli.backups. Callers must ensure dest is present
-// (or intentionally removed) before pruning.
+// pruneTrackedBackupsLocked removes only regular files whose basename and
+// SHA-256 match .<AppName>-cli.backups. Untrusted/modified files are never
+// deleted. Callers must ensure dest is present (or intentionally removed).
 func pruneTrackedBackupsLocked(dest string) {
 	backups, err := readTrackedBackups(dest)
 	if err != nil || len(backups) == 0 {
 		return
 	}
-	var remaining []string
-	for _, b := range backups {
-		if rmErr := os.Remove(b); rmErr != nil && !os.IsNotExist(rmErr) {
-			remaining = append(remaining, b)
+	var remaining []trackedBackup
+	for _, entry := range backups {
+		fullPath, status, _ := verifyTrackedBackup(dest, entry)
+		switch status {
+		case backupMissing:
+			continue
+		case backupUntrusted:
+			// Never delete an untrusted/reparse/modified file; stop tracking it.
+			continue
+		case backupError:
+			// Transient read/lock error; keep tracked for a subsequent retry.
+			remaining = append(remaining, entry)
+		case backupVerified:
+			if rmErr := os.Remove(fullPath); rmErr != nil && !os.IsNotExist(rmErr) {
+				remaining = append(remaining, entry)
+			}
 		}
 	}
 	_ = writeTrackedBackups(dest, remaining)
+}
+
+// recoverInstalledCLI runs before BundledCLI() so a missing dest is restored
+// even when the bundled CLI executable cannot be found.
+func recoverInstalledCLI(home string) {
+	dest := cliCommandPath(home)
+	if _, err := os.Lstat(cliInstallBackupsPath(dest)); err != nil {
+		return
+	}
+	unlockPath, err := acquireCLIPathLock(home)
+	if err != nil {
+		return
+	}
+	defer unlockPath()
+	unlock, err := acquireCLIInstallLock(cliInstallLockPath(dest))
+	if err != nil {
+		return
+	}
+	defer unlock()
+	_ = recoverMissingCLILocked(dest)
 }
 
 func cleanupStaleCLIInstall(dest string) {
@@ -240,66 +428,68 @@ func stageCLIBinary(bundled, stage string) error {
 	return nil
 }
 
-func chooseBackupPathLocked(dest string, tracked []string) (string, error) {
-	primary := dest + ".old"
-	_, statErr := os.Lstat(primary)
+func chooseBackupNameLocked(dest string, tracked []trackedBackup) (string, error) {
+	base := filepath.Base(dest)
+	primary := base + ".old"
+	primaryFull := filepath.Join(filepath.Dir(dest), primary)
+	_, statErr := os.Lstat(primaryFull)
 	if os.IsNotExist(statErr) {
 		return primary, nil
 	}
-	// Only reuse dest.old when it is already tracked by this installer; an
-	// untracked dest.old belongs to the user and must never be overwritten.
-	if statErr == nil && containsTrackedPath(tracked, primary) {
-		if rmErr := os.Remove(primary); rmErr == nil || os.IsNotExist(rmErr) {
-			return primary, nil
+	// Only reuse dest.old when it is already tracked AND passes regular-file
+	// + SHA-256 verification; an untracked or modified dest.old belongs to the
+	// user and must never be overwritten or deleted.
+	if statErr == nil {
+		if idx := findTrackedBackup(tracked, primary); idx >= 0 {
+			fullPath, status, _ := verifyTrackedBackup(dest, tracked[idx])
+			switch status {
+			case backupMissing:
+				return primary, nil
+			case backupVerified:
+				if rmErr := os.Remove(fullPath); rmErr == nil || os.IsNotExist(rmErr) {
+					return primary, nil
+				}
+			}
 		}
 	}
 	pid := os.Getpid()
 	for i := 0; i < 1024; i++ {
-		candidate := fmt.Sprintf("%s.old-%d-%d", dest, pid, i)
-		if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+		candidate := fmt.Sprintf("%s.old-%d-%d", base, pid, i)
+		if _, err := os.Lstat(filepath.Join(filepath.Dir(dest), candidate)); os.IsNotExist(err) {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("no available backup path for %s", filepath.Base(dest))
+	return "", fmt.Errorf("no available backup path for %s", base)
 }
 
-func moveExistingCLIToBackupLocked(dest string) (string, []string, error) {
+func moveExistingCLIToBackupLocked(dest string) (trackedBackup, []trackedBackup, error) {
+	destHash, err := regularFileSHA256(dest)
+	if err != nil {
+		return trackedBackup{}, nil, err
+	}
 	backups, err := readTrackedBackups(dest)
 	if err != nil {
-		return "", nil, err
+		return trackedBackup{}, nil, err
 	}
-	backup, err := chooseBackupPathLocked(dest, backups)
+	name, err := chooseBackupNameLocked(dest, backups)
 	if err != nil {
-		return "", backups, err
+		return trackedBackup{}, backups, err
 	}
-	alreadyTracked := containsTrackedPath(backups, backup)
-	nextBackups := backups
-	if !alreadyTracked {
-		nextBackups = append(append([]string(nil), backups...), backup)
-	}
+	entry := trackedBackup{hash: destHash, name: name}
+	// Always remove any prior entry for name and append the new generation at
+	// the end so ledger tail order always reflects backup recency.
+	nextBackups := append(untrackBackupName(backups, name), entry)
 	// Record backup ownership BEFORE renaming dest -> backup so a crash between
 	// renames remains recoverable on the next startup.
 	if err := writeTrackedBackups(dest, nextBackups); err != nil {
-		return "", backups, err
+		return trackedBackup{}, backups, err
 	}
-	if err := cliInstallRename(dest, backup); err != nil {
-		if !alreadyTracked {
-			_ = writeTrackedBackups(dest, backups)
-		}
-		return "", backups, err
+	fullBackup := filepath.Join(filepath.Dir(dest), name)
+	if err := cliInstallRename(dest, fullBackup); err != nil {
+		_ = writeTrackedBackups(dest, backups)
+		return trackedBackup{}, backups, err
 	}
-	return backup, nextBackups, nil
-}
-
-func untrackBackup(backups []string, target string) []string {
-	out := make([]string, 0, len(backups))
-	for _, b := range backups {
-		if pathEqual(b, target) {
-			continue
-		}
-		out = append(out, b)
-	}
-	return out
+	return entry, nextBackups, nil
 }
 
 func installCLIBinary(bundled, dest string) error {
@@ -326,8 +516,8 @@ func installCLIBinary(bundled, dest string) error {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法替换已有的 akproxy 命令", "", map[string]string{"reason": "replace"}, statErr)
 	}
 	hadDest := statErr == nil
-	backup := ""
-	var backups []string
+	var backup trackedBackup
+	var backups []trackedBackup
 	if hadDest {
 		backup, backups, err = moveExistingCLIToBackupLocked(dest)
 		if err != nil {
@@ -338,12 +528,13 @@ func installCLIBinary(bundled, dest string) error {
 
 	if err := cliInstallRename(stage, dest); err != nil {
 		_ = os.Remove(stage)
-		if hadDest && backup != "" {
-			if rbErr := cliInstallRename(backup, dest); rbErr != nil {
+		if hadDest && backup.name != "" {
+			fullBackup := filepath.Join(filepath.Dir(dest), backup.name)
+			if rbErr := cliInstallRename(fullBackup, dest); rbErr != nil {
 				// Keep backup tracked in .<AppName>-cli.backups for recovery on next start.
 				return WrapAppError(ErrCodeCLIInstallFailed, "无法安装 akproxy 命令", "", map[string]string{"reason": "install"}, errors.Join(err, rbErr))
 			}
-			_ = writeTrackedBackups(dest, untrackBackup(backups, backup))
+			_ = writeTrackedBackups(dest, untrackBackupName(backups, backup.name))
 		}
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法安装 akproxy 命令", "", map[string]string{"reason": "install"}, err)
 	}
