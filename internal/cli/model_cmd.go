@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -55,20 +54,178 @@ func modelsCommand(ctx *cliContext, lang Lang) *cobra.Command {
 	return cmd
 }
 
-func validateModelFilter(raw string) (string, bool, error) {
-	pat := strings.TrimSpace(raw)
-	if pat == "" {
-		return "", false, nil
-	}
-	lower := strings.ToLower(pat)
-	if _, err := path.Match(lower, ""); err != nil {
-		return "", false, usageError("invalid_filter", map[string]string{"pattern": termsafe.Line(pat)}, nil)
-	}
-	isGlob := strings.ContainsAny(pat, "*?[\\")
-	return lower, isGlob, nil
+type globTokenKind int
+
+const (
+	globTokLiteral globTokenKind = iota
+	globTokAnyOne
+	globTokAnyStar
+	globTokClass
+)
+
+type globRange struct {
+	lo, hi rune
 }
 
-func filterModelIDs(models []string, lowerPattern string, isGlob bool) []string {
+type globToken struct {
+	kind   globTokenKind
+	ch     rune
+	negate bool
+	ranges []globRange
+}
+
+func (t globToken) matchRune(r rune) bool {
+	switch t.kind {
+	case globTokAnyOne:
+		return true
+	case globTokLiteral:
+		return r == t.ch
+	case globTokClass:
+		hit := false
+		for _, rg := range t.ranges {
+			if r >= rg.lo && r <= rg.hi {
+				hit = true
+				break
+			}
+		}
+		if t.negate {
+			return !hit
+		}
+		return hit
+	default:
+		return false
+	}
+}
+
+// compileModelGlob parses a full-ID rune glob pattern where `*` and `?` match
+// any rune including `/` (supporting `[abc]`, `[a-z]`, `[!a-z]`, `[^a-z]`, and
+// `\x` literal escapes).
+func compileModelGlob(pattern string) ([]globToken, error) {
+	runes := []rune(pattern)
+	tokens := make([]globToken, 0, len(runes))
+	for i := 0; i < len(runes); {
+		switch runes[i] {
+		case '*':
+			if len(tokens) == 0 || tokens[len(tokens)-1].kind != globTokAnyStar {
+				tokens = append(tokens, globToken{kind: globTokAnyStar})
+			}
+			i++
+		case '?':
+			tokens = append(tokens, globToken{kind: globTokAnyOne})
+			i++
+		case '\\':
+			if i+1 >= len(runes) {
+				return nil, errors.New("trailing escape in glob pattern")
+			}
+			tokens = append(tokens, globToken{kind: globTokLiteral, ch: runes[i+1]})
+			i += 2
+		case '[':
+			i++
+			if i >= len(runes) {
+				return nil, errors.New("unclosed character class")
+			}
+			tok := globToken{kind: globTokClass}
+			if runes[i] == '!' || runes[i] == '^' {
+				tok.negate = true
+				i++
+			}
+			if i >= len(runes) || runes[i] == ']' {
+				return nil, errors.New("empty or unclosed character class")
+			}
+			closed := false
+			for i < len(runes) {
+				if runes[i] == ']' {
+					closed = true
+					i++
+					break
+				}
+				lo := runes[i]
+				if lo == '\\' {
+					if i+1 >= len(runes) {
+						return nil, errors.New("unterminated escape in character class")
+					}
+					lo = runes[i+1]
+					i += 2
+				} else {
+					i++
+				}
+				if i+1 < len(runes) && runes[i] == '-' && runes[i+1] != ']' {
+					i++ // consume '-'
+					hi := runes[i]
+					if hi == '\\' {
+						if i+1 >= len(runes) {
+							return nil, errors.New("unterminated escape in character range")
+						}
+						hi = runes[i+1]
+						i += 2
+					} else {
+						i++
+					}
+					if hi < lo {
+						return nil, errors.New("invalid character range")
+					}
+					tok.ranges = append(tok.ranges, globRange{lo: lo, hi: hi})
+				} else {
+					tok.ranges = append(tok.ranges, globRange{lo: lo, hi: lo})
+				}
+			}
+			if !closed || len(tok.ranges) == 0 {
+				return nil, errors.New("unclosed character class")
+			}
+			tokens = append(tokens, tok)
+		default:
+			tokens = append(tokens, globToken{kind: globTokLiteral, ch: runes[i]})
+			i++
+		}
+	}
+	return tokens, nil
+}
+
+func matchModelGlob(tokens []globToken, target string) bool {
+	s := []rune(target)
+	m, n := len(tokens), len(s)
+	dp := make([]bool, n+1)
+	dp[0] = true
+	for ti := 0; ti < m; ti++ {
+		tok := tokens[ti]
+		next := make([]bool, n+1)
+		if tok.kind == globTokAnyStar {
+			seen := false
+			for si := 0; si <= n; si++ {
+				if dp[si] {
+					seen = true
+				}
+				next[si] = seen
+			}
+		} else {
+			for si := 1; si <= n; si++ {
+				if dp[si-1] && tok.matchRune(s[si-1]) {
+					next[si] = true
+				}
+			}
+		}
+		dp = next
+	}
+	return dp[n]
+}
+
+func validateModelFilter(raw string) (string, []globToken, error) {
+	pat := strings.TrimSpace(raw)
+	if pat == "" {
+		return "", nil, nil
+	}
+	lower := strings.ToLower(pat)
+	if !strings.ContainsAny(pat, "*?[\\") {
+		return lower, nil, nil
+	}
+	tokens, err := compileModelGlob(lower)
+	if err != nil {
+		return "", nil, usageError("invalid_filter", map[string]string{"pattern": termsafe.Line(pat)}, nil)
+	}
+	return lower, tokens, nil
+}
+
+func filterModelIDs(models []string, lowerPattern string, globTokens []globToken) []string {
 	if lowerPattern == "" {
 		out := make([]string, len(models))
 		copy(out, models)
@@ -77,9 +234,9 @@ func filterModelIDs(models []string, lowerPattern string, isGlob bool) []string 
 	out := make([]string, 0, len(models))
 	for _, id := range models {
 		lowerID := strings.ToLower(id)
-		matched := false
-		if isGlob {
-			matched, _ = path.Match(lowerPattern, lowerID)
+		var matched bool
+		if globTokens != nil {
+			matched = matchModelGlob(globTokens, lowerID)
 		} else {
 			matched = strings.Contains(lowerID, lowerPattern)
 		}
@@ -92,7 +249,7 @@ func filterModelIDs(models []string, lowerPattern string, isGlob bool) []string 
 
 func runModelsList(reqCtx context.Context, ctx *cliContext, rawFilter string) error {
 	// Validate glob syntax strictly before touching disk or network.
-	lowerPat, isGlob, err := validateModelFilter(rawFilter)
+	lowerPat, globTokens, err := validateModelFilter(rawFilter)
 	if err != nil {
 		return err
 	}
@@ -100,7 +257,7 @@ func runModelsList(reqCtx context.Context, ctx *cliContext, rawFilter string) er
 	if err != nil {
 		return err
 	}
-	filtered := filterModelIDs(snap.Models, lowerPat, isGlob)
+	filtered := filterModelIDs(snap.Models, lowerPat, globTokens)
 	if filtered == nil {
 		filtered = []string{}
 	}
@@ -114,7 +271,7 @@ func runModelsList(reqCtx context.Context, ctx *cliContext, rawFilter string) er
 		Models:        filtered,
 	}
 	if ctx.flags.jsonOut {
-		return writeJSONOut(ctx.stdout, dto)
+		return wrapWithOutcome(writeJSONOut(ctx.stdout, dto), OutcomeUnchanged)
 	}
 
 	lang := ctx.lang(false, "", false, "")
@@ -124,10 +281,10 @@ func runModelsList(reqCtx context.Context, ctx *cliContext, rawFilter string) er
 				fmt.Sprintf("没有匹配 %q 的模型（总计 %d 个）", termsafe.Line(dto.Filter), dto.Total),
 				fmt.Sprintf("No models match %q (total: %d)", termsafe.Line(dto.Filter), dto.Total),
 			))
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 		_, err = fmt.Fprintln(ctx.stdout, tr(lang, "暂无可用模型", "No available models"))
-		return err
+		return wrapWithOutcome(err, OutcomeUnchanged)
 	}
 
 	maxWidth := 0
@@ -145,7 +302,7 @@ func runModelsList(reqCtx context.Context, ctx *cliContext, rawFilter string) er
 			line = fmt.Sprintf("%s  %s", padDisplayWidth(line, maxWidth), tr(lang, "(默认)", "(default)"))
 		}
 		if _, err := fmt.Fprintln(ctx.stdout, line); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	}
 	return nil

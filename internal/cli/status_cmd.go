@@ -38,7 +38,7 @@ func runStatus(reqCtx context.Context, ctx *cliContext) error {
 		return err
 	}
 	if ctx.flags.jsonOut {
-		return writeJSONOut(ctx.stdout, dto)
+		return wrapWithOutcome(writeJSONOut(ctx.stdout, dto), OutcomeUnchanged)
 	}
 
 	w := ctx.stdout
@@ -56,6 +56,7 @@ func runStatus(reqCtx context.Context, ctx *cliContext) error {
 		{tr(lang, "初始化", "Initialized"), initText},
 		{tr(lang, "配置目录", "Config Dir"), termsafe.Line(dto.ConfigDir)},
 		{tr(lang, "控制后端", "Backend"), string(dto.BackendMode)},
+		{tr(lang, "后端能力", "Capabilities"), formatCapabilitiesSummary(dto.Capabilities, lang)},
 		{tr(lang, "代理状态", "Proxy"), proxyText},
 	}
 	if dto.BoundAddress != "" {
@@ -67,7 +68,7 @@ func runStatus(reqCtx context.Context, ctx *cliContext) error {
 	if dto.PublicURL != "" {
 		rows = append(rows, [2]string{tr(lang, "公开地址", "Public URL"), termsafe.Line(dto.PublicURL)})
 	}
-	if dto.Initialized {
+	if dto.ListenMode != "" {
 		rows = append(rows,
 			[2]string{tr(lang, "监听模式", "Listen Mode"), termsafe.Line(dto.ListenMode)},
 			[2]string{tr(lang, "出站代理", "Proxy Mode"), termsafe.Line(dto.ProxyMode)},
@@ -79,23 +80,56 @@ func runStatus(reqCtx context.Context, ctx *cliContext) error {
 	}
 	for _, r := range rows {
 		if _, err := fmt.Fprintf(w, "%s  %s\n", padDisplayWidth(r[0]+":", 14), r[1]); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	}
 	if !dto.Initialized {
-		if _, err := fmt.Fprintln(w, tr(lang,
-			fmt.Sprintf("提示：尚未初始化配置，请先打开 %s。", termsafe.Line(dto.AppName)),
-			fmt.Sprintf("Note: profile is not initialized yet; open %s first.", termsafe.Line(dto.AppName)),
-		)); err != nil {
-			return err
+		if dto.ListenMode != "" {
+			if _, err := fmt.Fprintln(w, tr(lang,
+				fmt.Sprintf("提示：配置文件存在但校验未通过，请运行 '%s setting validate' 或 '%s doctor' 查看详情。", termsafe.Line(dto.AppName), termsafe.Line(dto.AppName)),
+				fmt.Sprintf("Note: configuration file exists but failed validation; run '%s setting validate' or '%s doctor' for details.", termsafe.Line(dto.AppName), termsafe.Line(dto.AppName)),
+			)); err != nil {
+				return wrapWithOutcome(err, OutcomeUnchanged)
+			}
+		} else {
+			if _, err := fmt.Fprintln(w, tr(lang,
+				fmt.Sprintf("提示：尚未初始化配置，请先打开 %s。", termsafe.Line(dto.AppName)),
+				fmt.Sprintf("Note: profile is not initialized yet; open %s first.", termsafe.Line(dto.AppName)),
+			)); err != nil {
+				return wrapWithOutcome(err, OutcomeUnchanged)
+			}
 		}
 	}
 	for _, warn := range dto.Warnings {
-		if _, err := fmt.Fprintf(ctx.stderr, "%s  %s\n", tr(lang, "警告:", "Warning:"), termsafe.Line(warn)); err != nil {
-			return err
-		}
+		_, _ = fmt.Fprintf(ctx.stderr, "%s  %s\n", tr(lang, "警告:", "Warning:"), termsafe.Line(warn))
 	}
 	return nil
+}
+
+func formatCapabilitiesSummary(caps Capabilities, lang Lang) string {
+	var enabled []string
+	if caps.CanControlService {
+		enabled = append(enabled, "control-service")
+	}
+	if caps.CanManagePlugins {
+		enabled = append(enabled, "manage-plugins")
+	}
+	if caps.CanRunLivePluginUsage {
+		enabled = append(enabled, "live-plugin-usage")
+	}
+	if caps.CanImportLocal {
+		enabled = append(enabled, "import-local")
+	}
+	if caps.CanMutateOffline {
+		enabled = append(enabled, "mutate-offline")
+	}
+	if caps.SupportsRemoteLogin {
+		enabled = append(enabled, "remote-login")
+	}
+	if len(enabled) == 0 {
+		return tr(lang, "仅只读诊断", "read-only")
+	}
+	return strings.Join(enabled, ", ")
 }
 
 func versionCommand(ctx *cliContext, lang Lang) *cobra.Command {
@@ -119,7 +153,7 @@ func versionCommand(ctx *cliContext, lang Lang) *cobra.Command {
 				DefaultPort:   desktop.DefaultPort(),
 			}
 			if ctx.flags.jsonOut {
-				return writeJSONOut(ctx.stdout, dto)
+				return wrapWithOutcome(writeJSONOut(ctx.stdout, dto), OutcomeUnchanged)
 			}
 			lang := ctx.lang(true, "", false, "")
 			rows := [][2]string{
@@ -137,7 +171,7 @@ func versionCommand(ctx *cliContext, lang Lang) *cobra.Command {
 			)
 			for _, r := range rows {
 				if _, err := fmt.Fprintf(ctx.stdout, "%s  %s\n", padDisplayWidth(r[0]+":", 14), r[1]); err != nil {
-					return err
+					return wrapWithOutcome(err, OutcomeUnchanged)
 				}
 			}
 			return nil
@@ -262,7 +296,6 @@ func runHealthcheck(reqCtx context.Context, ctx *cliContext, opts healthcheckOpt
 		if reqCtx.Err() != nil {
 			return interruptedError(reqCtx.Err())
 		}
-		attempts++
 		probeTimeout := timeout
 		if opts.wait {
 			remaining := time.Until(deadline)
@@ -271,6 +304,7 @@ func runHealthcheck(reqCtx context.Context, ctx *cliContext, opts healthcheckOpt
 			}
 			probeTimeout = min(3*time.Second, remaining)
 		}
+		attempts++
 		ok, statusCode, probeErr := probeHealthURL(reqCtx, targetURL, probeTimeout)
 		if probeErr != nil && isInterruptError(probeErr) {
 			return probeErr
@@ -320,7 +354,7 @@ func runHealthcheck(reqCtx context.Context, ctx *cliContext, opts healthcheckOpt
 
 	if ctx.flags.jsonOut {
 		if err := writeJSONOut(ctx.stdout, dto); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 		if !healthy {
 			return silentExitError{code: 1}
@@ -346,7 +380,7 @@ func resolveHealthcheckURL(ctx *cliContext, opts healthcheckOpts) (string, error
 		return parseHealthcheckURL(opts.rawURL, probePath)
 	}
 
-	// Fast-path 2: --admin uses --port or WAILS_SERVER_PORT (default 8080), never UserConfigDir().
+	// Fast-path 2: --admin uses WAILS_SERVER_HOST (default 127.0.0.1) + --port or WAILS_SERVER_PORT (default 8080), never UserConfigDir().
 	if opts.admin {
 		port := 8080
 		if ctx.flagChanged("port") {
@@ -361,7 +395,12 @@ func resolveHealthcheckURL(ctx *cliContext, opts healthcheckOpts) (string, error
 			}
 			port = n
 		}
-		return fmt.Sprintf("http://127.0.0.1:%d%s", port, probePath), nil
+		host := strings.TrimSpace(os.Getenv("WAILS_SERVER_HOST"))
+		origin, hostErr := clientOriginURL(desktop.Listen{Host: host, Port: port})
+		if hostErr != nil {
+			return "", usageError("invalid_url", nil, nil)
+		}
+		return origin + probePath, nil
 	}
 
 	// Fast-path 3: explicit --port never consults UserConfigDir().

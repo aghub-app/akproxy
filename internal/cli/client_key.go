@@ -36,6 +36,7 @@ type resolvedProxyClient struct {
 	ProxySource  string // "--port", "AKPROXY_PORT", "config.yaml", "default"
 	Listen       desktop.Listen
 	Key          clientKeyEntry
+	AllEntries   []clientKeyEntry
 	KeyRefSource string // "--client-key", "AKPROXY_CLIENT_KEY", "default"
 	KeyRefSafe   string
 }
@@ -47,11 +48,15 @@ func (e clientKeyEntry) shortID() string {
 	return e.Hash
 }
 
-func (e clientKeyEntry) toDTO(reveal bool, source, safeRef string) ClientKeyDTO {
+func (e clientKeyEntry) toDTO(reveal bool, source, safeRef string, allEntries []clientKeyEntry) ClientKeyDTO {
+	label := e.Label
+	if !reveal && label != "" && safeClientKeyRef(label, allEntries) == "[REDACTED]" {
+		label = "[REDACTED]"
+	}
 	dto := ClientKeyDTO{
 		Index:     e.Index,
 		ID:        e.shortID(),
-		Label:     e.Label,
+		Label:     label,
 		KeyMask:   desktop.MaskAPIKey(e.Key),
 		Source:    source,
 		Ref:       safeRef,
@@ -151,6 +156,7 @@ func resolveProxyClientDetailed(paths desktop.Paths, portOverride int, portSet b
 		ProxySource:  proxySource,
 		Listen:       listen,
 		Key:          selected,
+		AllEntries:   entries,
 		KeyRefSource: keySource,
 		KeyRefSafe:   safeClientKeyRef(ref, entries),
 	}, nil

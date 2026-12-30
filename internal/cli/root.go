@@ -90,6 +90,7 @@ type cliContext struct {
 	pathsResolved   bool
 	customConfigDir bool
 	fastPath        bool
+	flagsParsed     bool
 	activeBackend   Backend
 }
 
@@ -303,8 +304,12 @@ func Execute(stdout, stderr io.Writer, args []string, opts ...Option) error {
 				err = interruptedError(err)
 			}
 		}
-		jsonOut := ctx.flags.jsonOut || hints.jsonOut
-		verbose := ctx.flags.verbose || hints.verbose
+		jsonOut := ctx.flags.jsonOut
+		verbose := ctx.flags.verbose
+		if !ctx.flagsParsed && !root.PersistentFlags().Parsed() {
+			jsonOut = jsonOut || hints.jsonOut
+			verbose = verbose || hints.verbose
+		}
 		lang := ctx.lang(ctx.fastPath, hints.langVal, hints.langSet, hints.configDir)
 		renderError(stderr, err, lang, jsonOut, verbose)
 	}
@@ -373,6 +378,9 @@ func newRoot(ctx *cliContext, lang Lang) *cobra.Command {
 		SuggestionsMinimumDistance: 2,
 		Version:                    effectiveVersion(),
 		CompletionOptions:          cobra.CompletionOptions{DisableDefaultCmd: true},
+		PersistentPreRun: func(*cobra.Command, []string) {
+			ctx.flagsParsed = true
+		},
 	}
 	root.SetOut(ctx.stdout)
 	root.SetErr(ctx.stderr)

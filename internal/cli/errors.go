@@ -196,13 +196,6 @@ func ExitCode(err error) int {
 	if err == nil {
 		return 0
 	}
-	var silent silentExitError
-	if errors.As(err, &silent) {
-		if silent.code > 0 {
-			return silent.code
-		}
-		return 1
-	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		return exitStatusFromExecError(exitErr)
@@ -219,6 +212,13 @@ func ExitCode(err error) int {
 	}
 	if isInterruptError(err) {
 		return 130
+	}
+	var silent silentExitError
+	if errors.As(err, &silent) {
+		if silent.code > 0 {
+			return silent.code
+		}
+		return 1
 	}
 	var app *desktop.AppError
 	if errors.As(err, &app) && app != nil {
@@ -319,8 +319,7 @@ func renderError(w io.Writer, err error, lang Lang, jsonOut, verbose bool) {
 	if errors.As(err, &exitErr) {
 		return
 	}
-	var silent silentExitError
-	if errors.As(err, &silent) {
+	if _, ok := err.(silentExitError); ok {
 		return
 	}
 	ce := normalizeCLIError(err)
@@ -383,8 +382,35 @@ func writeJSONOut(w io.Writer, v any) error {
 	if err := enc.Encode(v); err != nil {
 		return err
 	}
-	_, err := w.Write(buf.Bytes())
+	_, err := w.Write(escapeJSONC1Controls(buf.Bytes()))
 	return err
+}
+
+// escapeJSONC1Controls escapes UTF-8 C1 control runes (U+0080..U+009F) as
+// \u0080..\u009f so raw 8-bit CSI/OSC sequences cannot reach terminals via JSON.
+func escapeJSONC1Controls(in []byte) []byte {
+	hasC1 := false
+	for i := 0; i+1 < len(in); i++ {
+		if in[i] == 0xc2 && in[i+1] >= 0x80 && in[i+1] <= 0x9f {
+			hasC1 = true
+			break
+		}
+	}
+	if !hasC1 {
+		return in
+	}
+	out := make([]byte, 0, len(in)+16)
+	const hexDigits = "0123456789abcdef"
+	for i := 0; i < len(in); i++ {
+		if in[i] == 0xc2 && i+1 < len(in) && in[i+1] >= 0x80 && in[i+1] <= 0x9f {
+			b := in[i+1]
+			out = append(out, '\\', 'u', '0', '0', hexDigits[b>>4], hexDigits[b&0x0f])
+			i++
+			continue
+		}
+		out = append(out, in[i])
+	}
+	return out
 }
 
 func sanitizeParams(in map[string]string) map[string]string {
@@ -410,6 +436,7 @@ var credentialPatterns = []struct {
 	repl string
 }{
 	{regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}`), "$1 [REDACTED]"},
+	{regexp.MustCompile("(?i)(cannot unmarshal [^`\\r\\n]*`)[^`\\r\\n]*(`)"), "${1}[REDACTED]${2}"},
 	{regexp.MustCompile(`(?i)(https?://)([^/\s:@]+):([^/\s@]+)@`), "$1[REDACTED]@"},
 	{regexp.MustCompile(`\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}\b`), "[REDACTED]"},
 	{regexp.MustCompile(`\bgh[opsu]_[A-Za-z0-9_]{12,}\b`), "[REDACTED]"},

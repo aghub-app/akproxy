@@ -82,10 +82,10 @@ func runAgentList(reqCtx context.Context, ctx *cliContext) error {
 		return err
 	}
 	if ctx.flags.jsonOut {
-		return writeJSONOut(ctx.stdout, AgentListDTO{
+		return wrapWithOutcome(writeJSONOut(ctx.stdout, AgentListDTO{
 			SchemaVersion: cliSchemaVersion,
 			Agents:        agents,
-		})
+		}), OutcomeUnchanged)
 	}
 	lang := ctx.lang(false, "", false, "")
 	for _, a := range agents {
@@ -98,7 +98,7 @@ func runAgentList(reqCtx context.Context, ctx *cliContext) error {
 			pathText = termsafe.Line(a.Path)
 		}
 		if _, err := fmt.Fprintf(ctx.stdout, "%-10s  %s  %s\n", termsafe.Line(a.Name), padDisplayWidth(status, 13), pathText); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	}
 	return nil
@@ -109,14 +109,15 @@ func runAgentInspect(reqCtx context.Context, ctx *cliContext, rawAgent string, o
 	if !isLauncher(agent) {
 		return usageError("invalid_agent", map[string]string{"value": safeScalarFlagValue(rawAgent)}, nil)
 	}
+	lang := ctx.lang(false, "", false, "")
+	opts.Lang = lang
 	dto, err := ctx.backend().InspectAgent(reqCtx, agent, opts)
 	if err != nil {
 		return err
 	}
 	if ctx.flags.jsonOut {
-		return writeJSONOut(ctx.stdout, dto)
+		return wrapWithOutcome(writeJSONOut(ctx.stdout, dto), OutcomeUnchanged)
 	}
-	lang := ctx.lang(false, "", false, "")
 	w := ctx.stdout
 
 	binSummary := tr(lang, "未找到", "not found")
@@ -147,7 +148,7 @@ func runAgentInspect(reqCtx context.Context, ctx *cliContext, rawAgent string, o
 	}
 	for _, r := range rows {
 		if _, err := fmt.Fprintf(w, "%s  %s\n", padDisplayWidth(r[0]+":", 14), r[1]); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	}
 
@@ -158,11 +159,11 @@ func runAgentInspect(reqCtx context.Context, ctx *cliContext, rawAgent string, o
 	slices.Sort(envKeys)
 	if len(envKeys) > 0 {
 		if _, err := fmt.Fprintln(w, tr(lang, "注入环境变量:", "Injected Env:")); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 		for _, k := range envKeys {
 			if _, err := fmt.Fprintf(w, "  %s=%s\n", termsafe.Line(k), termsafe.Line(dto.Env[k])); err != nil {
-				return err
+				return wrapWithOutcome(err, OutcomeUnchanged)
 			}
 		}
 	}
@@ -172,22 +173,27 @@ func runAgentInspect(reqCtx context.Context, ctx *cliContext, rawAgent string, o
 			cleaned[i] = termsafe.Line(k)
 		}
 		if _, err := fmt.Fprintf(w, "%s  %s\n", padDisplayWidth(tr(lang, "清除环境变量:", "Cleared Env:"), 14), strings.Join(cleaned, ", ")); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	}
 	if len(dto.VirtualFiles) > 0 {
 		if _, err := fmt.Fprintln(w, tr(lang, "虚拟临时文件（未写入磁盘）:", "Virtual Temp Files (not written to disk):")); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 		for _, vf := range dto.VirtualFiles {
 			if _, err := fmt.Fprintf(w, "  - %s (%d bytes)\n", termsafe.Line(vf.Path), len(vf.Content)); err != nil {
-				return err
+				return wrapWithOutcome(err, OutcomeUnchanged)
 			}
+		}
+	}
+	for _, note := range dto.Notes {
+		if _, err := fmt.Fprintf(w, "%s  %s\n", tr(lang, "说明:", "Note:"), termsafe.Line(note)); err != nil {
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	}
 	if !dto.Revealed {
 		if _, err := fmt.Fprintln(w, tr(lang, "提示：密钥默认已打码，传入 --reveal 可查看完整明文。", "Note: API key is masked by default; pass --reveal to show plaintext.")); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	}
 	return nil

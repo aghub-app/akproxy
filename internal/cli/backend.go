@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"akproxy/internal/desktop"
 	"akproxy/internal/termsafe"
@@ -53,6 +54,7 @@ type ModelsSnapshot struct {
 type AgentInspectOptions struct {
 	ModelOverride string
 	Reveal        bool
+	Lang          Lang
 }
 
 // ConnectOptions customizes `connect` and `env`.
@@ -85,7 +87,7 @@ type Backend interface {
 // Test hooks for local inspection helpers.
 var (
 	probeHealthURL = probeHTTPHealth
-	findAgentBin   = desktop.FindBinary
+	findAgentBin   = desktop.FindBinaryOffline
 	userHomeDir    = os.UserHomeDir
 )
 
@@ -104,7 +106,7 @@ func (b *localOfflineBackend) Capabilities() Capabilities {
 		CanManagePlugins:      false,
 		CanRunLivePluginUsage: false,
 		CanImportLocal:        false,
-		CanMutateOffline:      true,
+		CanMutateOffline:      false,
 		SupportsRemoteLogin:   false,
 	}
 }
@@ -183,30 +185,49 @@ func (b *localOfflineBackend) InspectAgent(reqCtx context.Context, agent string,
 		return AgentInspectDTO{}, wrapWithOutcome(err, OutcomeUnchanged)
 	}
 
+	// Resolve base default model from (saved, live models) first — matching
+	// real runProvider + BuildLaunch — and pass --model override as extra argv.
+	baseDefaultModel, rawBaseSource := resolveEffectiveModel(agent, saved, models)
 	var effectiveModel, modelSource string
-	var inCatalog bool
+	var extra []string
 	if override := strings.TrimSpace(opts.ModelOverride); override != "" {
 		effectiveModel = override
 		modelSource = "--model"
-		inCatalog = slices.Contains(models, effectiveModel)
+		extra = []string{"--model", override}
 	} else {
-		var rawSource string
-		effectiveModel, rawSource = resolveEffectiveModel(agent, saved, models)
-		if rawSource == "saved" {
+		effectiveModel = baseDefaultModel
+		if rawBaseSource == "saved" {
 			modelSource = "cli.json"
 		} else {
-			modelSource = rawSource
+			modelSource = rawBaseSource
 		}
-		inCatalog = slices.Contains(models, effectiveModel)
 	}
+	inCatalog := slices.Contains(models, effectiveModel)
 
 	displayKey := desktop.MaskAPIKey(client.Key.Key)
 	if opts.Reveal {
 		displayKey = client.Key.Key
 	}
-	preview, err := previewLaunch(agent, client.BaseURL, displayKey, effectiveModel, models)
+	preview, err := previewLaunch(agent, client.BaseURL, displayKey, baseDefaultModel, models, extra)
 	if err != nil {
 		return AgentInspectDTO{}, err
+	}
+
+	var notes []string
+	if agent == "pi" {
+		if uDir := piUserDir(); uDir != "" {
+			sessDir := filepath.Join(uDir, "sessions")
+			if info, statErr := os.Stat(sessDir); statErr == nil && info.IsDir() {
+				lang := opts.Lang
+				if lang == "" {
+					lang = LangEN
+				}
+				notes = append(notes, tr(lang,
+					"如果启动时临时目录无法为 sessions 建立软链或目录联接，启动器将自动附加 --session-dir 指向现有的 sessions 目录。",
+					"If <tmp> cannot symlink or junction sessions at launch, --session-dir pointing to the existing user sessions directory is appended automatically.",
+				))
+			}
+		}
 	}
 
 	binPath, installed := findAgentBin(agent)
@@ -228,11 +249,12 @@ func (b *localOfflineBackend) InspectAgent(reqCtx context.Context, agent string,
 			Source: client.ProxySource,
 			TLS:    client.Listen.TLSEnabled,
 		},
-		ClientKey:    client.Key.toDTO(opts.Reveal, client.KeyRefSource, client.KeyRefSafe),
+		ClientKey:    client.Key.toDTO(opts.Reveal, client.KeyRefSource, client.KeyRefSafe, client.AllEntries),
 		Argv:         preview.Argv,
 		Env:          preview.Env,
 		ClearEnv:     preview.Clear,
 		VirtualFiles: preview.VirtualFiles,
+		Notes:        notes,
 	}, nil
 }
 
@@ -270,10 +292,45 @@ func (b *localOfflineBackend) Status(reqCtx context.Context, lang Lang) (StatusD
 		}
 	}
 
+	portFlagSet := b.ctx.flagChanged("port")
+	envPort, envPortSet, envPortErr := desktop.EnvPort()
+
 	statInfo, statErr := os.Stat(paths.Config)
 	if statErr != nil {
 		if errors.Is(statErr, os.ErrNotExist) {
 			dto.Initialized = false
+			// Even when uninitialized, honor explicit --port or AKPROXY_PORT for live probing.
+			var probePort int
+			if portFlagSet {
+				probePort = int(b.ctx.flags.port)
+				if envPortSet && envPortErr != nil {
+					dto.Warnings = append(dto.Warnings, tr(lang,
+						"AKPROXY_PORT 格式无效，已由 --port 覆盖",
+						"AKPROXY_PORT is invalid and was overridden by --port",
+					))
+				}
+			} else if envPortSet {
+				if envPortErr != nil {
+					return StatusDTO{}, usageError("invalid_port", map[string]string{
+						"env":   desktop.EnvPortKey,
+						"value": safeScalarFlagValue(os.Getenv(desktop.EnvPortKey)),
+					}, nil)
+				}
+				probePort = envPort
+			}
+			if probePort >= 1 && probePort <= 65535 {
+				probeAddr, addrErr := clientOriginURL(desktop.Listen{Host: "127.0.0.1", Port: probePort})
+				if addrErr == nil {
+					healthy, _, probeErr := probeHealthURL(reqCtx, probeAddr+"/healthz", 1500*time.Millisecond)
+					if probeErr != nil && isInterruptError(probeErr) {
+						return StatusDTO{}, probeErr
+					}
+					if healthy {
+						dto.ProxyRunning = true
+						dto.BoundAddress = probeAddr
+					}
+				}
+			}
 			return dto, nil
 		}
 		return StatusDTO{}, wrapWithOutcome(
@@ -292,7 +349,12 @@ func (b *localOfflineBackend) Status(reqCtx context.Context, lang Lang) (StatusD
 	if err != nil {
 		return StatusDTO{}, wrapWithOutcome(err, OutcomeUnchanged)
 	}
-	dto.Initialized = true
+	if valErr := desktop.ValidateSavedConfig(cfg, paths.Auth); valErr != nil {
+		dto.Initialized = false
+		dto.Warnings = append(dto.Warnings, formatErrorMessage(desktop.ClassifyError(valErr), lang))
+	} else {
+		dto.Initialized = true
+	}
 
 	svc := desktop.ReadService(cfg)
 	dto.ListenMode = svc.ListenMode
@@ -306,14 +368,21 @@ func (b *localOfflineBackend) Status(reqCtx context.Context, lang Lang) (StatusD
 		TLSCert:    cfg.TLS.Cert,
 		TLSKey:     cfg.TLS.Key,
 	}
-	if envPort, set, envErr := desktop.EnvPort(); set {
-		if envErr != nil {
-			return StatusDTO{}, usageError("invalid_port", map[string]string{
-				"env":   desktop.EnvPortKey,
-				"value": safeScalarFlagValue(os.Getenv(desktop.EnvPortKey)),
-			}, nil)
+	if envPortSet {
+		if envPortErr != nil {
+			if !portFlagSet {
+				return StatusDTO{}, usageError("invalid_port", map[string]string{
+					"env":   desktop.EnvPortKey,
+					"value": safeScalarFlagValue(os.Getenv(desktop.EnvPortKey)),
+				}, nil)
+			}
+			dto.Warnings = append(dto.Warnings, tr(lang,
+				"AKPROXY_PORT 格式无效，已由 --port 覆盖",
+				"AKPROXY_PORT is invalid and was overridden by --port",
+			))
+		} else {
+			savedListen.Port = envPort
 		}
-		savedListen.Port = envPort
 	}
 	if savedListen.Port >= 1 && savedListen.Port <= 65535 {
 		if savedAddr, addrErr := clientOriginURL(savedListen); addrErr == nil {
@@ -327,7 +396,7 @@ func (b *localOfflineBackend) Status(reqCtx context.Context, lang Lang) (StatusD
 	}
 
 	probeListen := savedListen
-	if b.ctx.flagChanged("port") {
+	if portFlagSet {
 		probeListen.Port = int(b.ctx.flags.port)
 	}
 	if probeListen.Port >= 1 && probeListen.Port <= 65535 {
@@ -379,6 +448,12 @@ func (b *localOfflineBackend) Connect(_ context.Context, opts ConnectOptions) (C
 	if err != nil {
 		return ConnectDTO{}, err
 	}
+	if opts.Reveal && containsControlRune(client.Key.Key) {
+		return ConnectDTO{}, wrapWithOutcome(
+			desktop.NewAppError(desktop.ErrCodeConfigRead, "", "", map[string]string{"resource": "client_keys"}),
+			OutcomeUnchanged,
+		)
+	}
 
 	origin := client.BaseURL
 	originSource := client.ProxySource
@@ -396,7 +471,7 @@ func (b *localOfflineBackend) Connect(_ context.Context, opts ConnectOptions) (C
 	}
 
 	origin = strings.TrimRight(origin, "/")
-	keyDTO := client.Key.toDTO(opts.Reveal, client.KeyRefSource, client.KeyRefSafe)
+	keyDTO := client.Key.toDTO(opts.Reveal, client.KeyRefSource, client.KeyRefSafe, client.AllEntries)
 	dto := ConnectDTO{
 		SchemaVersion:    cliSchemaVersion,
 		Origin:           origin,
@@ -429,6 +504,15 @@ func (b *localOfflineBackend) ValidateSettings(_ context.Context, lang Lang) (Se
 
 func (b *localOfflineBackend) Doctor(reqCtx context.Context, opts DoctorOptions) (DoctorDTO, error) {
 	return runLocalDoctor(reqCtx, b.ctx, opts)
+}
+
+func containsControlRune(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) || r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // --- Shared loopback HTTP health probe & sanitization helpers ---
@@ -485,7 +569,16 @@ func probeHTTPHealth(ctx context.Context, targetURL string, timeout time.Duratio
 		return false, 0, doErr
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if ctx.Err() != nil {
+		return false, resp.StatusCode, interruptedError(ctx.Err())
+	}
+	if copyErr != nil {
+		return false, resp.StatusCode, copyErr
+	}
+	if probeCtx.Err() != nil {
+		return false, resp.StatusCode, probeCtx.Err()
+	}
 	return resp.StatusCode >= 200 && resp.StatusCode < 300, resp.StatusCode, nil
 }
 
@@ -517,9 +610,12 @@ func validateCLIJSONReadOnly(root string) (exists bool, valid bool, modelID stri
 }
 
 var (
-	reUnixHomePath = regexp.MustCompile(`(/(?:Users|home)/)([^/\s]+)`)
-	reWinHomePath  = regexp.MustCompile(`(?i)([A-Z]:\\Users\\)([^\\\s]+)`)
-	reWinHomeSlash = regexp.MustCompile(`(?i)([A-Z]:/Users/)([^/\s]+)`)
+	reWholeUnixHome   = regexp.MustCompile(`^(/(?:Users|home)/)([^/\\\r\n,:;"']+)$`)
+	reWholeWinHome    = regexp.MustCompile(`(?i)^([A-Z]:[/\\]Users[/\\])([^/\\\r\n,:;"']+)$`)
+	reUnixHomeSlashed = regexp.MustCompile(`(/(?:Users|home)/)([^/\\\r\n,:;"']+)(/|\\)`)
+	reWinHomeSlashed  = regexp.MustCompile(`(?i)([A-Z]:[/\\]Users[/\\])([^/\\\r\n,:;"']+)([/\\])`)
+	reUnixHomeToken   = regexp.MustCompile(`(/(?:Users|home)/)([^/\\\s,:;"'()]+)`)
+	reWinHomeToken    = regexp.MustCompile(`(?i)([A-Z]:[/\\]Users[/\\])([^/\\\s,:;"'()]+)`)
 )
 
 // redactHomePath masks OS home directory usernames when redact is true.
@@ -542,12 +638,13 @@ func redactHomePath(raw string, redact bool) string {
 		if home == "" || home == sep {
 			continue
 		}
-		if samePathPrefix(clean, home, sep) {
-			rest := clean[len(home):]
-			if rest == "" {
-				return "~"
+		if replaced, ok := trimPathPrefix(clean, home); ok {
+			return replaced
+		}
+		if slashed := filepath.ToSlash(home); slashed != home {
+			if replaced, ok := trimPathPrefix(clean, slashed); ok {
+				return replaced
 			}
-			return "~" + rest
 		}
 	}
 	out := clean
@@ -559,49 +656,58 @@ func redactHomePath(raw string, redact bool) string {
 			}
 		}
 	}
-	out = reUnixHomePath.ReplaceAllString(out, "${1}<redacted>")
-	out = reWinHomePath.ReplaceAllString(out, "${1}<redacted>")
-	out = reWinHomeSlash.ReplaceAllString(out, "${1}<redacted>")
+	if reWholeUnixHome.MatchString(out) {
+		return reWholeUnixHome.ReplaceAllString(out, "${1}<redacted>")
+	}
+	if reWholeWinHome.MatchString(out) {
+		return reWholeWinHome.ReplaceAllString(out, "${1}<redacted>")
+	}
+	out = reUnixHomeSlashed.ReplaceAllString(out, "${1}<redacted>${3}")
+	out = reWinHomeSlashed.ReplaceAllString(out, "${1}<redacted>${3}")
+	out = reUnixHomeToken.ReplaceAllString(out, "${1}<redacted>")
+	out = reWinHomeToken.ReplaceAllString(out, "${1}<redacted>")
 	return out
+}
+
+func trimPathPrefix(path, prefix string) (string, bool) {
+	if runtime.GOOS != "windows" {
+		if !strings.HasPrefix(path, prefix) {
+			return "", false
+		}
+		if len(path) == len(prefix) {
+			return "~", true
+		}
+		next := path[len(prefix)]
+		if next == '/' || next == '\\' {
+			return "~" + path[len(prefix):], true
+		}
+		return "", false
+	}
+	re, err := regexp.Compile("(?i)^" + regexp.QuoteMeta(prefix) + `([/\\]|$)`)
+	if err != nil {
+		return "", false
+	}
+	loc := re.FindStringIndex(path)
+	if loc == nil {
+		return "", false
+	}
+	matchEnd := loc[1]
+	// Preserve any matched separator character at the end of the match.
+	if matchEnd > 0 && (path[matchEnd-1] == '/' || path[matchEnd-1] == '\\') {
+		return "~" + path[matchEnd-1:], true
+	}
+	return "~" + path[matchEnd:], true
 }
 
 func replacePathVariant(s, needle, repl string) string {
 	if runtime.GOOS != "windows" {
 		return strings.ReplaceAll(s, needle, repl)
 	}
-	lowerS := strings.ToLower(s)
-	lowerNeedle := strings.ToLower(needle)
-	var b strings.Builder
-	start := 0
-	for {
-		idx := strings.Index(lowerS[start:], lowerNeedle)
-		if idx < 0 {
-			b.WriteString(s[start:])
-			return b.String()
-		}
-		b.WriteString(s[start : start+idx])
-		b.WriteString(repl)
-		start += idx + len(needle)
+	re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(needle))
+	if err != nil {
+		return strings.ReplaceAll(s, needle, repl)
 	}
-}
-
-func samePathPrefix(path, prefix, sep string) bool {
-	if len(path) < len(prefix) {
-		return false
-	}
-	head := path[:len(prefix)]
-	match := head == prefix
-	if runtime.GOOS == "windows" {
-		match = strings.EqualFold(head, prefix)
-	}
-	if !match {
-		return false
-	}
-	if len(path) == len(prefix) {
-		return true
-	}
-	next := path[len(prefix)]
-	return string(next) == sep || next == '/' || next == '\\'
+	return re.ReplaceAllLiteralString(s, repl)
 }
 
 func redactAccountLabel(label string, redact bool) string {

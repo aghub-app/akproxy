@@ -75,6 +75,7 @@ type AgentInspectDTO struct {
 	Env           map[string]string       `json:"env"`
 	ClearEnv      []string                `json:"clearEnv"`
 	VirtualFiles  []VirtualFileDTO        `json:"virtualFiles"`
+	Notes         []string                `json:"notes,omitempty"`
 }
 
 // StatusCountsDTO summarizes configured profile entities.

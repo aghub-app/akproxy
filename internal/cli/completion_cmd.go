@@ -24,13 +24,13 @@ func completionCommand(ctx *cliContext, lang Lang) *cobra.Command {
 			shell := strings.ToLower(strings.TrimSpace(args[0]))
 			switch shell {
 			case "bash":
-				return ctx.root.GenBashCompletionV2(ctx.stdout, true)
+				return wrapWithOutcome(ctx.root.GenBashCompletionV2(ctx.stdout, true), OutcomeUnchanged)
 			case "zsh":
-				return ctx.root.GenZshCompletion(ctx.stdout)
+				return wrapWithOutcome(ctx.root.GenZshCompletion(ctx.stdout), OutcomeUnchanged)
 			case "fish":
-				return ctx.root.GenFishCompletion(ctx.stdout, true)
+				return wrapWithOutcome(ctx.root.GenFishCompletion(ctx.stdout, true), OutcomeUnchanged)
 			case "powershell", "pwsh":
-				return ctx.root.GenPowerShellCompletionWithDesc(ctx.stdout)
+				return wrapWithOutcome(ctx.root.GenPowerShellCompletionWithDesc(ctx.stdout), OutcomeUnchanged)
 			default:
 				return usageError("invalid_shell", map[string]string{
 					"value": safeScalarFlagValue(args[0]),

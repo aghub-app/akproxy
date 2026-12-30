@@ -17,6 +17,19 @@ func settingCommand(ctx *cliContext, lang Lang) *cobra.Command {
 		Use:     "setting",
 		Aliases: []string{"settings", "config"},
 		Short:   tr(lang, "检查或管理应用配置", "Inspect or validate application settings"),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				params := map[string]string{"command": args[0]}
+				if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
+					params["suggestion"] = suggestions[0]
+				}
+				return usageError("unknown_command", params, nil)
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return wrapWithOutcome(cmd.Help(), OutcomeUnchanged)
+		},
 	}
 	cmd.AddCommand(
 		settingValidateCommand(ctx, lang),
@@ -49,17 +62,17 @@ func runSettingValidate(reqCtx context.Context, ctx *cliContext) error {
 	}
 	if ctx.flags.jsonOut {
 		if err := writeJSONOut(ctx.stdout, dto); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	} else {
 		for _, f := range dto.Files {
 			badge := formatCheckBadge(f.Status)
 			if _, err := fmt.Fprintf(ctx.stdout, "%s  %-18s  %s\n", badge, termsafe.Line(f.File), termsafe.Line(f.Message)); err != nil {
-				return err
+				return wrapWithOutcome(err, OutcomeUnchanged)
 			}
 			if ctx.flags.verbose && f.Detail != "" {
 				if _, err := fmt.Fprintf(ctx.stdout, "        %s %s\n", tr(lang, "详情:", "detail:"), termsafe.Line(f.Detail)); err != nil {
-					return err
+					return wrapWithOutcome(err, OutcomeUnchanged)
 				}
 			}
 		}
@@ -157,7 +170,7 @@ func validateConfigYAMLFile(paths desktop.Paths, lang Lang) (FileValidationDTO, 
 		item.Code = string(appErr.Code)
 		item.Message = formatErrorMessage(appErr, lang)
 		item.Detail = sanitizeErrorDetail(appErr.Detail, item.Message)
-		return item, true
+		return item, false
 	}
 
 	item.Valid = true

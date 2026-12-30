@@ -36,7 +36,7 @@ func TestModelsCommand(t *testing.T) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		_, _ = io.WriteString(w, `{"data":[{"id":"gpt-5.4-codex"},{"id":"claude-sonnet-4-6"},{"id":"claude-opus-4-6"},{"id":"evil\u001b]52;c;ZXZpbA==\u0007-model"}]}`)
+		_, _ = io.WriteString(w, `{"data":[{"id":"gpt-5.4-codex"},{"id":"openai/gpt-4o"},{"id":"claude-sonnet-4-6"},{"id":"claude-opus-4-6"},{"id":"evil\u001b]52;c;ZXZpbA==\u0007-model"}]}`)
 	}))
 	t.Cleanup(srv.Close)
 
@@ -50,19 +50,21 @@ func TestModelsCommand(t *testing.T) {
 	fetchModels = nil
 	t.Cleanup(func() { fetchModels = prevFetch })
 
-	// 1. Bad glob syntax MUST fail with exit 2 BEFORE touching network or disk.
+	// 1. Bad glob syntax MUST fail with exit 2 BEFORE touching network or disk (both initialized and uninitialized profiles).
 	uninitDir := t.TempDir()
-	for _, badGlob := range []string{"[unclosed", `trailing\`} {
-		var out, errOut bytes.Buffer
-		err := Execute(&out, &errOut, []string{"--lang", "en", "models", "--filter", badGlob}, WithPaths(desktop.ResolveDir(uninitDir)))
-		if err == nil || ExitCode(err) != 2 || out.Len() != 0 {
-			t.Fatalf("bad glob %q: err=%v exit=%d out=%q stderr=%q", badGlob, err, ExitCode(err), out.String(), errOut.String())
-		}
-		if reqCount.Load() != 0 {
-			t.Fatalf("bad glob %q hit network (%d requests)", badGlob, reqCount.Load())
-		}
-		if !strings.Contains(errOut.String(), string(ErrCodeCLIUsage)) || !strings.Contains(errOut.String(), ": nothing was changed") || containsHan(errOut.String()) {
-			t.Fatalf("bad glob %q stderr = %q", badGlob, errOut.String())
+	for _, targetPaths := range []desktop.Paths{paths, desktop.ResolveDir(uninitDir)} {
+		for _, badGlob := range []string{"[unclosed", `trailing\`, "[z-a]", "[]"} {
+			var out, errOut bytes.Buffer
+			err := Execute(&out, &errOut, []string{"--lang", "en", "models", "--filter", badGlob}, WithPaths(targetPaths))
+			if err == nil || ExitCode(err) != 2 || out.Len() != 0 {
+				t.Fatalf("bad glob %q: err=%v exit=%d out=%q stderr=%q", badGlob, err, ExitCode(err), out.String(), errOut.String())
+			}
+			if reqCount.Load() != 0 {
+				t.Fatalf("bad glob %q hit network (%d requests)", badGlob, reqCount.Load())
+			}
+			if !strings.Contains(errOut.String(), string(ErrCodeCLIUsage)) || !strings.Contains(errOut.String(), ": nothing was changed") || containsHan(errOut.String()) {
+				t.Fatalf("bad glob %q stderr = %q", badGlob, errOut.String())
+			}
 		}
 	}
 
@@ -91,12 +93,22 @@ func TestModelsCommand(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &dto); err != nil {
 		t.Fatalf("invalid models JSON: %v\n%s", err, out.String())
 	}
-	if dto.SchemaVersion != 1 || dto.Total != 4 || dto.Count != 2 || dto.DefaultModel != "claude-sonnet-4-6" ||
+	if dto.SchemaVersion != 1 || dto.Total != 5 || dto.Count != 2 || dto.DefaultModel != "claude-sonnet-4-6" ||
 		!slices.Equal(dto.Models, []string{"claude-opus-4-6", "claude-sonnet-4-6"}) {
 		t.Fatalf("unexpected ModelsDTO: %+v", dto)
 	}
 
-	// 4. Glob filter via path.Match (*codex, gpt-?.4-*)
+	// 4. Full-ID glob filter (* and ? match '/' too so *gpt* matches openai/gpt-4o!).
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"models", "--filter", "*GPT*", "--json"}, WithPaths(paths)); err != nil {
+		t.Fatalf("models glob *GPT* failed: %v", err)
+	}
+	dto = ModelsDTO{}
+	if err := json.Unmarshal(out.Bytes(), &dto); err != nil || !slices.Equal(dto.Models, []string{"gpt-5.4-codex", "openai/gpt-4o"}) {
+		t.Fatalf("glob *GPT* ModelsDTO = %+v err=%v", dto, err)
+	}
+
 	out.Reset()
 	errOut.Reset()
 	if err := Execute(&out, &errOut, []string{"models", "--filter", "GPT-?.4-*", "--json"}, WithPaths(paths)); err != nil {
@@ -115,6 +127,17 @@ func TestModelsCommand(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"models": []`) {
 		t.Fatalf("expected non-null empty models array:\n%s", out.String())
+	}
+
+	// 6. Read-only output write failure reports outcome=unchanged.
+	errOut.Reset()
+	err := Execute(failingWriter{}, &errOut, []string{"--json", "--lang", "en", "models"}, WithPaths(paths))
+	if err == nil {
+		t.Fatal("expected stdout write error")
+	}
+	var env errorEnvelope
+	if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Outcome != OutcomeUnchanged {
+		t.Fatalf("models stdout write error expected outcome=unchanged, got %+v raw=%q", env, errOut.String())
 	}
 }
 
@@ -178,6 +201,11 @@ func TestAgentInspectZeroLeakAndZeroTempDirs(t *testing.T) {
 	t.Setenv("AKPROXY_LANG", "en")
 	t.Setenv("AKPROXY_PORT", "")
 	t.Setenv("AKPROXY_CLIENT_KEY", "")
+	// Isolate temp dir so concurrent OS activity cannot create flaky temp-dir diffs.
+	isoTmp := t.TempDir()
+	t.Setenv("TMPDIR", isoTmp)
+	t.Setenv("TMP", isoTmp)
+	t.Setenv("TEMP", isoTmp)
 
 	key1 := "sk-inspect-secret-1111111111"
 	key2 := "sk-inspect-secret-2222222222"
@@ -187,8 +215,11 @@ func TestAgentInspectZeroLeakAndZeroTempDirs(t *testing.T) {
 	})
 
 	fakePiHome := t.TempDir()
-	origPiSettings := `{"theme":"nord"}`
+	origPiSettings := `{"theme":"nord","extension":{"apiKey":"private-extension-token"}}`
 	if err := os.WriteFile(filepath.Join(fakePiHome, "settings.json"), []byte(origPiSettings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(fakePiHome, "sessions"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -211,20 +242,13 @@ func TestAgentInspectZeroLeakAndZeroTempDirs(t *testing.T) {
 	}
 	piUserDir = func() string { return fakePiHome }
 
-	listAkproxyTempDirs := func() []string {
-		matches, _ := filepath.Glob(filepath.Join(os.TempDir(), "akproxy-*"))
-		slices.Sort(matches)
-		return matches
-	}
-	beforeTemps := listAkproxyTempDirs()
-
 	// 1. Invalid agent fails exit 2 before network.
 	var out, errOut bytes.Buffer
 	if err := Execute(&out, &errOut, []string{"agent", "inspect", "bogus"}, WithPaths(paths)); err == nil || ExitCode(err) != 2 {
 		t.Fatalf("invalid agent = err:%v exit:%d", err, ExitCode(err))
 	}
 
-	// 2. Inspect ALL 4 agents without --reveal: ZERO plaintext key anywhere, ZERO temp dirs!
+	// 2. Inspect ALL 4 agents without --reveal: ZERO plaintext key anywhere, ZERO temp dirs, ZERO third-party Pi secrets!
 	for _, tc := range []struct {
 		agent           string
 		wantModel       string
@@ -244,8 +268,8 @@ func TestAgentInspectZeroLeakAndZeroTempDirs(t *testing.T) {
 		if errOut.Len() != 0 {
 			t.Fatalf("agent inspect %s stderr = %q", tc.agent, errOut.String())
 		}
-		if strings.Contains(out.String(), key1) || strings.Contains(out.String(), key2) {
-			t.Fatalf("agent inspect %s LEAKED plaintext key without --reveal!\n%s", tc.agent, out.String())
+		if strings.Contains(out.String(), key1) || strings.Contains(out.String(), key2) || strings.Contains(out.String(), "private-extension-token") {
+			t.Fatalf("agent inspect %s LEAKED secret without --reveal!\n%s", tc.agent, out.String())
 		}
 		var dto AgentInspectDTO
 		if err := json.Unmarshal(out.Bytes(), &dto); err != nil {
@@ -269,9 +293,28 @@ func TestAgentInspectZeroLeakAndZeroTempDirs(t *testing.T) {
 		if !slices.Contains(dto.ClearEnv, "AKPROXY_WEB_TOKEN") {
 			t.Fatalf("agent inspect %s missing AKPROXY_WEB_TOKEN in ClearEnv: %v", tc.agent, dto.ClearEnv)
 		}
+		if tc.agent == "pi" {
+			if len(dto.Notes) == 0 || !strings.Contains(dto.Notes[0], "--session-dir") {
+				t.Fatalf("pi inspect missing --session-dir fallback note: %+v", dto.Notes)
+			}
+			// Preview settings.json preserves allowlisted theme and redacts unknown extension key.
+			if !strings.Contains(dto.VirtualFiles[1].Content, `"theme": "nord"`) || !strings.Contains(dto.VirtualFiles[1].Content, `"extension": "<inherited>"`) {
+				t.Fatalf("pi preview settings unexpected:\n%s", dto.VirtualFiles[1].Content)
+			}
+		}
 	}
 
-	// 3. cli.json model source + AKPROXY_PORT source + human output zero Chinese.
+	// 2b. Even WITH --reveal, agent inspect pi MUST NEVER leak third-party ~/.pi/agent/settings.json tokens!
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--lang", "en", "agent", "inspect", "pi", "--reveal", "--json"}, WithPaths(paths)); err != nil {
+		t.Fatalf("agent inspect pi --reveal failed: %v", err)
+	}
+	if strings.Contains(out.String(), "private-extension-token") {
+		t.Fatalf("agent inspect pi --reveal leaked third-party extension token:\n%s", out.String())
+	}
+
+	// 3. cli.json model source + AKPROXY_PORT source.
 	if err := WriteModelID(filepath.Join(paths.Root, "cli.json"), "gpt-5.4-codex"); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +332,7 @@ func TestAgentInspectZeroLeakAndZeroTempDirs(t *testing.T) {
 		t.Fatalf("cli.json + AKPROXY_PORT resolution = model:%+v proxy:%+v", cliDTO.Model, cliDTO.Proxy)
 	}
 
-	// 4. --model override + --reveal reveals key cleanly in clientKey, env, and virtual files.
+	// 4. --model override matches real BuildLaunch (does NOT inject out-of-catalog override into modelPicker/ANTHROPIC_MODEL, appends --model override to argv!).
 	out.Reset()
 	errOut.Reset()
 	if err := Execute(&out, &errOut, []string{"--lang", "en", "agent", "inspect", "claude", "--model", "custom-override", "--reveal", "--json"}, WithPaths(paths)); err != nil {
@@ -305,6 +348,32 @@ func TestAgentInspectZeroLeakAndZeroTempDirs(t *testing.T) {
 	if revealDTO.ClientKey.APIKey != key1 || revealDTO.Env["ANTHROPIC_AUTH_TOKEN"] != key1 || !strings.Contains(revealDTO.VirtualFiles[0].Content, key1) {
 		t.Fatalf("--reveal did not reveal key across DTO/env/virtualFiles")
 	}
+	// Verify alignment with BuildLaunch: ANTHROPIC_MODEL uses baseDefaultModel ("gpt-5.4-codex" from cli.json),
+	// modelPicker does NOT include "custom-override", while Argv has exactly one "--model custom-override".
+	if revealDTO.Env["ANTHROPIC_MODEL"] != "gpt-5.4-codex" {
+		t.Fatalf("claude ANTHROPIC_MODEL = %q, want baseDefaultModel gpt-5.4-codex", revealDTO.Env["ANTHROPIC_MODEL"])
+	}
+	if strings.Contains(revealDTO.VirtualFiles[0].Content, "custom-override") {
+		t.Fatalf("claude modelPicker should not inject out-of-catalog override:\n%s", revealDTO.VirtualFiles[0].Content)
+	}
+	if joinedArgv := strings.Join(revealDTO.Argv, " "); strings.Count(joinedArgv, "--model") != 1 || !strings.HasSuffix(joinedArgv, "--model custom-override") {
+		t.Fatalf("claude --model override argv = %#v", revealDTO.Argv)
+	}
+
+	// Verify codex --model override omits `-c model=...` and appends `--model custom-override`.
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--lang", "en", "agent", "inspect", "codex", "--model", "custom-override", "--json"}, WithPaths(paths)); err != nil {
+		t.Fatalf("agent inspect codex --model failed: %v", err)
+	}
+	var codexOverride AgentInspectDTO
+	if err := json.Unmarshal(out.Bytes(), &codexOverride); err != nil {
+		t.Fatal(err)
+	}
+	codexJoined := strings.Join(codexOverride.Argv, " ")
+	if strings.Contains(codexJoined, "model=gpt-5.4-codex") || !strings.HasSuffix(codexJoined, "--model custom-override") {
+		t.Fatalf("codex --model override argv = %#v", codexOverride.Argv)
+	}
 
 	// 5. Human output under --lang en has zero Chinese and masks key by default.
 	out.Reset()
@@ -316,10 +385,9 @@ func TestAgentInspectZeroLeakAndZeroTempDirs(t *testing.T) {
 		t.Fatalf("agent inspect human = %q err=%q", out.String(), errOut.String())
 	}
 
-	// 6. Verify ZERO temp dirs created and ~/.pi/agent untouched.
-	afterTemps := listAkproxyTempDirs()
-	if !slices.Equal(beforeTemps, afterTemps) {
-		t.Fatalf("agent inspect leaked temp dirs! before=%v after=%v", beforeTemps, afterTemps)
+	// 6. Verify ZERO temp dirs created in isolated TMPDIR and ~/.pi/agent untouched.
+	if entries, err := os.ReadDir(isoTmp); err != nil || len(entries) != 0 {
+		t.Fatalf("agent inspect leaked temp entries in %s: %v (err=%v)", isoTmp, entries, err)
 	}
 	gotPi, err := os.ReadFile(filepath.Join(fakePiHome, "settings.json"))
 	if err != nil || string(gotPi) != origPiSettings {
@@ -332,6 +400,17 @@ func TestStatusCommandReadOnlyAndLiveProbe(t *testing.T) {
 	t.Setenv("AKPROXY_PORT", "")
 	t.Setenv("AKPROXY_PUBLIC_URL", "")
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+
+	healthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"status":"ok"}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(healthSrv.Close)
+	port := healthSrv.Listener.Addr().(*net.TCPAddr).Port
 
 	// 1. Uninitialized dir -> initialized: false, exit 0, zero writes!
 	uninitRoot := t.TempDir()
@@ -346,25 +425,50 @@ func TestStatusCommandReadOnlyAndLiveProbe(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &uninitDTO); err != nil {
 		t.Fatal(err)
 	}
-	if uninitDTO.Initialized || uninitDTO.ProxyRunning || uninitDTO.BackendMode != BackendModeLocalOffline || uninitDTO.AppName != desktop.AppName() {
+	if uninitDTO.Initialized || uninitDTO.ProxyRunning || uninitDTO.BackendMode != BackendModeLocalOffline ||
+		uninitDTO.Capabilities.CanMutateOffline || uninitDTO.AppName != desktop.AppName() {
 		t.Fatalf("uninit status DTO = %+v", uninitDTO)
 	}
 	if entries, err := os.ReadDir(uninitRoot); err != nil || len(entries) != 0 {
 		t.Fatalf("status mutated uninit dir: %v", entries)
 	}
 
-	// 2. Live /healthz + legacy v1 sources.json (zero writes!) + AKPROXY_PUBLIC_URL + OAuth account count.
-	healthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" {
-			w.WriteHeader(http.StatusOK)
-			_, _ = io.WriteString(w, `{"status":"ok"}`)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	t.Cleanup(healthSrv.Close)
-	port := healthSrv.Listener.Addr().(*net.TCPAddr).Port
+	// 1b. Uninitialized dir WITH --port still probes live proxy!
+	out.Reset()
+	errOut.Reset()
+	t.Setenv("AKPROXY_PORT", "invalid-env-port")
+	if err := Execute(&out, &errOut, []string{"--lang", "en", "--port", strconv.Itoa(port), "status", "--json"}, WithPaths(desktop.ResolveDir(uninitRoot))); err != nil {
+		t.Fatalf("status uninit --port failed: %v (stderr=%q)", err, errOut.String())
+	}
+	var uninitLive StatusDTO
+	if err := json.Unmarshal(out.Bytes(), &uninitLive); err != nil {
+		t.Fatal(err)
+	}
+	if uninitLive.Initialized || !uninitLive.ProxyRunning || uninitLive.BoundAddress != "http://127.0.0.1:"+strconv.Itoa(port) {
+		t.Fatalf("uninit --port status DTO = %+v", uninitLive)
+	}
+	t.Setenv("AKPROXY_PORT", "")
 
+	// 1c. Profile with missing auth-dir fails ValidateSavedConfig -> initialized: false with warning!
+	badAuthDir := t.TempDir()
+	badAuthPaths := desktop.ResolveDir(badAuthDir)
+	if err := os.WriteFile(badAuthPaths.Config, []byte("host: \"127.0.0.1\"\nport: 8317\napi-keys:\n  - \"sk-ok-111111\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--lang", "en", "status", "--json"}, WithPaths(badAuthPaths)); err != nil {
+		t.Fatalf("status bad auth-dir failed: %v", err)
+	}
+	var badAuthDTO StatusDTO
+	if err := json.Unmarshal(out.Bytes(), &badAuthDTO); err != nil {
+		t.Fatal(err)
+	}
+	if badAuthDTO.Initialized || len(badAuthDTO.Warnings) == 0 {
+		t.Fatalf("expected initialized=false + warning for missing auth-dir, got %+v", badAuthDTO)
+	}
+
+	// 2. Live /healthz + legacy v1 sources.json (zero writes!) + AKPROXY_PUBLIC_URL + OAuth account count.
 	paths := setupIsolatedProfile(t, port, []string{"sk-status-key-111111", "sk-status-key-222222"}, nil)
 	baseCfg, err := os.ReadFile(paths.Config)
 	if err != nil {
@@ -427,7 +531,7 @@ openai-compatibility:
 		t.Fatalf("status mutated legacy v1 sources.json!")
 	}
 
-	// 3. Invalid AKPROXY_PUBLIC_URL warns on stderr (not stdout) without leaking credentials; human output has zero Chinese.
+	// 3. Invalid AKPROXY_PUBLIC_URL warns on stderr (not stdout) without leaking credentials; human output includes Capabilities row and zero Chinese.
 	t.Setenv("AKPROXY_PUBLIC_URL", "https://bob:supersecret@bad.example/v1?x=1")
 	out.Reset()
 	errOut.Reset()
@@ -436,8 +540,9 @@ openai-compatibility:
 	}
 	if containsHan(out.String()) || containsHan(errOut.String()) ||
 		strings.Contains(out.String(), "supersecret") || strings.Contains(errOut.String(), "supersecret") ||
-		strings.Contains(out.String(), "AKPROXY_PUBLIC_URL") || !strings.Contains(errOut.String(), "AKPROXY_PUBLIC_URL") {
-		t.Fatalf("status human warning stream separation = out:%q err:%q", out.String(), errOut.String())
+		strings.Contains(out.String(), "AKPROXY_PUBLIC_URL") || !strings.Contains(errOut.String(), "AKPROXY_PUBLIC_URL") ||
+		!strings.Contains(out.String(), "Capabilities:") || !strings.Contains(out.String(), "read-only") {
+		t.Fatalf("status human output/warnings = out:%q err:%q", out.String(), errOut.String())
 	}
 }
 
@@ -471,7 +576,9 @@ func TestDoctorCommandExitCodesRedactionAndOffline(t *testing.T) {
 	// 1. Live healthy server + custom proxy with credentials + OAuth account -> exit 0, privacy-redacted by default!
 	var modelsStatus atomic.Int32
 	modelsStatus.Store(http.StatusOK)
+	var httpHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpHits.Add(1)
 		switch r.URL.Path {
 		case "/healthz":
 			w.WriteHeader(http.StatusOK)
@@ -539,12 +646,16 @@ func TestDoctorCommandExitCodesRedactionAndOffline(t *testing.T) {
 		}
 	}
 
-	// 3. --offline skips live_proxy with status "skipped" and exits 0 even when /v1/models would fail!
+	// 3. --offline skips live_proxy with status "skipped", makes ZERO HTTP hits, and exits 0!
 	modelsStatus.Store(http.StatusUnauthorized)
+	httpHits.Store(0)
 	out.Reset()
 	errOut.Reset()
 	if err := Execute(&out, &errOut, []string{"--lang", "en", "doctor", "--offline", "--json"}, WithPaths(paths)); err != nil {
 		t.Fatalf("doctor --offline failed: %v (out=%s)", err, out.String())
+	}
+	if httpHits.Load() != 0 {
+		t.Fatalf("doctor --offline made %d HTTP requests, want 0", httpHits.Load())
 	}
 	docDTO = DoctorDTO{}
 	if err := json.Unmarshal(out.Bytes(), &docDTO); err != nil {
@@ -590,17 +701,23 @@ func TestDoctorCommandExitCodesRedactionAndOffline(t *testing.T) {
 		t.Fatalf("doctor mutated empty dir: %v", entries)
 	}
 
-	// 5b. Corrupt existing config.yaml reports initialized=false and client_keys skipped due to invalid config (not uninitialized).
+	// 5b. Corrupt existing config.yaml with scalar secret:
+	//     - MUST NOT leak "myKey98765" even under --unredacted --verbose --json
+	//     - initialized=false, client_keys AND outbound_proxy report "config.yaml is invalid"
+	//     - corrupt client_keys.json is STILL detected even when config.yaml is corrupt!
 	corruptDir := t.TempDir()
 	corruptPaths := desktop.ResolveDir(corruptDir)
-	if err := os.WriteFile(corruptPaths.Config, []byte("- not-a-map\n"), 0o600); err != nil {
+	if err := os.WriteFile(corruptPaths.Config, []byte("host: 127.0.0.1\nport: 8317\napi-keys: 'myKey98765'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
 	errOut.Reset()
-	err = Execute(&out, &errOut, []string{"--lang", "en", "doctor", "--offline", "--json"}, WithPaths(corruptPaths))
+	err = Execute(&out, &errOut, []string{"--lang", "en", "--verbose", "doctor", "--offline", "--unredacted", "--json"}, WithPaths(corruptPaths))
 	if err == nil || ExitCode(err) != 1 || errOut.Len() != 0 {
 		t.Fatalf("doctor corrupt config expected exit 1: err=%v exit=%d stderr=%q", err, ExitCode(err), errOut.String())
+	}
+	if strings.Contains(out.String(), "myKey98765") {
+		t.Fatalf("doctor leaked YAML scalar secret:\n%s", out.String())
 	}
 	docDTO = DoctorDTO{}
 	if uErr := json.Unmarshal(out.Bytes(), &docDTO); uErr != nil {
@@ -609,24 +726,96 @@ func TestDoctorCommandExitCodesRedactionAndOffline(t *testing.T) {
 	if docDTO.Initialized {
 		t.Fatalf("corrupt config should report initialized=false: %+v", docDTO)
 	}
-	var keySkipSummary string
+	checksByID := map[string]DoctorCheckDTO{}
 	for _, c := range docDTO.Checks {
-		if c.ID == "client_keys" {
-			keySkipSummary = c.Summary
-		}
+		checksByID[c.ID] = c
 	}
-	if !strings.Contains(keySkipSummary, "config.yaml is invalid") {
-		t.Fatalf("corrupt config client_keys summary = %q, want invalid config skip reason", keySkipSummary)
+	if !strings.Contains(checksByID["client_keys"].Summary, "config.yaml is invalid") {
+		t.Fatalf("corrupt config client_keys = %+v", checksByID["client_keys"])
+	}
+	if checksByID["outbound_proxy"].Status != CheckSkipped {
+		t.Fatalf("corrupt config outbound_proxy should be skipped, got %+v", checksByID["outbound_proxy"])
 	}
 
-	// 5c. Forward-slash Windows home path with spaces redacts cleanly to ~.
+	// Corrupt client_keys.json fails client_keys check even on uninitialized dir.
+	if err := os.WriteFile(filepath.Join(corruptDir, "client_keys.json"), []byte("{bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	_ = Execute(&out, &errOut, []string{"--lang", "en", "doctor", "--offline", "--json"}, WithPaths(corruptPaths))
+	docDTO = DoctorDTO{}
+	_ = json.Unmarshal(out.Bytes(), &docDTO)
+	for _, c := range docDTO.Checks {
+		if c.ID == "client_keys" && c.Status != CheckFail {
+			t.Fatalf("corrupt client_keys.json should fail client_keys check even when config.yaml invalid: %+v", c)
+		}
+	}
+
+	// 5c. Duplicate client keys fail client_keys check in doctor.
+	dupPaths := setupIsolatedProfile(t, 8317, []string{"sk-dup-111111", "sk-dup-111111"}, nil)
+	out.Reset()
+	errOut.Reset()
+	err = Execute(&out, &errOut, []string{"--lang", "en", "doctor", "--offline", "--json"}, WithPaths(dupPaths))
+	if err == nil || ExitCode(err) != 1 {
+		t.Fatalf("doctor duplicate keys expected exit 1, got err=%v exit=%d", err, ExitCode(err))
+	}
+	docDTO = DoctorDTO{}
+	_ = json.Unmarshal(out.Bytes(), &docDTO)
+	if docDTO.Initialized {
+		t.Fatalf("doctor duplicate keys should report initialized=false")
+	}
+	for _, c := range docDTO.Checks {
+		if c.ID == "client_keys" && c.Status != CheckFail {
+			t.Fatalf("duplicate client keys should fail client_keys check: %+v", c)
+		}
+	}
+
+	// 5d. redactHomePath: forward-slash Windows home with spaces, other users' spaced homes, and Unicode İ/i (no panic!).
 	spacedHome := filepath.Join(t.TempDir(), "Alice Smith")
 	userHomeDir = func() (string, error) { return spacedHome, nil }
 	slashedTarget := filepath.ToSlash(spacedHome) + "/profile/config.yaml"
 	if got := redactHomePath(slashedTarget, true); strings.Contains(got, "Alice Smith") || !strings.HasPrefix(got, "~") {
 		t.Fatalf("redactHomePath(%q) = %q, expected ~ prefix without username", slashedTarget, got)
 	}
+	if got := redactHomePath("/home/Alice Smith/profile/config.yaml", true); got != "/home/<redacted>/profile/config.yaml" {
+		t.Fatalf("redactHomePath unix spaced home = %q", got)
+	}
+	if got := redactHomePath(`C:\Users\Alice Smith\profile\config.yaml`, true); got != `C:\Users\<redacted>\profile\config.yaml` {
+		t.Fatalf("redactHomePath win spaced home = %q", got)
+	}
+	if got := redactHomePath("open /home/bob: permission denied", true); got != "open /home/<redacted>: permission denied" {
+		t.Fatalf("redactHomePath free-text detail swallowed suffix: %q", got)
+	}
+	if got := redactHomePath("claude=/home/Alice Smith/bin/claude, codex=/home/Bob Jones/bin/codex", true); got != "claude=/home/<redacted>/bin/claude, codex=/home/<redacted>/bin/codex" {
+		t.Fatalf("redactHomePath comma-separated list swallowed delimiter: %q", got)
+	}
+	if got := redactHomePath("/home/Alice Smith", true); got != "/home/<redacted>" {
+		t.Fatalf("redactHomePath standalone spaced home = %q", got)
+	}
+	// Turkish dotted capital İ (2 bytes) vs lowercase i (1 byte) must never panic on Windows.
+	unicodeHome := filepath.Join(t.TempDir(), "İpek")
+	userHomeDir = func() (string, error) { return unicodeHome, nil }
+	_ = redactHomePath(filepath.Join(filepath.Dir(unicodeHome), "ipek", "file.txt"), true)
+	_ = redactHomePath("prefix "+unicodeHome+" suffix", true)
 	userHomeDir = func() (string, error) { return fakeHome, nil }
+
+	// 5e. evalCLIPathCheck warns when Installed && InPATH && ResolvedOnPATH == "" (plus NotExecutable & Shadowed).
+	for _, tc := range []struct {
+		name string
+		snap desktop.CLIInstallSnapshot
+		want DoctorCheckStatus
+	}{
+		{"ok resolved", desktop.CLIInstallSnapshot{AppName: "akproxy", CommandPath: "/bin/akproxy", Installed: true, InPATH: true, ResolvedOnPATH: "/bin/akproxy"}, CheckOK},
+		{"unresolvable on PATH", desktop.CLIInstallSnapshot{AppName: "akproxy", CommandPath: "/bin/akproxy", Installed: true, InPATH: true, ResolvedOnPATH: ""}, CheckWarn},
+		{"not executable", desktop.CLIInstallSnapshot{AppName: "akproxy", CommandPath: "/bin/akproxy", NotExecutable: true, InPATH: true}, CheckWarn},
+		{"shadowed", desktop.CLIInstallSnapshot{AppName: "akproxy", CommandPath: "/a/akproxy", Installed: true, Shadowed: true, InPATH: true, ResolvedOnPATH: "/b/akproxy"}, CheckWarn},
+	} {
+		got := evalCLIPathCheck(tc.snap, LangEN, false)
+		if got.Status != tc.want {
+			t.Fatalf("evalCLIPathCheck(%s) = %+v, want status %s", tc.name, got, tc.want)
+		}
+	}
 
 	// 6. Unable to check (resolveUserPaths fails) -> exit 2!
 	prevResolve := resolveUserPaths
@@ -649,9 +838,11 @@ func TestConnectAndSafeEnvCommand(t *testing.T) {
 	t.Setenv("AKPROXY_CLIENT_KEY", "")
 	t.Setenv("AKPROXY_PUBLIC_URL", "")
 
-	trickyKey := "sk-a'b\\c$HOME\"d;e\u2019f-9999"
-	paths := setupIsolatedProfile(t, 8317, []string{"sk-primary-11111111", trickyKey}, map[string]string{
-		trickyKey: "tricky",
+	trickyKey := "sk-a'b\\c$HOME\"d`cmd`;e\u2019f  space-9999"
+	secretLabelKey := "sk-label-secret-88888888"
+	paths := setupIsolatedProfile(t, 8317, []string{"sk-primary-11111111", trickyKey, secretLabelKey}, map[string]string{
+		trickyKey:      "tricky",
+		secretLabelKey: secretLabelKey, // label accidentally set to secret key!
 	})
 
 	// 1. connect default: masked key, Base URL /v1, Docs /docs, optional --curl, zero plaintext key!
@@ -671,8 +862,26 @@ func TestConnectAndSafeEnvCommand(t *testing.T) {
 		}
 	}
 
-	// 2. connect --reveal --json with AKPROXY_PUBLIC_URL and --client-key tricky.
+	// 1b. Secret-valued label MUST be redacted without --reveal!
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--client-key", "3", "connect", "--json"}, WithPaths(paths)); err != nil {
+		t.Fatalf("connect key 3 failed: %v", err)
+	}
+	if strings.Contains(out.String(), secretLabelKey) {
+		t.Fatalf("connect leaked secret key via label:\n%s", out.String())
+	}
+
+	// 2. connect --reveal --curl preserves consecutive spaces in key and honors AKPROXY_PUBLIC_URL.
 	t.Setenv("AKPROXY_PUBLIC_URL", "https://api.example.com/proxy/v1")
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--lang", "en", "--client-key", "tricky", "connect", "--reveal", "--curl"}, WithPaths(paths)); err != nil {
+		t.Fatalf("connect --reveal --curl human failed: %v (stderr=%q)", err, errOut.String())
+	}
+	if !strings.Contains(out.String(), "  space-9999") {
+		t.Fatalf("connect --reveal --curl collapsed consecutive spaces in key:\n%s", out.String())
+	}
 	out.Reset()
 	errOut.Reset()
 	if err := Execute(&out, &errOut, []string{"--client-key", "tricky", "connect", "--reveal", "--curl", "--json"}, WithPaths(paths)); err != nil {
@@ -696,6 +905,17 @@ func TestConnectAndSafeEnvCommand(t *testing.T) {
 		t.Fatalf("invalid AKPROXY_PUBLIC_URL = err:%v exit:%d stderr:%q", err, ExitCode(err), errOut.String())
 	}
 	t.Setenv("AKPROXY_PUBLIC_URL", "")
+
+	// 2b. Key containing control rune MUST be rejected by connect/env --reveal without leaking!
+	ctrlPaths := setupIsolatedProfile(t, 8317, []string{"sk-bad\x1b]52;c;evil\x07key"}, nil)
+	for _, cmd := range []string{"connect", "env"} {
+		out.Reset()
+		errOut.Reset()
+		err := Execute(&out, &errOut, []string{"--lang", "en", cmd, "--reveal"}, WithPaths(ctrlPaths))
+		if err == nil || ExitCode(err) != 1 || out.Len() != 0 || strings.ContainsAny(errOut.String(), "\x1b\x07") {
+			t.Fatalf("%s --reveal on control-char key = err:%v exit:%d out:%q stderr:%q", cmd, err, ExitCode(err), out.String(), errOut.String())
+		}
+	}
 
 	// 3. SAFE env WITHOUT --reveal: NEVER emits *_API_KEY or masked placeholder keys!
 	out.Reset()
@@ -732,7 +952,7 @@ func TestConnectAndSafeEnvCommand(t *testing.T) {
 		t.Fatalf("unexpected env --json DTO: %+v", envDTO)
 	}
 
-	// 5. Shell escaping across all 4 shells (sh, fish, pwsh, dotenv) with --reveal and --format!
+	// 5. Shell escaping across all 4 shells (sh, fish, pwsh, dotenv incl. backtick escaping) with --reveal and --format!
 	shellCases := []struct {
 		shell  string
 		format string
@@ -743,7 +963,7 @@ func TestConnectAndSafeEnvCommand(t *testing.T) {
 			format: "openai",
 			want: []string{
 				"export OPENAI_BASE_URL='http://127.0.0.1:8317/v1'",
-				`export OPENAI_API_KEY='sk-a'\''b\c$HOME"d;e’f-9999'`,
+				`export OPENAI_API_KEY='sk-a'\''b\c$HOME"d` + "`cmd`" + `;e’f  space-9999'`,
 			},
 		},
 		{
@@ -751,7 +971,7 @@ func TestConnectAndSafeEnvCommand(t *testing.T) {
 			format: "anthropic",
 			want: []string{
 				"set -gx ANTHROPIC_BASE_URL 'http://127.0.0.1:8317'",
-				`set -gx ANTHROPIC_API_KEY 'sk-a\'b\\c$HOME"d;e’f-9999'`,
+				`set -gx ANTHROPIC_API_KEY 'sk-a\'b\\c$HOME"d` + "`cmd`" + `;e’f  space-9999'`,
 			},
 		},
 		{
@@ -759,7 +979,7 @@ func TestConnectAndSafeEnvCommand(t *testing.T) {
 			format: "openai",
 			want: []string{
 				"$env:OPENAI_BASE_URL = 'http://127.0.0.1:8317/v1'",
-				"$env:OPENAI_API_KEY = 'sk-a''b\\c$HOME\"d;e\u2019\u2019f-9999'",
+				"$env:OPENAI_API_KEY = 'sk-a''b\\c$HOME\"d`cmd`;e\u2019\u2019f  space-9999'",
 			},
 		},
 		{
@@ -767,7 +987,7 @@ func TestConnectAndSafeEnvCommand(t *testing.T) {
 			format: "all",
 			want: []string{
 				"OPENAI_BASE_URL=http://127.0.0.1:8317/v1",
-				`OPENAI_API_KEY="sk-a'b\\c\$HOME\"d;e’f-9999"`,
+				`OPENAI_API_KEY="sk-a'b\\c\$HOME\"d\` + "`cmd\\`" + `;e’f  space-9999"`,
 				"ANTHROPIC_BASE_URL=http://127.0.0.1:8317",
 			},
 		},
@@ -788,7 +1008,7 @@ func TestConnectAndSafeEnvCommand(t *testing.T) {
 		}
 	}
 
-	// 6. Invalid --shell or --format -> exit 2.
+	// 6. Invalid --shell or --format -> exit 2; `--shell --json` MUST emit human error (NOT JSON!).
 	for _, bad := range [][]string{
 		{"env", "--shell", "cmd"},
 		{"env", "--format", "gemini"},
@@ -799,12 +1019,18 @@ func TestConnectAndSafeEnvCommand(t *testing.T) {
 			t.Fatalf("%v expected exit 2, got err=%v exit=%d", bad, err, ExitCode(err))
 		}
 	}
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--lang", "en", "env", "--shell", "--json"}, WithPaths(paths)); err == nil || ExitCode(err) != 2 || strings.HasPrefix(strings.TrimSpace(errOut.String()), "{") {
+		t.Fatalf("env --shell --json expected human exit-2 error, got err=%v exit=%d stderr=%q", err, ExitCode(err), errOut.String())
+	}
 }
 
 func TestHealthcheckCommandFastPathWaitAndAdmin(t *testing.T) {
 	t.Setenv("AKPROXY_LANG", "en")
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	t.Setenv("WAILS_SERVER_HOST", "")
 	for _, k := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "AKPROXY_CONFIG_DIR"} {
 		t.Setenv(k, "")
 	}
@@ -826,9 +1052,19 @@ func TestHealthcheckCommandFastPathWaitAndAdmin(t *testing.T) {
 	var healthyAfter atomic.Int32
 	healthyAfter.Store(1)
 	var redirectMode atomic.Bool
+	var stallBody atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if redirectMode.Load() {
 			http.Redirect(w, r, "http://example.invalid/redirected", http.StatusFound)
+			return
+		}
+		if stallBody.Load() {
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(http.StatusOK)
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			<-r.Context().Done()
 			return
 		}
 		n := hits.Add(1)
@@ -855,8 +1091,9 @@ func TestHealthcheckCommandFastPathWaitAndAdmin(t *testing.T) {
 		t.Fatalf("healthy human healthcheck should be silent: out=%q err=%q", out.String(), errOut.String())
 	}
 
-	// 2. Healthy via --admin + WAILS_SERVER_PORT + --json.
+	// 2. Healthy via --admin + WAILS_SERVER_PORT + WAILS_SERVER_HOST + --json.
 	t.Setenv("WAILS_SERVER_PORT", strconv.Itoa(port))
+	t.Setenv("WAILS_SERVER_HOST", "0.0.0.0")
 	out.Reset()
 	errOut.Reset()
 	if err := Execute(&out, &errOut, []string{"healthcheck", "--admin", "--json"}); err != nil {
@@ -869,6 +1106,14 @@ func TestHealthcheckCommandFastPathWaitAndAdmin(t *testing.T) {
 	if !hcDTO.Healthy || hcDTO.Target != "admin" || !strings.HasSuffix(hcDTO.URL, "/health") || hcDTO.StatusCode != 200 {
 		t.Fatalf("unexpected admin HealthcheckDTO: %+v", hcDTO)
 	}
+	// Invalid WAILS_SERVER_HOST fails with exit 2.
+	t.Setenv("WAILS_SERVER_HOST", "http://bad.example")
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"healthcheck", "--admin"}); err == nil || ExitCode(err) != 2 {
+		t.Fatalf("invalid WAILS_SERVER_HOST expected exit 2, got err=%v exit=%d", err, ExitCode(err))
+	}
+	t.Setenv("WAILS_SERVER_HOST", "")
 
 	// 3. --url host:port with --wait polling (503 -> 503 -> 200) succeeds on attempt 3!
 	hits.Store(0)
@@ -883,14 +1128,32 @@ func TestHealthcheckCommandFastPathWaitAndAdmin(t *testing.T) {
 		t.Fatalf("healthcheck --wait DTO = %+v err=%v", hcDTO, err)
 	}
 
-	// 4. --wait timeout expires on persistent 503 -> exit 1!
+	// 4a. Single-shot 503 deterministically reports HTTP 503 on stderr and exits 1.
 	hits.Store(0)
 	healthyAfter.Store(9999)
 	out.Reset()
 	errOut.Reset()
-	err := Execute(&out, &errOut, []string{"--lang", "en", "healthcheck", "--url", srv.URL, "--wait", "--timeout", "70ms"})
+	err := Execute(&out, &errOut, []string{"--lang", "en", "healthcheck", "--url", srv.URL})
 	if err == nil || ExitCode(err) != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), "503") || containsHan(errOut.String()) {
+		t.Fatalf("single-shot 503 = err:%v exit:%d out:%q stderr:%q", err, ExitCode(err), out.String(), errOut.String())
+	}
+
+	// 4b. --wait timeout expires on persistent 503 -> exit 1 with timeout message!
+	out.Reset()
+	errOut.Reset()
+	err = Execute(&out, &errOut, []string{"--lang", "en", "healthcheck", "--url", srv.URL, "--wait", "--timeout", "70ms"})
+	if err == nil || ExitCode(err) != 1 || out.Len() != 0 || !strings.Contains(errOut.String(), "timed out") || containsHan(errOut.String()) {
 		t.Fatalf("healthcheck --wait timeout = err:%v exit:%d out:%q stderr:%q", err, ExitCode(err), out.String(), errOut.String())
+	}
+
+	// 4c. Stalled response body after HTTP 200 header MUST time out and fail (exit 1)!
+	stallBody.Store(true)
+	out.Reset()
+	errOut.Reset()
+	err = Execute(&out, &errOut, []string{"healthcheck", "--url", srv.URL, "--timeout", "80ms", "--json"})
+	stallBody.Store(false)
+	if err == nil || ExitCode(err) != 1 {
+		t.Fatalf("stalled body expected exit 1, got err=%v exit=%d out=%q", err, ExitCode(err), out.String())
 	}
 
 	// 5. Redirect 302 MUST NOT be followed (CheckRedirect: ErrUseLastResponse) -> exit 1!
@@ -917,7 +1180,7 @@ func TestHealthcheckCommandFastPathWaitAndAdmin(t *testing.T) {
 		t.Fatalf("cancelled healthcheck --wait expected exit 130, got err=%v exit=%d", err, ExitCode(err))
 	}
 
-	// 7. Bad --url (incl. scheme-less userinfo, path, IPv6 zone, credentials without leaking) and bad --timeout -> exit 2!
+	// 7. Bad --url, command-scoped flag arity (--url --json -> human error, --filter --port -> fast-path!), and bad --timeout -> exit 2!
 	for _, badArgs := range [][]string{
 		{"healthcheck", "--url", "ftp://127.0.0.1:8317"},
 		{"healthcheck", "--url", "http://user:pwleak@127.0.0.1:8317"},
@@ -928,6 +1191,7 @@ func TestHealthcheckCommandFastPathWaitAndAdmin(t *testing.T) {
 		{"healthcheck", "--url", srv.URL, "--timeout", "0s"},
 		{"healthcheck", "--url", srv.URL, "--timeout=-1s"},
 		{"healthcheck", "--url", srv.URL, "--timeout", "nope"},
+		{"healthcheck", "--filter", "--port", "8317"},
 	} {
 		out.Reset()
 		errOut.Reset()
@@ -936,10 +1200,32 @@ func TestHealthcheckCommandFastPathWaitAndAdmin(t *testing.T) {
 			t.Fatalf("%v expected exit 2 no leak: err=%v exit=%d stderr=%q", badArgs, err, ExitCode(err), errOut.String())
 		}
 	}
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--lang", "en", "healthcheck", "--url", "--json"}); err == nil || ExitCode(err) != 2 || strings.HasPrefix(strings.TrimSpace(errOut.String()), "{") {
+		t.Fatalf("healthcheck --url --json expected human exit-2 error, got err=%v exit=%d stderr=%q", err, ExitCode(err), errOut.String())
+	}
 }
 
 func TestSettingValidateCommandAndAliases(t *testing.T) {
 	t.Setenv("AKPROXY_LANG", "en")
+
+	// 0. Bare `setting` prints help (exit 0); unknown subcommand `setting bogus` / `config validte` fails exit 2 with suggestion!
+	var helpOut, helpErr bytes.Buffer
+	if err := Execute(&helpOut, &helpErr, []string{"--lang", "en", "setting"}); err != nil || helpErr.Len() != 0 || !strings.Contains(helpOut.String(), "validate") {
+		t.Fatalf("bare setting failed: err=%v out=%q err=%q", err, helpOut.String(), helpErr.String())
+	}
+	for _, badSub := range [][]string{
+		{"--lang", "en", "setting", "bogus"},
+		{"--lang", "en", "config", "validte"},
+	} {
+		helpOut.Reset()
+		helpErr.Reset()
+		err := Execute(&helpOut, &helpErr, badSub)
+		if err == nil || ExitCode(err) != 2 || helpOut.Len() != 0 || !strings.Contains(helpErr.String(), string(ErrCodeCLIUsage)) {
+			t.Fatalf("%v expected exit 2 no stdout: err=%v exit=%d out=%q stderr=%q", badSub, err, ExitCode(err), helpOut.String(), helpErr.String())
+		}
+	}
 
 	// 1. Valid profile + legacy v1 sources.json -> exit 0, zero writes, aliases work!
 	paths := setupIsolatedProfile(t, 8317, []string{"sk-validate-111111"}, nil)
@@ -990,23 +1276,27 @@ func TestSettingValidateCommandAndAliases(t *testing.T) {
 		t.Fatalf("setting validate mutated uninit dir: %v", entries)
 	}
 
-	// 3. Corrupt / semantically invalid files -> exit 1 with exact error code.
+	// 3. Corrupt / semantically invalid files -> exit 1 with exact error code & zero YAML secret leak!
 	corruptCases := []struct {
-		name     string
-		file     string
-		content  string
-		wantCode string
+		name         string
+		file         string
+		content      string
+		wantCode     string
+		wantUninit   bool
+		forbidSubstr string
 	}{
-		{"corrupt app.json", "app.json", `{broken`, string(desktop.ErrCodeConfigRead)},
-		{"corrupt client_keys.json", "client_keys.json", `{"bad":1}`, string(desktop.ErrCodeConfigRead)},
-		{"corrupt cli.json", "cli.json", `[1,2,3]`, string(desktop.ErrCodeConfigRead)},
-		{"corrupt sources.json", "sources.json", `{"version":99,"sources":[]}`, string(desktop.ErrCodeConfigRead)},
-		{"corrupt config.yaml multi-doc", "config.yaml", "host: 127.0.0.1\nport: 8317\napi-keys: [sk-1]\n---\n: bad\n", string(desktop.ErrCodeConfigRead)},
-		{"invalid config.yaml 0 keys", "config.yaml", "host: 127.0.0.1\nport: 8317\napi-keys: []\n", string(desktop.ErrCodeNoClientKeys)},
-		{"missing auth-dir", "config.yaml", "host: 127.0.0.1\nport: 8317\napi-keys:\n  - \"sk-ok-111111\"\n", string(desktop.ErrCodeInvalidAuthDir)},
-		{"duplicate client keys", "config.yaml", "host: 127.0.0.1\nport: 8317\napi-keys:\n  - \"sk-dup\"\n  - \"sk-dup\"\n", string(desktop.ErrCodeDuplicateClientKey)},
-		{"invalid listen host", "config.yaml", "host: \"http://127.0.0.1\"\nport: 8317\napi-keys:\n  - \"sk-ok-111111\"\n", string(desktop.ErrCodeInvalidListenHost)},
-		{"overlong $2 secret-key", "config.yaml", "host: 127.0.0.1\nport: 8317\nremote-management:\n  secret-key: \"$2a$10$" + strings.Repeat("x", 70) + "\"\napi-keys:\n  - \"sk-ok-111111\"\n", string(desktop.ErrCodeConfigRead)},
+		{"corrupt app.json", "app.json", `{broken`, string(desktop.ErrCodeConfigRead), false, ""},
+		{"invalid app.json interval", "app.json", `{"checkIntervalHours":0}`, string(desktop.ErrCodeInvalidCheckInterval), false, ""},
+		{"corrupt client_keys.json", "client_keys.json", `{"bad":1}`, string(desktop.ErrCodeConfigRead), false, ""},
+		{"corrupt cli.json", "cli.json", `[1,2,3]`, string(desktop.ErrCodeConfigRead), false, ""},
+		{"corrupt sources.json", "sources.json", `{"version":99,"sources":[]}`, string(desktop.ErrCodeConfigRead), false, ""},
+		{"corrupt config.yaml multi-doc", "config.yaml", "host: 127.0.0.1\nport: 8317\napi-keys: [sk-1]\n---\n: bad\n", string(desktop.ErrCodeConfigRead), true, ""},
+		{"scalar secret api-keys", "config.yaml", "host: 127.0.0.1\nport: 8317\napi-keys: 'myKey98765'\n", string(desktop.ErrCodeConfigRead), true, "myKey98765"},
+		{"invalid config.yaml 0 keys", "config.yaml", "host: 127.0.0.1\nport: 8317\napi-keys: []\n", string(desktop.ErrCodeNoClientKeys), true, ""},
+		{"missing auth-dir", "config.yaml", "host: 127.0.0.1\nport: 8317\napi-keys:\n  - \"sk-ok-111111\"\n", string(desktop.ErrCodeInvalidAuthDir), true, ""},
+		{"duplicate client keys", "config.yaml", "host: 127.0.0.1\nport: 8317\napi-keys:\n  - \"sk-dup\"\n  - \"sk-dup\"\n", string(desktop.ErrCodeDuplicateClientKey), true, ""},
+		{"invalid listen host", "config.yaml", "host: \"http://127.0.0.1\"\nport: 8317\napi-keys:\n  - \"sk-ok-111111\"\n", string(desktop.ErrCodeInvalidListenHost), true, ""},
+		{"overlong $2 secret-key", "config.yaml", "host: 127.0.0.1\nport: 8317\nremote-management:\n  secret-key: \"$2a$10$" + strings.Repeat("x", 70) + "\"\napi-keys:\n  - \"sk-ok-111111\"\n", string(desktop.ErrCodeConfigRead), true, ""},
 	}
 	for _, tc := range corruptCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1015,13 +1305,19 @@ func TestSettingValidateCommandAndAliases(t *testing.T) {
 				t.Fatal(err)
 			}
 			var o, e bytes.Buffer
-			runErr := Execute(&o, &e, []string{"--lang", "en", "setting", "validate", "--json"}, WithPaths(p))
+			runErr := Execute(&o, &e, []string{"--lang", "en", "--verbose", "setting", "validate", "--json"}, WithPaths(p))
 			if runErr == nil || ExitCode(runErr) != 1 || e.Len() != 0 {
 				t.Fatalf("%s expected exit 1 & empty stderr: err=%v exit=%d stderr=%q", tc.name, runErr, ExitCode(runErr), e.String())
+			}
+			if tc.forbidSubstr != "" && strings.Contains(o.String(), tc.forbidSubstr) {
+				t.Fatalf("%s leaked forbidden substring %q:\n%s", tc.name, tc.forbidSubstr, o.String())
 			}
 			var dto SettingsValidateDTO
 			if uErr := json.Unmarshal(o.Bytes(), &dto); uErr != nil || dto.Valid {
 				t.Fatalf("%s DTO = %+v err=%v", tc.name, dto, uErr)
+			}
+			if tc.wantUninit && dto.Initialized {
+				t.Fatalf("%s expected initialized=false, got true", tc.name)
 			}
 			foundFail := false
 			for _, f := range dto.Files {
@@ -1186,5 +1482,28 @@ func TestClientOriginURLIPv6AndMalformedHost(t *testing.T) {
 		} else if app := desktop.ClassifyError(err); app.Code != desktop.ErrCodeInvalidListenHost {
 			t.Fatalf("clientOriginURL(%q) code = %s, want %s", badHost, app.Code, desktop.ErrCodeInvalidListenHost)
 		}
+	}
+}
+
+func TestJSONC1EscapingAndInterruptPrecedenceOverSilentExit(t *testing.T) {
+	// 1. writeJSONOut escapes U+0080..U+009F C1 control characters as \u00xx.
+	var buf bytes.Buffer
+	if err := writeJSONOut(&buf, map[string]string{"v": "ok\u009b31m\u009d52;c;evil\u009c"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(buf.String(), "\u009b\u009d\u009c") ||
+		!strings.Contains(buf.String(), `\u009b`) || !strings.Contains(buf.String(), `\u009d`) || !strings.Contains(buf.String(), `\u009c`) {
+		t.Fatalf("writeJSONOut did not escape C1 controls:\n%s", buf.String())
+	}
+
+	// 2. interruptedError(silentExitError{1}) exits 130 and renders CLI_INTERRUPTED (NOT silent exit 1!).
+	wrapped := interruptedError(silentExitError{code: 1})
+	if code := ExitCode(wrapped); code != 130 {
+		t.Fatalf("ExitCode(interruptedError(silentExitError)) = %d, want 130", code)
+	}
+	var errOut bytes.Buffer
+	renderError(&errOut, wrapped, LangEN, true, false)
+	if !strings.Contains(errOut.String(), string(ErrCodeCLIInterrupted)) {
+		t.Fatalf("renderError(interruptedError(silentExitError)) = %q, want CLI_INTERRUPTED", errOut.String())
 	}
 }

@@ -51,11 +51,11 @@ func runDoctor(reqCtx context.Context, ctx *cliContext, opts DoctorOptions) erro
 	}
 	if ctx.flags.jsonOut {
 		if err := writeJSONOut(ctx.stdout, dto); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	} else {
 		if err := renderDoctorHuman(ctx.stdout, dto, opts.Lang, ctx.flags.verbose); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	}
 	if dto.Summary.Fail > 0 {
@@ -138,7 +138,7 @@ func runLocalDoctor(reqCtx context.Context, ctx *cliContext, opts DoctorOptions)
 	if cfg != nil {
 		rawProxyURL = cfg.ProxyURL
 	}
-	dto.Checks = append(dto.Checks, doctorOutboundProxyCheck(rawProxyURL, lang))
+	dto.Checks = append(dto.Checks, doctorOutboundProxyCheck(cfgFileExists, cfg != nil, rawProxyURL, lang))
 
 	// 8. Live proxy reachability & /v1/models auth check
 	liveCheck, liveErr := doctorLiveProxyCheck(reqCtx, ctx, paths, initialized, configOK && len(keyEntries) > 0, opts.Offline, lang)
@@ -221,7 +221,7 @@ func doctorConfigCheck(paths desktop.Paths, lang Lang, redact bool) (DoctorCheck
 			Status:  CheckFail,
 			Summary: fileRes.Message,
 			Detail:  fileRes.Detail,
-		}, cfg, true, true, false
+		}, cfg, false, true, false
 	}
 
 	svc := desktop.ReadService(cfg)
@@ -242,6 +242,17 @@ func doctorConfigCheck(paths desktop.Paths, lang Lang, redact bool) (DoctorCheck
 
 func doctorClientKeysCheck(paths desktop.Paths, cfgFileExists, cfgParsed bool, entries []clientKeyEntry, lang Lang) DoctorCheckDTO {
 	name := tr(lang, "客户端密钥", "Client Keys")
+	metaPresent, _, metaErr := desktop.ValidateClientKeysFile(paths.Root)
+	if metaErr != nil {
+		appErr := desktop.ClassifyError(metaErr)
+		return DoctorCheckDTO{
+			ID:      "client_keys",
+			Name:    name,
+			Status:  CheckFail,
+			Summary: tr(lang, "client_keys.json 损坏或格式无效", "client_keys.json is corrupt or invalid"),
+			Detail:  sanitizeErrorDetail(appErr.Detail, ""),
+		}
+	}
 	if !cfgFileExists {
 		return DoctorCheckDTO{
 			ID:      "client_keys",
@@ -267,16 +278,19 @@ func doctorClientKeysCheck(paths desktop.Paths, cfgFileExists, cfgParsed bool, e
 			Hint:    formatErrorHint(desktop.NewAppError(desktop.ErrCodeNoClientKeys, "", desktop.FixOpenSettingsKeys, nil), OutcomeUnchanged, lang),
 		}
 	}
-	metaPresent, _, metaErr := desktop.ValidateClientKeysFile(paths.Root)
-	if metaErr != nil {
-		appErr := desktop.ClassifyError(metaErr)
-		return DoctorCheckDTO{
-			ID:      "client_keys",
-			Name:    name,
-			Status:  CheckFail,
-			Summary: tr(lang, "client_keys.json 损坏或格式无效", "client_keys.json is corrupt or invalid"),
-			Detail:  sanitizeErrorDetail(appErr.Detail, ""),
+	seen := make(map[string]struct{}, len(entries))
+	for _, e := range entries {
+		if _, dup := seen[e.Hash]; dup {
+			dupErr := desktop.NewAppError(desktop.ErrCodeDuplicateClientKey, "", desktop.FixOpenSettingsKeys, nil)
+			return DoctorCheckDTO{
+				ID:      "client_keys",
+				Name:    name,
+				Status:  CheckFail,
+				Summary: formatErrorMessage(dupErr, lang),
+				Hint:    formatErrorHint(dupErr, OutcomeUnchanged, lang),
+			}
 		}
+		seen[e.Hash] = struct{}{}
 	}
 	masks := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -407,8 +421,16 @@ func doctorCLIJSONCheck(root string, lang Lang) DoctorCheckDTO {
 	}
 }
 
-func doctorOutboundProxyCheck(rawProxyURL string, lang Lang) DoctorCheckDTO {
+func doctorOutboundProxyCheck(cfgFileExists, cfgParsed bool, rawProxyURL string, lang Lang) DoctorCheckDTO {
 	name := tr(lang, "出站代理", "Outbound Proxy")
+	if cfgFileExists && !cfgParsed {
+		return DoctorCheckDTO{
+			ID:      "outbound_proxy",
+			Name:    name,
+			Status:  CheckSkipped,
+			Summary: tr(lang, "主配置无效，已跳过", "Skipped (config.yaml is invalid)"),
+		}
+	}
 	snap := desktop.InspectOutboundProxy(rawProxyURL, true)
 	if !snap.Valid {
 		return DoctorCheckDTO{
@@ -567,9 +589,12 @@ func doctorLiveProxyCheck(reqCtx context.Context, ctx *cliContext, paths desktop
 }
 
 func doctorCLIPathCheck(lang Lang, redact bool) DoctorCheckDTO {
-	name := tr(lang, "CLI PATH 安装", "CLI PATH Install")
 	home, _ := userHomeDir()
-	snap := desktop.InspectCLIInstall(home)
+	return evalCLIPathCheck(desktop.InspectCLIInstall(home), lang, redact)
+}
+
+func evalCLIPathCheck(snap desktop.CLIInstallSnapshot, lang Lang, redact bool) DoctorCheckDTO {
+	name := tr(lang, "CLI PATH 安装", "CLI PATH Install")
 	appName := termsafe.Line(snap.AppName)
 
 	if snap.BrokenSymlink {
@@ -581,12 +606,39 @@ func doctorCLIPathCheck(lang Lang, redact bool) DoctorCheckDTO {
 			Hint:    tr(lang, fmt.Sprintf("请重新打开 %s 以修复终端命令安装", appName), fmt.Sprintf("Reopen %s to repair the CLI installation", appName)),
 		}
 	}
-	if snap.Installed && snap.InPATH {
+	if snap.NotExecutable {
+		return DoctorCheckDTO{
+			ID:      "cli_path",
+			Name:    name,
+			Status:  CheckWarn,
+			Summary: tr(lang, fmt.Sprintf("已找到命令文件但缺少执行权限: %s", redactHomePath(snap.CommandPath, redact)), fmt.Sprintf("CLI file lacks execute permission: %s", redactHomePath(snap.CommandPath, redact))),
+			Hint:    tr(lang, fmt.Sprintf("请检查权限或重新打开 %s 桌面应用修复安装", appName), fmt.Sprintf("Check file permissions or reopen the %s desktop app to repair installation", appName)),
+		}
+	}
+	if snap.Shadowed {
+		return DoctorCheckDTO{
+			ID:      "cli_path",
+			Name:    name,
+			Status:  CheckWarn,
+			Summary: tr(lang, fmt.Sprintf("已安装 (%s)，但 PATH 优先命中了另一可执行文件 (%s)", redactHomePath(snap.CommandPath, redact), redactHomePath(snap.ResolvedOnPATH, redact)), fmt.Sprintf("Installed at %s, but shadowed earlier in PATH by %s", redactHomePath(snap.CommandPath, redact), redactHomePath(snap.ResolvedOnPATH, redact))),
+			Hint:    tr(lang, "请调整 PATH 顺序使 ~/.local/bin 靠前，或移除冲突命令", "Adjust PATH order so ~/.local/bin comes first, or remove the conflicting binary"),
+		}
+	}
+	if snap.Installed && snap.InPATH && snap.ResolvedOnPATH != "" {
 		return DoctorCheckDTO{
 			ID:      "cli_path",
 			Name:    name,
 			Status:  CheckOK,
 			Summary: tr(lang, fmt.Sprintf("已安装并位于 PATH (%s)", redactHomePath(snap.CommandPath, redact)), fmt.Sprintf("Installed and on PATH (%s)", redactHomePath(snap.CommandPath, redact))),
+		}
+	}
+	if snap.Installed && snap.InPATH && snap.ResolvedOnPATH == "" {
+		return DoctorCheckDTO{
+			ID:      "cli_path",
+			Name:    name,
+			Status:  CheckWarn,
+			Summary: tr(lang, fmt.Sprintf("命令已安装 (%s) 且目录位于 PATH，但无法解析可执行命令 %s", redactHomePath(snap.CommandPath, redact), appName), fmt.Sprintf("Installed at %s and directory is in PATH, but %s could not be resolved on PATH", redactHomePath(snap.CommandPath, redact), appName)),
+			Hint:    tr(lang, "请检查文件权限或 PATHEXT 设置", "Check executable permissions or PATHEXT settings"),
 		}
 	}
 	if snap.Installed && !snap.InPATH {

@@ -53,12 +53,12 @@ func runConnect(reqCtx context.Context, ctx *cliContext, opts ConnectOptions) er
 		return err
 	}
 	if ctx.flags.jsonOut {
-		return writeJSONOut(ctx.stdout, dto)
+		return wrapWithOutcome(writeJSONOut(ctx.stdout, dto), OutcomeUnchanged)
 	}
 	lang := ctx.lang(false, "", false, "")
 	keyDisplay := termsafe.Line(dto.Key.KeyMask)
 	if dto.Revealed {
-		keyDisplay = termsafe.Line(dto.Key.APIKey)
+		keyDisplay = termsafe.Text(dto.Key.APIKey)
 	}
 	keyMeta := fmt.Sprintf("index %d, id %s", dto.Key.Index, termsafe.Line(dto.Key.ID))
 	if dto.Key.Label != "" {
@@ -73,12 +73,12 @@ func runConnect(reqCtx context.Context, ctx *cliContext, opts ConnectOptions) er
 	}
 	for _, r := range rows {
 		if _, err := fmt.Fprintf(ctx.stdout, "%s  %s\n", padDisplayWidth(r[0]+":", 20), r[1]); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	}
 	if dto.Curl != "" {
-		if _, err := fmt.Fprintf(ctx.stdout, "\n%s\n%s\n", tr(lang, "示例 curl:", "Sample curl:"), termsafe.Line(dto.Curl)); err != nil {
-			return err
+		if _, err := fmt.Fprintf(ctx.stdout, "\n%s\n%s\n", tr(lang, "示例 curl:", "Sample curl:"), termsafe.Text(dto.Curl)); err != nil {
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	}
 	if !dto.Revealed {
@@ -86,7 +86,7 @@ func runConnect(reqCtx context.Context, ctx *cliContext, opts ConnectOptions) er
 			fmt.Sprintf("提示：传入 --reveal 可显示完整客户端密钥（例如 %s connect --reveal）。", termsafe.Line(desktop.AppName())),
 			fmt.Sprintf("Note: pass --reveal to show the plaintext client key (e.g. %s connect --reveal).", termsafe.Line(desktop.AppName())),
 		)); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	}
 	return nil
@@ -154,7 +154,7 @@ func runEnv(reqCtx context.Context, ctx *cliContext, reveal bool, rawShell, rawF
 		for _, p := range pairs {
 			vars[p.key] = p.val
 		}
-		return writeJSONOut(ctx.stdout, EnvDTO{
+		return wrapWithOutcome(writeJSONOut(ctx.stdout, EnvDTO{
 			SchemaVersion:  cliSchemaVersion,
 			Shell:          shell,
 			Format:         format,
@@ -163,12 +163,12 @@ func runEnv(reqCtx context.Context, ctx *cliContext, reveal bool, rawShell, rawF
 			Vars:           vars,
 			OmittedSecrets: omitted,
 			Hint:           hint,
-		})
+		}), OutcomeUnchanged)
 	}
 
 	for _, p := range pairs {
 		if _, err := fmt.Fprintln(ctx.stdout, formatEnvLine(shell, p.key, p.val)); err != nil {
-			return err
+			return wrapWithOutcome(err, OutcomeUnchanged)
 		}
 	}
 	if hint != "" {
@@ -219,6 +219,7 @@ func quoteDotenv(val string) string {
 		`\`, `\\`,
 		`"`, `\"`,
 		`$`, `\$`,
+		"`", "\\`",
 		"\n", `\n`,
 		"\r", `\r`,
 	)

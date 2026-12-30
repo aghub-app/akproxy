@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
@@ -45,42 +46,56 @@ func baseClearEnv(extra ...string) []string {
 	return out
 }
 
-// BuildLaunch assembles the process for one CLI with the full live model catalog.
-// baseURL is the proxy origin, without a path.
-func BuildLaunch(name, baseURL, apiKey, model string, models, extra []string) (Launch, error) {
+type launchPaths struct {
+	claudeSettingsPath string
+	codexCatalogPath   string
+	piDir              string
+	piSessionDir       string
+}
+
+type launchPlan struct {
+	Argv             []string
+	Env              map[string]string
+	Clear            []string
+	ClaudeSettings   map[string]any
+	CodexCatalog     map[string]any
+	PiModels         map[string]any
+	PiDefaultModel   string
+	ResolvedModel    string
+	NormalizedModels []string
+}
+
+// buildLaunchPlan is the single pure source of truth shared by BuildLaunch and
+// previewLaunch so argv, env, cleared vars, and injected docs never drift.
+func buildLaunchPlan(name, baseURL, apiKey, model string, models, extra []string, lp launchPaths) (launchPlan, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	apiKey = strings.TrimSpace(apiKey)
 	model = strings.TrimSpace(model)
 	catalog := normalizeModels(models, model)
 	if baseURL == "" || apiKey == "" || len(catalog) == 0 {
-		return Launch{}, usageError("incomplete_launch", nil, nil)
+		return launchPlan{}, usageError("incomplete_launch", nil, nil)
 	}
 	if model == "" || !slices.Contains(catalog, model) {
 		model = defaultModelFor(name, model, catalog)
 	}
 	extra = append([]string(nil), extra...)
+
 	switch name {
 	case "claude":
 		env := claudeEnv(baseURL, apiKey, model, catalog)
-		dir, settingsPath, err := writeClaudeSettings(catalog, env)
-		if err != nil {
-			return Launch{}, err
-		}
-		argv := []string{"claude", "--settings", settingsPath}
+		argv := []string{"claude", "--settings", lp.claudeSettingsPath}
 		if !hasModelFlag(extra, "--model") {
 			argv = append(argv, "--model", model)
 		}
-		return Launch{
-			Argv:  append(argv, extra...),
-			Env:   env,
-			Clear: baseClearEnv("ANTHROPIC_API_KEY"),
-			Dir:   dir,
+		return launchPlan{
+			Argv:             append(argv, extra...),
+			Env:              env,
+			Clear:            baseClearEnv("ANTHROPIC_API_KEY"),
+			ClaudeSettings:   buildClaudeSettingsDoc(catalog, env),
+			ResolvedModel:    model,
+			NormalizedModels: catalog,
 		}, nil
 	case "codex":
-		dir, catalogPath, err := writeCodexCatalog(catalog)
-		if err != nil {
-			return Launch{}, err
-		}
 		argv := []string{
 			"codex",
 			"-c", "model_provider=akproxy",
@@ -88,48 +103,117 @@ func BuildLaunch(name, baseURL, apiKey, model string, models, extra []string) (L
 			"-c", configValue("model_providers.akproxy.base_url", baseURL+"/v1"),
 			"-c", configValue("model_providers.akproxy.env_key", CodexKeyEnv),
 			"-c", configValue("model_providers.akproxy.wire_api", "responses"),
-			"-c", quotedConfigValue("model_catalog_json", catalogPath),
+			"-c", quotedConfigValue("model_catalog_json", lp.codexCatalogPath),
 		}
 		if !hasModelFlag(extra, "-m", "--model") {
 			argv = append(argv, "-c", configValue("model", model))
 		}
-		return Launch{
-			Argv:  append(argv, extra...),
-			Env:   map[string]string{CodexKeyEnv: apiKey},
-			Clear: baseClearEnv(),
-			Dir:   dir,
+		return launchPlan{
+			Argv:             append(argv, extra...),
+			Env:              map[string]string{CodexKeyEnv: apiKey},
+			Clear:            baseClearEnv(),
+			CodexCatalog:     buildCodexCatalogDoc(catalog),
+			ResolvedModel:    model,
+			NormalizedModels: catalog,
 		}, nil
 	case "opencode":
 		content, err := openCodeConfig(baseURL+"/v1", apiKey, model, catalog)
 		if err != nil {
-			return Launch{}, err
+			return launchPlan{}, err
 		}
-		return Launch{
-			Argv:  append([]string{"opencode"}, extra...),
-			Env:   map[string]string{"OPENCODE_CONFIG_CONTENT": content},
-			Clear: baseClearEnv(),
+		return launchPlan{
+			Argv:             append([]string{"opencode"}, extra...),
+			Env:              map[string]string{"OPENCODE_CONFIG_CONTENT": content},
+			Clear:            baseClearEnv(),
+			ResolvedModel:    model,
+			NormalizedModels: catalog,
 		}, nil
 	case "pi":
-		dir, sessionDir, err := writePiConfig(baseURL+"/v1", model, catalog)
-		if err != nil {
-			return Launch{}, err
-		}
 		argv := []string{"pi"}
-		if sessionDir != "" && !hasPiSessionFlag(extra) && !isPiSubcommand(extra) {
-			argv = append(argv, "--session-dir", sessionDir)
+		if lp.piSessionDir != "" && !hasPiSessionFlag(extra) && !isPiSubcommand(extra) {
+			argv = append(argv, "--session-dir", lp.piSessionDir)
 		}
-		return Launch{
+		return launchPlan{
 			Argv: append(argv, extra...),
 			Env: map[string]string{
 				CodexKeyEnv:           apiKey,
-				"PI_CODING_AGENT_DIR": dir,
+				"PI_CODING_AGENT_DIR": lp.piDir,
 			},
-			Clear: baseClearEnv(),
-			Dir:   dir,
+			Clear:            baseClearEnv(),
+			PiModels:         buildPiModelsDoc(baseURL+"/v1", catalog),
+			PiDefaultModel:   model,
+			ResolvedModel:    model,
+			NormalizedModels: catalog,
 		}, nil
 	default:
-		return Launch{}, usageError("unknown_command", map[string]string{"command": name}, nil)
+		return launchPlan{}, usageError("unknown_command", map[string]string{"command": name}, nil)
 	}
+}
+
+// BuildLaunch assembles the process for one CLI with the full live model catalog.
+// baseURL is the proxy origin, without a path.
+func BuildLaunch(name, baseURL, apiKey, model string, models, extra []string) (Launch, error) {
+	// Validate inputs via dry plan before creating any temp directories.
+	if _, err := buildLaunchPlan(name, baseURL, apiKey, model, models, extra, launchPaths{
+		claudeSettingsPath: "settings.json",
+		codexCatalogPath:   "catalog.json",
+		piDir:              "pi",
+	}); err != nil {
+		return Launch{}, err
+	}
+
+	var lp launchPaths
+	var dir string
+	switch name {
+	case "claude":
+		plan, err := buildLaunchPlan(name, baseURL, apiKey, model, models, extra, launchPaths{claudeSettingsPath: "settings.json"})
+		if err != nil {
+			return Launch{}, err
+		}
+		var settingsPath string
+		dir, settingsPath, err = writeClaudeSettingsDoc(plan.ClaudeSettings)
+		if err != nil {
+			return Launch{}, err
+		}
+		lp.claudeSettingsPath = settingsPath
+	case "codex":
+		plan, err := buildLaunchPlan(name, baseURL, apiKey, model, models, extra, launchPaths{codexCatalogPath: "catalog.json"})
+		if err != nil {
+			return Launch{}, err
+		}
+		var catalogPath string
+		dir, catalogPath, err = writeCodexCatalogDoc(plan.CodexCatalog)
+		if err != nil {
+			return Launch{}, err
+		}
+		lp.codexCatalogPath = catalogPath
+	case "pi":
+		plan, err := buildLaunchPlan(name, baseURL, apiKey, model, models, extra, launchPaths{piDir: "pi"})
+		if err != nil {
+			return Launch{}, err
+		}
+		var sessionDir string
+		dir, sessionDir, err = writePiConfigDocs(plan.PiModels, plan.PiDefaultModel)
+		if err != nil {
+			return Launch{}, err
+		}
+		lp.piDir = dir
+		lp.piSessionDir = sessionDir
+	}
+
+	finalPlan, err := buildLaunchPlan(name, baseURL, apiKey, model, models, extra, lp)
+	if err != nil {
+		if dir != "" {
+			_ = os.RemoveAll(dir)
+		}
+		return Launch{}, err
+	}
+	return Launch{
+		Argv:  finalPlan.Argv,
+		Env:   finalPlan.Env,
+		Clear: finalPlan.Clear,
+		Dir:   dir,
+	}, nil
 }
 
 func normalizeModels(models []string, fallback string) []string {
@@ -237,12 +321,11 @@ func buildClaudeSettingsDoc(models []string, env map[string]string) map[string]a
 	}
 }
 
-func writeClaudeSettings(models []string, env map[string]string) (string, string, error) {
+func writeClaudeSettingsDoc(settings map[string]any) (string, string, error) {
 	dir, err := os.MkdirTemp("", "akproxy-claude-")
 	if err != nil {
 		return "", "", launchConfigWriteError("claude", err)
 	}
-	settings := buildClaudeSettingsDoc(models, env)
 	path := filepath.Join(dir, "settings.json")
 	if err := writeJSON(path, settings, "claude"); err != nil {
 		os.RemoveAll(dir)
@@ -287,13 +370,13 @@ func buildCodexCatalogDoc(models []string) map[string]any {
 	return map[string]any{"models": entries}
 }
 
-func writeCodexCatalog(models []string) (string, string, error) {
+func writeCodexCatalogDoc(doc map[string]any) (string, string, error) {
 	dir, err := os.MkdirTemp("", "akproxy-codex-")
 	if err != nil {
 		return "", "", launchConfigWriteError("codex", err)
 	}
 	path := filepath.Join(dir, "catalog.json")
-	if err := writeJSON(path, buildCodexCatalogDoc(models), "codex"); err != nil {
+	if err := writeJSON(path, doc, "codex"); err != nil {
 		os.RemoveAll(dir)
 		return "", "", err
 	}
@@ -394,7 +477,30 @@ func readPiSettingsReadOnly(userDir string) map[string]any {
 	return settings
 }
 
-func writePiConfig(baseURL, model string, models []string) (string, string, error) {
+// buildPiPreviewSettings constructs a secret-safe preview of Pi's settings.json
+// without copying arbitrary third-party extension credentials from ~/.pi/agent/settings.json.
+func buildPiPreviewSettings(userDir, defaultModel string) map[string]any {
+	out := map[string]any{
+		"defaultProvider": "akproxy",
+		"defaultModel":    defaultModel,
+	}
+	existing := readPiSettingsReadOnly(userDir)
+	for k, v := range existing {
+		if k == "defaultProvider" || k == "defaultModel" {
+			continue
+		}
+		if k == "theme" {
+			if themeStr, ok := v.(string); ok {
+				out[k] = themeStr
+				continue
+			}
+		}
+		out[k] = "<inherited>"
+	}
+	return out
+}
+
+func writePiConfigDocs(doc map[string]any, model string) (string, string, error) {
 	dir, err := os.MkdirTemp("", "akproxy-pi-")
 	if err != nil {
 		return "", "", launchConfigWriteError("pi", err)
@@ -407,7 +513,6 @@ func writePiConfig(baseURL, model string, models []string) (string, string, erro
 	settings["defaultProvider"] = "akproxy"
 	settings["defaultModel"] = model
 
-	doc := buildPiModelsDoc(baseURL, models)
 	if err := writeJSON(filepath.Join(dir, "models.json"), doc, "pi"); err != nil {
 		os.RemoveAll(dir)
 		return "", "", err
@@ -427,109 +532,69 @@ type launchPreview struct {
 }
 
 // previewLaunch builds a zero-write, zero-temp-dir dry-run preview of launching
-// a coding agent using the exact same payload builders as BuildLaunch.
+// a coding agent using the exact same buildLaunchPlan helper as BuildLaunch.
+// baseModel is the resolved default model from (saved, models); extra holds
+// explicit user launch args (such as ["--model", override]).
 // displayKey MUST already be masked unless the caller explicitly requested --reveal.
-func previewLaunch(name, baseURL, displayKey, model string, models []string) (launchPreview, error) {
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	displayKey = strings.TrimSpace(displayKey)
-	model = strings.TrimSpace(model)
-	catalog := normalizeModels(models, model)
-	if baseURL == "" || displayKey == "" || len(catalog) == 0 {
-		return launchPreview{}, usageError("incomplete_launch", nil, nil)
+func previewLaunch(name, baseURL, displayKey, baseModel string, models, extra []string) (launchPreview, error) {
+	lp := launchPaths{
+		claudeSettingsPath: "<tmp>/akproxy-claude-XXXXXX/settings.json",
+		codexCatalogPath:   "<tmp>/akproxy-codex-XXXXXX/catalog.json",
+		piDir:              "<tmp>/akproxy-pi-XXXXXX",
 	}
-	if model == "" || !slices.Contains(catalog, model) {
-		model = defaultModelFor(name, model, catalog)
+	plan, err := buildLaunchPlan(name, baseURL, displayKey, baseModel, models, extra, lp)
+	if err != nil {
+		return launchPreview{}, err
 	}
 
 	marshalPretty := func(v any, agent string) (string, error) {
-		b, err := json.MarshalIndent(v, "", "  ")
-		if err != nil {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(v); err != nil {
 			return "", launchConfigWriteError(agent, err)
 		}
-		return string(b), nil
+		return strings.TrimSuffix(buf.String(), "\n"), nil
 	}
 
+	var vFiles []VirtualFileDTO
 	switch name {
 	case "claude":
-		env := claudeEnv(baseURL, displayKey, model, catalog)
-		vPath := "<tmp>/akproxy-claude-XXXXXX/settings.json"
-		content, err := marshalPretty(buildClaudeSettingsDoc(catalog, env), "claude")
+		content, err := marshalPretty(plan.ClaudeSettings, "claude")
 		if err != nil {
 			return launchPreview{}, err
 		}
-		return launchPreview{
-			Argv:  []string{"claude", "--settings", vPath, "--model", model},
-			Env:   env,
-			Clear: baseClearEnv("ANTHROPIC_API_KEY"),
-			VirtualFiles: []VirtualFileDTO{
-				{Path: vPath, Content: content},
-			},
-		}, nil
+		vFiles = []VirtualFileDTO{{Path: lp.claudeSettingsPath, Content: content}}
 	case "codex":
-		vPath := "<tmp>/akproxy-codex-XXXXXX/catalog.json"
-		content, err := marshalPretty(buildCodexCatalogDoc(catalog), "codex")
+		content, err := marshalPretty(plan.CodexCatalog, "codex")
 		if err != nil {
 			return launchPreview{}, err
 		}
-		argv := []string{
-			"codex",
-			"-c", "model_provider=akproxy",
-			"-c", configValue("model_providers.akproxy.name", "akproxy"),
-			"-c", configValue("model_providers.akproxy.base_url", baseURL+"/v1"),
-			"-c", configValue("model_providers.akproxy.env_key", CodexKeyEnv),
-			"-c", configValue("model_providers.akproxy.wire_api", "responses"),
-			"-c", quotedConfigValue("model_catalog_json", vPath),
-			"-c", configValue("model", model),
-		}
-		return launchPreview{
-			Argv:  argv,
-			Env:   map[string]string{CodexKeyEnv: displayKey},
-			Clear: baseClearEnv(),
-			VirtualFiles: []VirtualFileDTO{
-				{Path: vPath, Content: content},
-			},
-		}, nil
+		vFiles = []VirtualFileDTO{{Path: lp.codexCatalogPath, Content: content}}
 	case "opencode":
-		content, err := openCodeConfig(baseURL+"/v1", displayKey, model, catalog)
-		if err != nil {
-			return launchPreview{}, err
-		}
-		return launchPreview{
-			Argv:         []string{"opencode"},
-			Env:          map[string]string{"OPENCODE_CONFIG_CONTENT": content},
-			Clear:        baseClearEnv(),
-			VirtualFiles: []VirtualFileDTO{},
-		}, nil
+		vFiles = []VirtualFileDTO{}
 	case "pi":
-		vDir := "<tmp>/akproxy-pi-XXXXXX"
-		modelsPath := vDir + "/models.json"
-		settingsPath := vDir + "/settings.json"
-		modelsContent, err := marshalPretty(buildPiModelsDoc(baseURL+"/v1", catalog), "pi")
+		modelsContent, err := marshalPretty(plan.PiModels, "pi")
 		if err != nil {
 			return launchPreview{}, err
 		}
-		settings := readPiSettingsReadOnly(piUserDir())
-		settings["defaultProvider"] = "akproxy"
-		settings["defaultModel"] = model
-		settingsContent, err := marshalPretty(settings, "pi")
+		settingsContent, err := marshalPretty(buildPiPreviewSettings(piUserDir(), plan.PiDefaultModel), "pi")
 		if err != nil {
 			return launchPreview{}, err
 		}
-		return launchPreview{
-			Argv: []string{"pi"},
-			Env: map[string]string{
-				CodexKeyEnv:           displayKey,
-				"PI_CODING_AGENT_DIR": vDir,
-			},
-			Clear: baseClearEnv(),
-			VirtualFiles: []VirtualFileDTO{
-				{Path: modelsPath, Content: modelsContent},
-				{Path: settingsPath, Content: settingsContent},
-			},
-		}, nil
-	default:
-		return launchPreview{}, usageError("unknown_command", map[string]string{"command": name}, nil)
+		vFiles = []VirtualFileDTO{
+			{Path: lp.piDir + "/models.json", Content: modelsContent},
+			{Path: lp.piDir + "/settings.json", Content: settingsContent},
+		}
 	}
+
+	return launchPreview{
+		Argv:         plan.Argv,
+		Env:          plan.Env,
+		Clear:        plan.Clear,
+		VirtualFiles: vFiles,
+	}, nil
 }
 
 func inheritPiUserDir(userDir, tempDir string, settings map[string]any) string {
