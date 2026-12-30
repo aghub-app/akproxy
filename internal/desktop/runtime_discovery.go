@@ -82,13 +82,17 @@ func NewRuntimeDiscovery(version, mode, controlAddr, controlToken string) (Runti
 		version = "dev"
 	}
 	host, _ := os.Hostname()
+	host = strings.TrimSpace(host)
+	if host == "" {
+		host = "localhost"
+	}
 	return RuntimeDiscovery{
 		Version:         version,
 		ProtocolVersion: RuntimeProtocolVersion,
 		AppName:         AppName(),
 		Mode:            mode,
 		PID:             os.Getpid(),
-		Host:            strings.TrimSpace(host),
+		Host:            host,
 		StartedAt:       time.Now().UTC().Format(time.RFC3339Nano),
 		ControlAddr:     controlAddr,
 		ControlToken:    controlToken,

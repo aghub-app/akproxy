@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -323,6 +325,60 @@ func TestIsProfileInitializedAndInitializeProfile(t *testing.T) {
 		ok, err := IsProfileInitialized(paths)
 		if err != nil || !ok {
 			t.Fatalf("IsProfileInitialized after ::1 init = (%v, %v)", ok, err)
+		}
+	})
+
+	t.Run("IPv6 wildcard :: normalizes to [::] and starts cleanly", func(t *testing.T) {
+		root := t.TempDir()
+		paths := ResolveDir(root)
+		created, err := InitializeProfile(paths, "::")
+		if err != nil || !created {
+			t.Fatalf("InitializeProfile(::) = (%v, %v)", created, err)
+		}
+		raw, err := os.ReadFile(paths.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `host: "[::]"`) {
+			t.Fatalf("expected bracketed host \"[::]\" in config.yaml, got:\n%s", string(raw))
+		}
+		ok, err := IsProfileInitialized(paths)
+		if err != nil || !ok {
+			t.Fatalf("IsProfileInitialized([::]) = (%v, %v)", ok, err)
+		}
+		if mode, custom := listenModeFromHost("[::]"); mode != listenAll || custom != "" {
+			t.Fatalf("listenModeFromHost([::]) = (%q, %q), want (all, \"\")", mode, custom)
+		}
+		if addr, all := ClientURL(Listen{Host: "[::]", Port: 8317}); addr != "http://127.0.0.1:8317" || !all {
+			t.Fatalf("ClientURL([::]) = (%q, %v), want (http://127.0.0.1:8317, true)", addr, all)
+		}
+
+		ln, lnErr := net.Listen("tcp", "[::]:0")
+		if lnErr != nil {
+			t.Skipf("IPv6 wildcard bind unavailable in test environment: %v", lnErr)
+		}
+		freePort := ln.Addr().(*net.TCPAddr).Port
+		_ = ln.Close()
+
+		updated := strings.Replace(string(raw), "port: "+strconv.Itoa(DefaultPort()), "port: "+strconv.Itoa(freePort), 1)
+		if err := os.WriteFile(paths.Config, []byte(updated), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rt, err := NewRuntimeWithOptions(RuntimeOptions{
+			Paths:              paths,
+			SkipEnsure:         true,
+			DisableAgentDetect: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { rt.Shutdown() })
+		if err := rt.Start(); err != nil {
+			t.Fatalf("Runtime.Start() with host [::] error = %v", err)
+		}
+		st, err := rt.Status()
+		if err != nil || !st.Running || !st.AllInterfaces || st.Address != "http://127.0.0.1:"+strconv.Itoa(freePort) {
+			t.Fatalf("Status() with host [::] = (%+v, %v)", st, err)
 		}
 	})
 }

@@ -257,8 +257,11 @@ func normalizeInitialHost(initialHost string) (string, error) {
 	if host == "" {
 		return "127.0.0.1", nil
 	}
-	if host == "::" || host == "0.0.0.0" {
+	if host == "0.0.0.0" {
 		return host, nil
+	}
+	if host == "::" || host == "[::]" {
+		return "[::]", nil
 	}
 	if ip := net.ParseIP(host); ip != nil && strings.Contains(host, ":") {
 		host = "[" + ip.String() + "]"

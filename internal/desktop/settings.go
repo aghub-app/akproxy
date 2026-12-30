@@ -202,7 +202,7 @@ func ClientURL(listen Listen) (address string, allInterfaces bool) {
 		scheme = "https"
 	}
 	host := strings.TrimSpace(listen.Host)
-	allInterfaces = host == "" || host == "0.0.0.0" || host == "::"
+	allInterfaces = host == "" || host == "0.0.0.0" || host == "::" || host == "[::]"
 	if allInterfaces {
 		host = "127.0.0.1"
 	}
@@ -211,7 +211,7 @@ func ClientURL(listen Listen) (address string, allInterfaces bool) {
 
 func listenModeFromHost(host string) (mode, custom string) {
 	switch strings.TrimSpace(host) {
-	case "", "0.0.0.0", "::":
+	case "", "0.0.0.0", "::", "[::]":
 		return listenAll, ""
 	case "127.0.0.1", "localhost":
 		return listenLocal, ""

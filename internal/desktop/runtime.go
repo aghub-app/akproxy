@@ -340,10 +340,20 @@ func (r *Runtime) StartAuto(version string) {
 	}()
 }
 
+func drainingError() *AppError {
+	return NewAppError(ErrCodeAppNotReady, "服务正在优雅停机", "", nil)
+}
+
 // EnsureRunning starts the embedded service if it is not already listening.
 func (r *Runtime) EnsureRunning() error {
+	if r.draining.Load() {
+		return drainingError()
+	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
+	if r.draining.Load() {
+		return drainingError()
+	}
 	r.mu.Lock()
 	running := r.running
 	r.mu.Unlock()
@@ -355,8 +365,14 @@ func (r *Runtime) EnsureRunning() error {
 
 // applyListenChange restarts or starts the service after listen settings change.
 func (r *Runtime) applyListenChange() {
+	if r.draining.Load() {
+		return
+	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
+	if r.draining.Load() {
+		return
+	}
 	cfg, err := loadConfig(r.paths.Config)
 	if err != nil {
 		return
@@ -379,8 +395,14 @@ func (r *Runtime) applyListenChange() {
 
 // Start binds the saved config.
 func (r *Runtime) Start() error {
+	if r.draining.Load() {
+		return drainingError()
+	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
+	if r.draining.Load() {
+		return drainingError()
+	}
 	return r.start()
 }
 
@@ -495,8 +517,14 @@ func (r *Runtime) start() error {
 
 // SwitchToAvailablePort picks a free port near the saved one, persists it, and starts the service.
 func (r *Runtime) SwitchToAvailablePort() (int, error) {
+	if r.draining.Load() {
+		return 0, drainingError()
+	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
+	if r.draining.Load() {
+		return 0, drainingError()
+	}
 
 	cfg, err := loadConfig(r.paths.Config)
 	if err != nil {
@@ -533,9 +561,12 @@ func (r *Runtime) SwitchToAvailablePort() (int, error) {
 }
 
 func findAvailablePort(host string, currentPort int) (int, error) {
-	bindHost := host
-	if bindHost == "" || bindHost == "0.0.0.0" {
+	bindHost := strings.TrimSpace(host)
+	switch bindHost {
+	case "", "0.0.0.0", "::", "[::]":
 		bindHost = "127.0.0.1"
+	default:
+		bindHost = strings.Trim(bindHost, "[]")
 	}
 	startPort := currentPort + 1
 	if startPort < 1024 || startPort > 65000 {
@@ -559,8 +590,14 @@ func findAvailablePort(host string, currentPort int) (int, error) {
 
 // Stop cancels the embedded service.
 func (r *Runtime) Stop() error {
+	if r.draining.Load() {
+		return drainingError()
+	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
+	if r.draining.Load() {
+		return drainingError()
+	}
 	return r.stop()
 }
 
@@ -593,8 +630,14 @@ func (r *Runtime) stop() error {
 
 // Restart stops the service and starts it with the saved config.
 func (r *Runtime) Restart() error {
+	if r.draining.Load() {
+		return drainingError()
+	}
 	r.controlMu.Lock()
 	defer r.controlMu.Unlock()
+	if r.draining.Load() {
+		return drainingError()
+	}
 	if err := r.stop(); err != nil {
 		return err
 	}

@@ -317,3 +317,82 @@ func TestRuntimeStartFailsDeterministicallyOnBusyPort(t *testing.T) {
 		}
 	})
 }
+
+func TestRuntimeRejectsControlMutationsWhileDraining(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	rt, baseURL := newTestDrainRuntime(t, func(engine *gin.Engine) {
+		engine.GET("/_test/drain-guard", func(c *gin.Context) {
+			close(entered)
+			<-release
+			c.String(http.StatusOK, "still-intact")
+		})
+	})
+
+	inFlight := make(chan error, 1)
+	go func() {
+		client := &http.Client{Timeout: 5 * time.Second}
+		resp, err := client.Get(baseURL + "/_test/drain-guard")
+		if err != nil {
+			inFlight <- err
+			return
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || string(body) != "still-intact" {
+			inFlight <- io.ErrUnexpectedEOF
+			return
+		}
+		inFlight <- nil
+	}()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for in-flight request")
+	}
+
+	drainDone := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		drainDone <- rt.DrainAndStop(ctx)
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !rt.IsDraining() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !rt.IsDraining() {
+		t.Fatal("expected IsDraining() to be true")
+	}
+
+	assertDrainingErr := func(name string, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("%s succeeded while draining, want ErrCodeAppNotReady", name)
+		}
+		if code := ClassifyError(err).Code; code != ErrCodeAppNotReady {
+			t.Fatalf("%s code = %q, want %q", name, code, ErrCodeAppNotReady)
+		}
+	}
+
+	assertDrainingErr("Start", rt.Start())
+	assertDrainingErr("Stop", rt.Stop())
+	assertDrainingErr("Restart", rt.Restart())
+	assertDrainingErr("EnsureRunning", rt.EnsureRunning())
+	_, portErr := rt.SwitchToAvailablePort()
+	assertDrainingErr("SwitchToAvailablePort", portErr)
+
+	// Draining flag must still be set and in-flight request must finish cleanly.
+	if !rt.IsDraining() {
+		t.Fatal("concurrent control mutation cleared draining flag")
+	}
+	close(release)
+	if err := <-inFlight; err != nil {
+		t.Fatalf("in-flight request interrupted during drain: %v", err)
+	}
+	if err := <-drainDone; err != nil {
+		t.Fatalf("DrainAndStop() error = %v", err)
+	}
+}
