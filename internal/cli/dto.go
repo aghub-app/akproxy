@@ -39,7 +39,7 @@ type AgentModelResolutionDTO struct {
 // AgentProxyResolutionDTO explains how the proxy URL was resolved.
 type AgentProxyResolutionDTO struct {
 	URL    string `json:"url"`
-	Source string `json:"source"` // "--port", "AKPROXY_PORT", "config.yaml", "default"
+	Source string `json:"source"` // "--port", "AKPROXY_PORT", "config.yaml"
 	TLS    bool   `json:"tls"`
 }
 

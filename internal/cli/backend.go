@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"akproxy/internal/desktop"
 	"akproxy/internal/termsafe"
@@ -204,7 +205,7 @@ func (b *localOfflineBackend) InspectAgent(reqCtx context.Context, agent string,
 	}
 	inCatalog := slices.Contains(models, effectiveModel)
 
-	displayKey := desktop.MaskAPIKey(client.Key.Key)
+	displayKey := maskClientKeyForCLI(client.Key.Key)
 	if opts.Reveal {
 		displayKey = client.Key.Key
 	}
@@ -281,8 +282,12 @@ func (b *localOfflineBackend) Status(reqCtx context.Context, lang Lang) (StatusD
 	}
 
 	if rawPub := strings.TrimSpace(os.Getenv("AKPROXY_PUBLIC_URL")); rawPub != "" {
-		pub, pubErr := desktop.ParsePublicURL(rawPub)
-		if pubErr != nil {
+		if containsControlRune(rawPub) {
+			dto.Warnings = append(dto.Warnings, tr(lang,
+				"AKPROXY_PUBLIC_URL 格式无效，已忽略",
+				"AKPROXY_PUBLIC_URL is invalid and was ignored",
+			))
+		} else if pub, pubErr := desktop.ParsePublicURL(rawPub); pubErr != nil {
 			dto.Warnings = append(dto.Warnings, tr(lang,
 				"AKPROXY_PUBLIC_URL 格式无效，已忽略",
 				"AKPROXY_PUBLIC_URL is invalid and was ignored",
@@ -321,7 +326,7 @@ func (b *localOfflineBackend) Status(reqCtx context.Context, lang Lang) (StatusD
 			if probePort >= 1 && probePort <= 65535 {
 				probeAddr, addrErr := clientOriginURL(desktop.Listen{Host: "127.0.0.1", Port: probePort})
 				if addrErr == nil {
-					healthy, _, probeErr := probeHealthURL(reqCtx, probeAddr+"/healthz", 1500*time.Millisecond)
+					healthy, _, probeErr := probeHealthURL(reqCtx, probeAddr+"/healthz", 1500*time.Millisecond, true)
 					if probeErr != nil && isInterruptError(probeErr) {
 						return StatusDTO{}, probeErr
 					}
@@ -380,7 +385,7 @@ func (b *localOfflineBackend) Status(reqCtx context.Context, lang Lang) (StatusD
 				"AKPROXY_PORT 格式无效，已由 --port 覆盖",
 				"AKPROXY_PORT is invalid and was overridden by --port",
 			))
-		} else {
+		} else if !portFlagSet {
 			savedListen.Port = envPort
 		}
 	}
@@ -401,7 +406,7 @@ func (b *localOfflineBackend) Status(reqCtx context.Context, lang Lang) (StatusD
 	}
 	if probeListen.Port >= 1 && probeListen.Port <= 65535 {
 		if probeAddr, addrErr := clientOriginURL(probeListen); addrErr == nil {
-			healthy, _, probeErr := probeHealthURL(reqCtx, probeAddr+"/healthz", 1500*time.Millisecond)
+			healthy, _, probeErr := probeHealthURL(reqCtx, probeAddr+"/healthz", 1500*time.Millisecond, true)
 			if probeErr != nil && isInterruptError(probeErr) {
 				return StatusDTO{}, probeErr
 			}
@@ -459,6 +464,9 @@ func (b *localOfflineBackend) Connect(_ context.Context, opts ConnectOptions) (C
 	originSource := client.ProxySource
 	publicURL := ""
 	if rawPub := strings.TrimSpace(os.Getenv("AKPROXY_PUBLIC_URL")); rawPub != "" {
+		if containsControlRune(rawPub) {
+			return ConnectDTO{}, usageError("invalid_public_url", map[string]string{"env": "AKPROXY_PUBLIC_URL"}, nil)
+		}
 		parsed, pubErr := desktop.ParsePublicURL(rawPub)
 		if pubErr != nil {
 			return ConnectDTO{}, usageError("invalid_public_url", map[string]string{"env": "AKPROXY_PUBLIC_URL"}, nil)
@@ -468,6 +476,16 @@ func (b *localOfflineBackend) Connect(_ context.Context, opts ConnectOptions) (C
 			origin = parsed
 			originSource = "AKPROXY_PUBLIC_URL"
 		}
+	}
+
+	if containsControlRune(origin) {
+		if originSource == "AKPROXY_PUBLIC_URL" {
+			return ConnectDTO{}, usageError("invalid_public_url", map[string]string{"env": "AKPROXY_PUBLIC_URL"}, nil)
+		}
+		return ConnectDTO{}, wrapWithOutcome(
+			desktop.NewAppError(desktop.ErrCodeInvalidListenHost, "", desktop.FixOpenSettingsService, nil),
+			OutcomeUnchanged,
+		)
 	}
 
 	origin = strings.TrimRight(origin, "/")
@@ -497,7 +515,11 @@ func (b *localOfflineBackend) Connect(_ context.Context, opts ConnectOptions) (C
 func (b *localOfflineBackend) ValidateSettings(_ context.Context, lang Lang) (SettingsValidateDTO, error) {
 	paths, err := b.ctx.paths()
 	if err != nil {
-		return SettingsValidateDTO{}, err
+		var ce *CLIError
+		if errors.As(err, &ce) && ce != nil && ce.ExitCode == 2 {
+			return SettingsValidateDTO{}, ce
+		}
+		return SettingsValidateDTO{}, newCLIError(desktop.ErrCodeConfigRead, OutcomeUnchanged, 2, "", nil, err)
 	}
 	return buildSettingsValidation(paths, lang), nil
 }
@@ -507,6 +529,9 @@ func (b *localOfflineBackend) Doctor(reqCtx context.Context, opts DoctorOptions)
 }
 
 func containsControlRune(s string) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
 	for _, r := range s {
 		if unicode.IsControl(r) || r < 0x20 || r == 0x7f {
 			return true
@@ -529,7 +554,7 @@ func isLoopbackURL(u *url.URL) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func probeHTTPHealth(ctx context.Context, targetURL string, timeout time.Duration) (healthy bool, statusCode int, err error) {
+func probeHTTPHealth(ctx context.Context, targetURL string, timeout time.Duration, alwaysBypassProxy bool) (healthy bool, statusCode int, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -551,7 +576,7 @@ func probeHTTPHealth(ctx context.Context, targetURL string, timeout time.Duratio
 		return false, 0, reqErr
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if isLoopbackURL(u) {
+	if alwaysBypassProxy || isLoopbackURL(u) {
 		transport.Proxy = nil
 	}
 	defer transport.CloseIdleConnections()

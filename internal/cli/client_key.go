@@ -33,7 +33,7 @@ type clientKeyEntry struct {
 
 type resolvedProxyClient struct {
 	BaseURL      string
-	ProxySource  string // "--port", "AKPROXY_PORT", "config.yaml", "default"
+	ProxySource  string // "--port", "AKPROXY_PORT", "config.yaml"
 	Listen       desktop.Listen
 	Key          clientKeyEntry
 	AllEntries   []clientKeyEntry
@@ -48,6 +48,15 @@ func (e clientKeyEntry) shortID() string {
 	return e.Hash
 }
 
+// maskClientKeyForCLI masks short custom keys (<16 runes) opaquely without
+// revealing any prefix/suffix characters; longer keys delegate to desktop.MaskAPIKey.
+func maskClientKeyForCLI(key string) string {
+	if len([]rune(strings.TrimSpace(key))) < 16 {
+		return "••••••••"
+	}
+	return desktop.MaskAPIKey(key)
+}
+
 func (e clientKeyEntry) toDTO(reveal bool, source, safeRef string, allEntries []clientKeyEntry) ClientKeyDTO {
 	label := e.Label
 	if !reveal && label != "" && safeClientKeyRef(label, allEntries) == "[REDACTED]" {
@@ -57,7 +66,7 @@ func (e clientKeyEntry) toDTO(reveal bool, source, safeRef string, allEntries []
 		Index:     e.Index,
 		ID:        e.shortID(),
 		Label:     label,
-		KeyMask:   desktop.MaskAPIKey(e.Key),
+		KeyMask:   maskClientKeyForCLI(e.Key),
 		Source:    source,
 		Ref:       safeRef,
 		CreatedAt: e.CreatedAt,

@@ -107,7 +107,10 @@ func runAgentList(reqCtx context.Context, ctx *cliContext) error {
 func runAgentInspect(reqCtx context.Context, ctx *cliContext, rawAgent string, opts AgentInspectOptions) error {
 	agent := strings.ToLower(strings.TrimSpace(rawAgent))
 	if !isLauncher(agent) {
-		return usageError("invalid_agent", map[string]string{"value": safeScalarFlagValue(rawAgent)}, nil)
+		return usageError("invalid_agent", map[string]string{
+			"value":      safeScalarFlagValue(rawAgent),
+			"positional": "true",
+		}, nil)
 	}
 	lang := ctx.lang(false, "", false, "")
 	opts.Lang = lang
@@ -131,7 +134,7 @@ func runAgentInspect(reqCtx context.Context, ctx *cliContext, rawAgent string, o
 	if dto.ClientKey.Label != "" {
 		keySummary += fmt.Sprintf("  (%s)", termsafe.Line(dto.ClientKey.Label))
 	}
-	keySummary += fmt.Sprintf("  [%s]", formatInspectSource(dto.ClientKey.Source, lang))
+	keySummary += fmt.Sprintf("  [%s]", formatInspectKeySource(dto.ClientKey.Source, lang))
 
 	modelReason := formatInspectModelSource(dto.Model.Source, dto.Agent, lang)
 	if !dto.Model.InCatalog {
@@ -142,7 +145,7 @@ func runAgentInspect(reqCtx context.Context, ctx *cliContext, rawAgent string, o
 		{tr(lang, "Agent", "Agent"), termsafe.Line(dto.Agent)},
 		{tr(lang, "程序路径", "Binary"), binSummary},
 		{tr(lang, "生效模型", "Model"), fmt.Sprintf("%s (%s; %s %d)", termsafe.Line(dto.Model.Effective), modelReason, tr(lang, "目录模型数", "catalog"), dto.Model.CatalogCount)},
-		{tr(lang, "代理地址", "Proxy URL"), fmt.Sprintf("%s (%s)", termsafe.Line(dto.Proxy.URL), formatInspectSource(dto.Proxy.Source, lang))},
+		{tr(lang, "代理地址", "Proxy URL"), fmt.Sprintf("%s (%s)", termsafe.Line(dto.Proxy.URL), termsafe.Line(dto.Proxy.Source))},
 		{tr(lang, "客户端密钥", "Client Key"), keySummary},
 		{tr(lang, "启动命令", "Command"), termsafe.Line(strings.Join(dto.Argv, " "))},
 	}
@@ -212,7 +215,7 @@ func formatInspectModelSource(source, agent string, lang Lang) string {
 	}
 }
 
-func formatInspectSource(source string, lang Lang) string {
+func formatInspectKeySource(source string, lang Lang) string {
 	switch source {
 	case "default":
 		return tr(lang, "默认", "default")

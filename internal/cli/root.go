@@ -299,8 +299,9 @@ func Execute(stdout, stderr io.Writer, args []string, opts ...Option) error {
 	err := executeWithRoot(sigCtx, ctx, root, args)
 	if err != nil {
 		if sigCtx.Err() != nil && !isExecExitError(err) {
+			_, isSilent := err.(silentExitError)
 			var ce *CLIError
-			if !(errors.As(err, &ce) && ce != nil && ce.Outcome != "" && ce.Outcome != OutcomeUnchanged) {
+			if !isSilent && !(errors.As(err, &ce) && ce != nil && ce.Outcome != "" && ce.Outcome != OutcomeUnchanged) {
 				err = interruptedError(err)
 			}
 		}

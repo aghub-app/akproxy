@@ -305,7 +305,7 @@ func runHealthcheck(reqCtx context.Context, ctx *cliContext, opts healthcheckOpt
 			probeTimeout = min(3*time.Second, remaining)
 		}
 		attempts++
-		ok, statusCode, probeErr := probeHealthURL(reqCtx, targetURL, probeTimeout)
+		ok, statusCode, probeErr := probeHealthURL(reqCtx, targetURL, probeTimeout, !opts.urlChanged)
 		if probeErr != nil && isInterruptError(probeErr) {
 			return probeErr
 		}
@@ -523,7 +523,7 @@ func parseHealthcheckURL(raw, defaultPath string) (string, error) {
 
 func formatHealthFailure(targetURL string, statusCode int, err error, waited bool, lang Lang) string {
 	safeURL := redactSecrets(termsafe.Line(targetURL))
-	if statusCode > 0 {
+	if err == nil && statusCode > 0 {
 		if waited {
 			return tr(lang,
 				fmt.Sprintf("健康检查超时：%s 返回 HTTP %d", safeURL, statusCode),

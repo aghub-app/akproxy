@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"akproxy/internal/desktop"
 	"akproxy/internal/termsafe"
@@ -79,11 +80,13 @@ func (t globToken) matchRune(r rune) bool {
 	case globTokAnyOne:
 		return true
 	case globTokLiteral:
-		return r == t.ch
+		return r == t.ch || unicode.ToLower(r) == unicode.ToLower(t.ch) || unicode.ToUpper(r) == unicode.ToUpper(t.ch)
 	case globTokClass:
+		loR := unicode.ToLower(r)
+		upR := unicode.ToUpper(r)
 		hit := false
 		for _, rg := range t.ranges {
-			if r >= rg.lo && r <= rg.hi {
+			if (r >= rg.lo && r <= rg.hi) || (loR >= rg.lo && loR <= rg.hi) || (upR >= rg.lo && upR <= rg.hi) {
 				hit = true
 				break
 			}
@@ -218,7 +221,7 @@ func validateModelFilter(raw string) (string, []globToken, error) {
 	if !strings.ContainsAny(pat, "*?[\\") {
 		return lower, nil, nil
 	}
-	tokens, err := compileModelGlob(lower)
+	tokens, err := compileModelGlob(pat)
 	if err != nil {
 		return "", nil, usageError("invalid_filter", map[string]string{"pattern": termsafe.Line(pat)}, nil)
 	}
@@ -233,12 +236,11 @@ func filterModelIDs(models []string, lowerPattern string, globTokens []globToken
 	}
 	out := make([]string, 0, len(models))
 	for _, id := range models {
-		lowerID := strings.ToLower(id)
 		var matched bool
 		if globTokens != nil {
-			matched = matchModelGlob(globTokens, lowerID)
+			matched = matchModelGlob(globTokens, id)
 		} else {
-			matched = strings.Contains(lowerID, lowerPattern)
+			matched = strings.Contains(strings.ToLower(id), lowerPattern)
 		}
 		if matched {
 			out = append(out, id)

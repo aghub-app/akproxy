@@ -635,6 +635,12 @@ func formatUsageErrorMessage(p map[string]string, lang Lang) string {
 		}
 		return tr(lang, "不支持的语言参数（可选 zh-CN、en、system）", "Unsupported --lang value (expected zh-CN, en, or system)")
 	case "invalid_agent":
+		if paramSafe(p, "positional") == "true" {
+			if val := paramSafe(p, "value"); val != "" {
+				return tr(lang, fmt.Sprintf("不支持的 Coding Agent: %s（可选 claude、codex、opencode、pi）", val), fmt.Sprintf("Unsupported coding agent %s (expected claude, codex, opencode, or pi)", val))
+			}
+			return tr(lang, "不支持的 Coding Agent（可选 claude、codex、opencode、pi）", "Unsupported coding agent (expected claude, codex, opencode, or pi)")
+		}
 		if val := paramSafe(p, "value"); val != "" {
 			return tr(lang, fmt.Sprintf("不支持的 Agent 名称: %s（可选 claude、codex、opencode、pi）", val), fmt.Sprintf("Unsupported --agent value %s (expected claude, codex, opencode, or pi)", val))
 		}

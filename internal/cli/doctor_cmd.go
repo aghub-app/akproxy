@@ -294,7 +294,7 @@ func doctorClientKeysCheck(paths desktop.Paths, cfgFileExists, cfgParsed bool, e
 	}
 	masks := make([]string, 0, len(entries))
 	for _, e := range entries {
-		masks = append(masks, desktop.MaskAPIKey(e.Key))
+		masks = append(masks, maskClientKeyForCLI(e.Key))
 	}
 	metaNote := ""
 	if metaPresent {
@@ -519,7 +519,7 @@ func doctorLiveProxyCheck(reqCtx context.Context, ctx *cliContext, paths desktop
 		tlsText = tr(lang, "TLS 开启", "TLS on")
 	}
 
-	healthy, statusCode, probeErr := probeHealthURL(reqCtx, client.BaseURL+"/healthz", 3*time.Second)
+	healthy, statusCode, probeErr := probeHealthURL(reqCtx, client.BaseURL+"/healthz", 3*time.Second, true)
 	if probeErr != nil && isInterruptError(probeErr) {
 		return DoctorCheckDTO{}, probeErr
 	}
@@ -528,7 +528,7 @@ func doctorLiveProxyCheck(reqCtx context.Context, ctx *cliContext, paths desktop
 			fmt.Sprintf("代理不可达 (%s, %s)", termsafe.Line(client.BaseURL), tlsText),
 			fmt.Sprintf("Proxy unreachable (%s, %s)", termsafe.Line(client.BaseURL), tlsText),
 		)
-		if statusCode > 0 {
+		if probeErr == nil && statusCode > 0 {
 			summary = tr(lang,
 				fmt.Sprintf("健康检查返回 HTTP %d (%s, %s)", statusCode, termsafe.Line(client.BaseURL), tlsText),
 				fmt.Sprintf("/healthz returned HTTP %d (%s, %s)", statusCode, termsafe.Line(client.BaseURL), tlsText),
