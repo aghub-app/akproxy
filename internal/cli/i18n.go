@@ -668,6 +668,35 @@ func formatUsageErrorMessage(p map[string]string, lang Lang) string {
 		return tr(lang, "找不到指定的客户端密钥", "Client key not found")
 	case "incomplete_launch":
 		return tr(lang, "启动环境不完整", "Incomplete launch environment")
+	case "invalid_filter":
+		if pat := paramSafe(p, "pattern"); pat != "" {
+			return tr(lang, fmt.Sprintf("过滤模式语法无效: %s", pat), fmt.Sprintf("Invalid filter glob pattern: %s", pat))
+		}
+		return tr(lang, "过滤模式语法无效", "Invalid filter glob pattern")
+	case "invalid_shell":
+		if val := paramSafe(p, "value"); val != "" {
+			return tr(lang, fmt.Sprintf("不支持的 Shell 类型: %s", val), fmt.Sprintf("Unsupported shell: %s", val))
+		}
+		return tr(lang, "不支持的 Shell 类型", "Unsupported shell")
+	case "invalid_format":
+		if val := paramSafe(p, "value"); val != "" {
+			return tr(lang, fmt.Sprintf("不支持的环境变量格式: %s（可选 openai、anthropic、all）", val), fmt.Sprintf("Unsupported --format value %s (expected openai, anthropic, or all)", val))
+		}
+		return tr(lang, "不支持的环境变量格式（可选 openai、anthropic、all）", "Unsupported --format value (expected openai, anthropic, or all)")
+	case "invalid_timeout":
+		if val := paramSafe(p, "value"); val != "" {
+			return tr(lang, fmt.Sprintf("超时时长无效: %s（需为正数时长，例如 5s、15s）", val), fmt.Sprintf("Invalid --timeout duration %s (expected a positive duration such as 5s or 15s)", val))
+		}
+		return tr(lang, "超时时长无效（需为正数时长，例如 5s、15s）", "Invalid --timeout duration (expected a positive duration such as 5s or 15s)")
+	case "invalid_url":
+		return tr(lang, "目标地址无效（需为 http(s):// URL 或 host:port，且不能包含凭据）", "Invalid target URL (expected http(s):// URL or host:port without credentials)")
+	case "invalid_public_url":
+		if env := paramSafe(p, "env"); env != "" {
+			return tr(lang, fmt.Sprintf("%s 无效（需为不含凭据、查询参数与片段的绝对 http(s) URL）", env), fmt.Sprintf("Invalid %s (must be an absolute http(s) URL without credentials, query, or fragment)", env))
+		}
+		return tr(lang, "公开地址无效（需为不含凭据、查询参数与片段的绝对 http(s) URL）", "Invalid public URL (must be an absolute http(s) URL without credentials, query, or fragment)")
+	case "completion_json":
+		return tr(lang, "completion 命令输出 Shell 补全脚本，不支持 --json", "The completion command outputs a shell script and does not support --json")
 	default:
 		if flag := paramSafe(p, "flag"); flag != "" {
 			return tr(lang, fmt.Sprintf("参数用法无效: %s", flag), fmt.Sprintf("Invalid flag usage: %s", flag))
@@ -755,6 +784,27 @@ func formatErrorHint(appErr *desktop.AppError, outcome Outcome, lang Lang) strin
 			return tr(lang,
 				"透传启动器不支持 --json，请移除 --json 后重试",
 				"Remove --json when invoking a pass-through coding agent launcher",
+			)
+		case "invalid_shell":
+			if paramSafe(p, "kind") == "env" {
+				return tr(lang,
+					"请使用 --shell sh|fish|pwsh|dotenv",
+					"Use --shell sh|fish|pwsh|dotenv",
+				)
+			}
+			return tr(lang,
+				"请指定 bash、zsh、fish 或 powershell",
+				"Specify bash, zsh, fish, or powershell",
+			)
+		case "invalid_filter":
+			return tr(lang,
+				"请检查通配符语法（如 *claude*、gpt-?），未闭合的 '[' 会导致匹配无效",
+				"Check glob syntax (e.g. *claude*, gpt-?); unclosed '[' patterns are invalid",
+			)
+		case "completion_json":
+			return tr(lang,
+				"请移除 --json 后重新生成补全脚本",
+				"Remove --json to print the shell completion script",
 			)
 		default:
 			return tr(lang,

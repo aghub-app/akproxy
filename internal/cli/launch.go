@@ -219,11 +219,7 @@ func launchConfigWriteError(agent string, err error) error {
 	)
 }
 
-func writeClaudeSettings(models []string, env map[string]string) (string, string, error) {
-	dir, err := os.MkdirTemp("", "akproxy-claude-")
-	if err != nil {
-		return "", "", launchConfigWriteError("claude", err)
-	}
+func buildClaudeSettingsDoc(models []string, env map[string]string) map[string]any {
 	options := make([]map[string]any, 0, len(models))
 	for _, id := range models {
 		options = append(options, map[string]any{
@@ -232,13 +228,21 @@ func writeClaudeSettings(models []string, env map[string]string) (string, string
 			"description": "via akproxy",
 		})
 	}
-	settings := map[string]any{
+	return map[string]any{
 		"env": env,
 		"modelPicker": map[string]any{
 			"replaceBuiltInOptions": true,
 			"options":               options,
 		},
 	}
+}
+
+func writeClaudeSettings(models []string, env map[string]string) (string, string, error) {
+	dir, err := os.MkdirTemp("", "akproxy-claude-")
+	if err != nil {
+		return "", "", launchConfigWriteError("claude", err)
+	}
+	settings := buildClaudeSettingsDoc(models, env)
 	path := filepath.Join(dir, "settings.json")
 	if err := writeJSON(path, settings, "claude"); err != nil {
 		os.RemoveAll(dir)
@@ -247,11 +251,7 @@ func writeClaudeSettings(models []string, env map[string]string) (string, string
 	return dir, path, nil
 }
 
-func writeCodexCatalog(models []string) (string, string, error) {
-	dir, err := os.MkdirTemp("", "akproxy-codex-")
-	if err != nil {
-		return "", "", launchConfigWriteError("codex", err)
-	}
+func buildCodexCatalogDoc(models []string) map[string]any {
 	reasoningLevels := []map[string]string{
 		{"effort": "low", "description": "Fast responses with lighter reasoning"},
 		{"effort": "medium", "description": "Balances speed and reasoning depth"},
@@ -284,8 +284,16 @@ func writeCodexCatalog(models []string) (string, string, error) {
 			"supported_reasoning_levels":   reasoningLevels,
 		})
 	}
+	return map[string]any{"models": entries}
+}
+
+func writeCodexCatalog(models []string) (string, string, error) {
+	dir, err := os.MkdirTemp("", "akproxy-codex-")
+	if err != nil {
+		return "", "", launchConfigWriteError("codex", err)
+	}
 	path := filepath.Join(dir, "catalog.json")
-	if err := writeJSON(path, map[string]any{"models": entries}, "codex"); err != nil {
+	if err := writeJSON(path, buildCodexCatalogDoc(models), "codex"); err != nil {
 		os.RemoveAll(dir)
 		return "", "", err
 	}
@@ -327,6 +335,65 @@ func defaultPiUserDir() string {
 	return filepath.Join(home, ".pi", "agent")
 }
 
+func buildPiModelsDoc(baseURL string, models []string) map[string]any {
+	modelEntries := make([]any, 0, len(models))
+	for _, id := range models {
+		modelEntries = append(modelEntries, map[string]any{
+			"id":   id,
+			"name": id,
+		})
+	}
+	return map[string]any{
+		"providers": map[string]any{
+			"akproxy": map[string]any{
+				"baseUrl": baseURL,
+				"api":     "openai-completions",
+				"apiKey":  "$" + CodexKeyEnv,
+				"models":  modelEntries,
+			},
+		},
+	}
+}
+
+func readPiSettingsReadOnly(userDir string) map[string]any {
+	settings := map[string]any{}
+	if strings.TrimSpace(userDir) == "" {
+		return settings
+	}
+	entries, err := os.ReadDir(userDir)
+	if err != nil {
+		return settings
+	}
+	settingsFile := "settings.json"
+	exact := false
+	fallback := ""
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.EqualFold(name, "settings.json") {
+			if name == "settings.json" {
+				exact = true
+			} else if fallback == "" {
+				fallback = name
+			}
+		}
+	}
+	if !exact && fallback != "" {
+		settingsFile = fallback
+	}
+	body, err := os.ReadFile(filepath.Join(userDir, settingsFile))
+	if err != nil {
+		return settings
+	}
+	var existing map[string]any
+	if json.Unmarshal(body, &existing) != nil {
+		return settings
+	}
+	for k, v := range existing {
+		settings[k] = v
+	}
+	return settings
+}
+
 func writePiConfig(baseURL, model string, models []string) (string, string, error) {
 	dir, err := os.MkdirTemp("", "akproxy-pi-")
 	if err != nil {
@@ -340,23 +407,7 @@ func writePiConfig(baseURL, model string, models []string) (string, string, erro
 	settings["defaultProvider"] = "akproxy"
 	settings["defaultModel"] = model
 
-	modelEntries := make([]any, 0, len(models))
-	for _, id := range models {
-		modelEntries = append(modelEntries, map[string]any{
-			"id":   id,
-			"name": id,
-		})
-	}
-	doc := map[string]any{
-		"providers": map[string]any{
-			"akproxy": map[string]any{
-				"baseUrl": baseURL,
-				"api":     "openai-completions",
-				"apiKey":  "$" + CodexKeyEnv,
-				"models":  modelEntries,
-			},
-		},
-	}
+	doc := buildPiModelsDoc(baseURL, models)
 	if err := writeJSON(filepath.Join(dir, "models.json"), doc, "pi"); err != nil {
 		os.RemoveAll(dir)
 		return "", "", err
@@ -366,6 +417,119 @@ func writePiConfig(baseURL, model string, models []string) (string, string, erro
 		return "", "", err
 	}
 	return dir, sessionDir, nil
+}
+
+type launchPreview struct {
+	Argv         []string
+	Env          map[string]string
+	Clear        []string
+	VirtualFiles []VirtualFileDTO
+}
+
+// previewLaunch builds a zero-write, zero-temp-dir dry-run preview of launching
+// a coding agent using the exact same payload builders as BuildLaunch.
+// displayKey MUST already be masked unless the caller explicitly requested --reveal.
+func previewLaunch(name, baseURL, displayKey, model string, models []string) (launchPreview, error) {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	displayKey = strings.TrimSpace(displayKey)
+	model = strings.TrimSpace(model)
+	catalog := normalizeModels(models, model)
+	if baseURL == "" || displayKey == "" || len(catalog) == 0 {
+		return launchPreview{}, usageError("incomplete_launch", nil, nil)
+	}
+	if model == "" || !slices.Contains(catalog, model) {
+		model = defaultModelFor(name, model, catalog)
+	}
+
+	marshalPretty := func(v any, agent string) (string, error) {
+		b, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			return "", launchConfigWriteError(agent, err)
+		}
+		return string(b), nil
+	}
+
+	switch name {
+	case "claude":
+		env := claudeEnv(baseURL, displayKey, model, catalog)
+		vPath := "<tmp>/akproxy-claude-XXXXXX/settings.json"
+		content, err := marshalPretty(buildClaudeSettingsDoc(catalog, env), "claude")
+		if err != nil {
+			return launchPreview{}, err
+		}
+		return launchPreview{
+			Argv:  []string{"claude", "--settings", vPath, "--model", model},
+			Env:   env,
+			Clear: baseClearEnv("ANTHROPIC_API_KEY"),
+			VirtualFiles: []VirtualFileDTO{
+				{Path: vPath, Content: content},
+			},
+		}, nil
+	case "codex":
+		vPath := "<tmp>/akproxy-codex-XXXXXX/catalog.json"
+		content, err := marshalPretty(buildCodexCatalogDoc(catalog), "codex")
+		if err != nil {
+			return launchPreview{}, err
+		}
+		argv := []string{
+			"codex",
+			"-c", "model_provider=akproxy",
+			"-c", configValue("model_providers.akproxy.name", "akproxy"),
+			"-c", configValue("model_providers.akproxy.base_url", baseURL+"/v1"),
+			"-c", configValue("model_providers.akproxy.env_key", CodexKeyEnv),
+			"-c", configValue("model_providers.akproxy.wire_api", "responses"),
+			"-c", quotedConfigValue("model_catalog_json", vPath),
+			"-c", configValue("model", model),
+		}
+		return launchPreview{
+			Argv:  argv,
+			Env:   map[string]string{CodexKeyEnv: displayKey},
+			Clear: baseClearEnv(),
+			VirtualFiles: []VirtualFileDTO{
+				{Path: vPath, Content: content},
+			},
+		}, nil
+	case "opencode":
+		content, err := openCodeConfig(baseURL+"/v1", displayKey, model, catalog)
+		if err != nil {
+			return launchPreview{}, err
+		}
+		return launchPreview{
+			Argv:         []string{"opencode"},
+			Env:          map[string]string{"OPENCODE_CONFIG_CONTENT": content},
+			Clear:        baseClearEnv(),
+			VirtualFiles: []VirtualFileDTO{},
+		}, nil
+	case "pi":
+		vDir := "<tmp>/akproxy-pi-XXXXXX"
+		modelsPath := vDir + "/models.json"
+		settingsPath := vDir + "/settings.json"
+		modelsContent, err := marshalPretty(buildPiModelsDoc(baseURL+"/v1", catalog), "pi")
+		if err != nil {
+			return launchPreview{}, err
+		}
+		settings := readPiSettingsReadOnly(piUserDir())
+		settings["defaultProvider"] = "akproxy"
+		settings["defaultModel"] = model
+		settingsContent, err := marshalPretty(settings, "pi")
+		if err != nil {
+			return launchPreview{}, err
+		}
+		return launchPreview{
+			Argv: []string{"pi"},
+			Env: map[string]string{
+				CodexKeyEnv:           displayKey,
+				"PI_CODING_AGENT_DIR": vDir,
+			},
+			Clear: baseClearEnv(),
+			VirtualFiles: []VirtualFileDTO{
+				{Path: modelsPath, Content: modelsContent},
+				{Path: settingsPath, Content: settingsContent},
+			},
+		}, nil
+	default:
+		return launchPreview{}, usageError("unknown_command", map[string]string{"command": name}, nil)
+	}
 }
 
 func inheritPiUserDir(userDir, tempDir string, settings map[string]any) string {

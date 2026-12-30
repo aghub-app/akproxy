@@ -176,6 +176,16 @@ func isInterruptError(err error) bool {
 	return false
 }
 
+// silentExitError signals a typed non-zero exit code for diagnostic commands
+// (doctor, healthcheck, setting validate) that already wrote their own output.
+type silentExitError struct {
+	code int
+}
+
+func (e silentExitError) Error() string {
+	return fmt.Sprintf("exit status %d", e.code)
+}
+
 // ExitCode maps any CLI error to the documented process exit status:
 //   - 0: ok
 //   - 2: usage/confirm/non-interactive/remote-unsupported/uninitialized/migration
@@ -185,6 +195,13 @@ func isInterruptError(err error) bool {
 func ExitCode(err error) int {
 	if err == nil {
 		return 0
+	}
+	var silent silentExitError
+	if errors.As(err, &silent) {
+		if silent.code > 0 {
+			return silent.code
+		}
+		return 1
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
@@ -297,9 +314,13 @@ func renderError(w io.Writer, err error, lang Lang, jsonOut, verbose bool) {
 	if err == nil || w == nil {
 		return
 	}
-	// Pass-through child processes already wrote their own output to stderr.
+	// Pass-through child processes and self-rendered diagnostic commands already wrote their output.
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
+		return
+	}
+	var silent silentExitError
+	if errors.As(err, &silent) {
 		return
 	}
 	ce := normalizeCLIError(err)

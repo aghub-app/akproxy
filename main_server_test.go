@@ -115,4 +115,29 @@ func TestServerCLIDispatch(t *testing.T) {
 	if !handled || code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "nothing was changed") {
 		t.Fatalf("unknown flag = (%v, %d, out=%q, err=%q)", handled, code, stdout.String(), stderr.String())
 	}
+
+	// version --json dispatches to CLI and propagates buildRevision and server buildMode.
+	prevRev := buildRevision
+	prevCLICommit := cli.BuildCommit
+	prevCLIMode := cli.BuildMode
+	t.Cleanup(func() {
+		buildRevision = prevRev
+		cli.BuildCommit = prevCLICommit
+		cli.BuildMode = prevCLIMode
+	})
+	buildRevision = "deadbeef1234"
+	cli.BuildCommit = ""
+	cli.BuildMode = "cli"
+	stdout.Reset()
+	stderr.Reset()
+	handled, code = dispatchServerArgs([]string{"version", "--json"}, &stdout, &stderr, func(string) error {
+		t.Fatal("device worker should not run for version")
+		return nil
+	})
+	if !handled || code != 0 || stderr.Len() != 0 {
+		t.Fatalf("version --json = (%v, %d, out=%q, err=%q)", handled, code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"mode": "server"`) || !strings.Contains(stdout.String(), `"commit": "deadbeef1234"`) || !strings.Contains(stdout.String(), `"version": "2.3.4"`) {
+		t.Fatalf("version --json unexpected output:\n%s", stdout.String())
+	}
 }

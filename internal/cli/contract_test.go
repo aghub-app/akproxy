@@ -479,9 +479,15 @@ func TestEveryCommandRefusesUnknownFlags(t *testing.T) {
 		paths = append(paths, []string{"help"})
 	}
 
-	if len(paths) < 6 || len(launchers) != 4 {
+	if len(paths) < 15 || len(launchers) != 4 {
 		t.Fatalf("unexpected command tree: paths=%v launchers=%v", paths, launchers)
 	}
+	// Also test key command aliases explicitly.
+	paths = append(paths,
+		[]string{"settings", "validate"},
+		[]string{"config", "validate"},
+		[]string{"completions"},
+	)
 
 	assertZeroWrites := func(t *testing.T) {
 		t.Helper()
@@ -924,6 +930,33 @@ func TestBilingualErrorRenderingAndZeroChineseLeakage(t *testing.T) {
 		renderError(&zhBuf, &CLIError{App: appErr, Outcome: OutcomeUnchanged, ExitCode: 1}, LangZH, false, true)
 		if !strings.Contains(zhBuf.String(), "["+string(code)+"]") || !strings.Contains(zhBuf.String(), "：未做任何更改") {
 			t.Fatalf("code %s zh human output malformed: %q", code, zhBuf.String())
+		}
+	}
+
+	// Verify all CLI_USAGE_ERROR reasons render cleanly in both en (zero Chinese) and zh-CN.
+	for _, reason := range []string{
+		"unknown_flag", "missing_flag_value", "unknown_command", "unexpected_args",
+		"missing_arg", "flag_as_arg", "launcher_json", "invalid_port", "invalid_lang",
+		"invalid_agent", "agent_requires_effective", "empty_flag", "client_key_hash_prefix",
+		"client_key_short_sha256", "client_key_ambiguous", "client_key_not_found",
+		"incomplete_launch", "invalid_filter", "invalid_shell", "invalid_format",
+		"invalid_timeout", "invalid_url", "invalid_public_url", "completion_json",
+	} {
+		ue := usageError(reason, map[string]string{
+			"flag":    "--test",
+			"value":   "bad",
+			"pattern": "[bad",
+			"env":     "AKPROXY_PUBLIC_URL",
+			"kind":    "env",
+		}, nil)
+		var enBuf, zhBuf bytes.Buffer
+		renderError(&enBuf, ue, LangEN, false, false)
+		renderError(&zhBuf, ue, LangZH, false, false)
+		if enBuf.Len() == 0 || containsHan(enBuf.String()) {
+			t.Fatalf("usage reason %q leaked Chinese under --lang en: %q", reason, enBuf.String())
+		}
+		if zhBuf.Len() == 0 {
+			t.Fatalf("usage reason %q produced empty zh-CN error", reason)
 		}
 	}
 

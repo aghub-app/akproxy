@@ -24,8 +24,18 @@ import (
 // Version is the release injected at build time. Dev builds stay "dev".
 var Version = "dev"
 
+// BuildCommit is the git revision injected at build time (empty when unset).
+var BuildCommit = ""
+
+// BuildMode identifies the binary entrypoint ("cli" or "server").
+var BuildMode = "cli"
+
 // fetchModels may be set by tests to override live HTTP /v1/models fetching.
 var fetchModels func(address, apiKey string) ([]string, error)
+
+// resolveUserPaths may be overridden in tests to prove fast-path commands
+// never invoke desktop.Resolve() / os.UserConfigDir().
+var resolveUserPaths = desktop.Resolve
 
 // Option customizes Execute behavior (used primarily in tests).
 type Option func(*execConfig)
@@ -79,6 +89,15 @@ type cliContext struct {
 	resolvedPaths   desktop.Paths
 	pathsResolved   bool
 	customConfigDir bool
+	fastPath        bool
+	activeBackend   Backend
+}
+
+func (c *cliContext) backend() Backend {
+	if c.activeBackend == nil {
+		c.activeBackend = newLocalOfflineBackend(c)
+	}
+	return c.activeBackend
 }
 
 func (c *cliContext) isTerminal() bool {
@@ -133,7 +152,7 @@ func (c *cliContext) paths() (desktop.Paths, error) {
 		c.pathsResolved = true
 		return c.resolvedPaths, nil
 	}
-	resolved, err := desktop.Resolve()
+	resolved, err := resolveUserPaths()
 	if err != nil {
 		return desktop.Paths{}, wrapWithOutcome(err, OutcomeUnchanged)
 	}
@@ -217,6 +236,16 @@ func (c *cliContext) proxyClient(paths desktop.Paths) (string, string, error) {
 	)
 }
 
+func (c *cliContext) proxyClientDetailed(paths desktop.Paths) (resolvedProxyClient, error) {
+	return resolveProxyClientDetailed(
+		paths,
+		int(c.flags.port),
+		c.flagChanged("port"),
+		c.flags.clientKey.val,
+		c.flagChanged("client-key"),
+	)
+}
+
 func effectiveVersion() string {
 	if v := strings.TrimSpace(Version); v != "" {
 		return v
@@ -276,13 +305,16 @@ func Execute(stdout, stderr io.Writer, args []string, opts ...Option) error {
 		}
 		jsonOut := ctx.flags.jsonOut || hints.jsonOut
 		verbose := ctx.flags.verbose || hints.verbose
-		lang := ctx.lang(false, hints.langVal, hints.langSet, hints.configDir)
+		lang := ctx.lang(ctx.fastPath, hints.langVal, hints.langSet, hints.configDir)
 		renderError(stderr, err, lang, jsonOut, verbose)
 	}
 	return err
 }
 
 func executeWithRoot(sigCtx context.Context, ctx *cliContext, root *cobra.Command, args []string) error {
+	if isFastPathInvocation(root, args) {
+		ctx.fastPath = true
+	}
 	split := splitLauncherArgs(root, args)
 	if split.invalidFlag != "" {
 		return usageError("", map[string]string{
@@ -361,7 +393,18 @@ func newRoot(ctx *cliContext, lang Lang) *cobra.Command {
 
 	root.AddCommand(
 		modelCommand(ctx, lang),
+		modelsCommand(ctx, lang),
+		agentCommand(ctx, lang),
+		agentsCommand(ctx, lang),
+		statusCommand(ctx, lang),
 		usageCommand(ctx, lang),
+		doctorCommand(ctx, lang),
+		healthcheckCommand(ctx, lang),
+		connectCommand(ctx, lang),
+		envCommand(ctx, lang),
+		settingCommand(ctx, lang),
+		versionCommand(ctx, lang),
+		completionCommand(ctx, lang),
 		providerCommand(lang, "claude"),
 		providerCommand(lang, "codex"),
 		providerCommand(lang, "opencode"),
