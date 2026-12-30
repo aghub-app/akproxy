@@ -33,7 +33,22 @@ export async function checkPlugins(page, locale, theme) {
   assert.equal(await page.locator(".plugin-entry").count(), 4);
   await screenshot("plugins");
   await page.getByText(title("网关重写", "Gateway rewrites"), { exact: true }).click();
-  await page.getByText("模型重定向", { exact: true }).click();
+  const setup = button(title("去配置", "Configure"));
+  async function installGateway(name) {
+    await page.locator(".plugin-left").filter({ hasText: name }).click();
+    await dialog.locator(".plugin-advice").waitFor();
+    assert.equal(await dialog.locator('input, textarea, summary, [role="switch"], [role="combobox"]').count(), 0);
+    await button(title("安装并启用", "Install and enable")).click();
+    await dialog.waitFor({ state: "hidden" });
+    const enabled = page.getByRole("switch", { name: new RegExp(name) });
+    await enabled.waitFor();
+    assert.equal(await enabled.getAttribute("aria-checked"), "true");
+  }
+  await installGateway("模型重定向");
+  await setup.click();
+  const original = page.getByLabel(title("原模型", "Original model"));
+  assert.equal(await original.inputValue(), "");
+  await original.fill("fast");
   await page.getByLabel(title("目标模型", "Target model")).fill("v0-pro");
   await screenshot("mapping");
   await button(title("保存", "Save")).click();
@@ -42,6 +57,19 @@ export async function checkPlugins(page, locale, theme) {
   assert.equal(await page.getByLabel(title("目标模型", "Target model")).inputValue(), "v0-pro");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
+  await installGateway("系统提示词");
+  await setup.click();
+  await dialog.locator("textarea").fill("unsaved");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".plugin-left").filter({ hasText: "系统提示词" }).click();
+  assert.equal(await dialog.locator("textarea").inputValue(), "");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await installGateway("工具参数修复");
+  const success = page.locator('[data-slot="toast-root"]').filter({ hasText: "工具参数修复" });
+  await success.waitFor();
+  assert.equal(await success.locator('[data-slot="toast-action"]').count(), 0);
   await screenshot("gateway");
   await go("subscriptions");
   await button(title("添加订阅", "Add subscription")).click();
@@ -52,8 +80,10 @@ export async function checkPlugins(page, locale, theme) {
   await dialog.locator(".picker-service-item").filter({ hasText: "Vercel v0" }).click();
   await dialog.getByText("@magpie-community/opencode-v0-auth").waitFor();
   await screenshot("install");
-  await button(title("编辑", "Edit")).click();
-  assert.equal(await dialog.locator("textarea").inputValue(), "api.v0.dev");
+  const hosts = dialog.locator(".plugin-source [data-slot=tooltip-trigger]");
+  assert.equal(await hosts.innerText(), "api.v0.dev");
+  assert.equal(await dialog.getByRole("button", { name: title("编辑", "Edit") }).count(), 0);
+  assert.ok(await hosts.evaluate(el => el.scrollWidth <= el.clientWidth && el.tabIndex < 0));
   await button(title("返回", "Back")).click();
   assert.equal(await dialog.getByRole("searchbox").inputValue(), "v0");
   await dialog.locator(".picker-service-item").filter({ hasText: "Vercel v0" }).click();
@@ -92,6 +122,102 @@ export async function checkPlugins(page, locale, theme) {
   await dialog.getByText(title("删除", "Delete"), { exact: true }).click();
   await dialog.getByText(title("删除", "Delete"), { exact: true }).click();
   await card.waitFor({ state: "detached" });
+  const size = page.viewportSize();
+  await page.setViewportSize({width: 820, height: 555});
+  await page.goto("https://desktop.test/index.html?mode=plugin-layout#/plugins");
+  await page.locator(".plugin-left").filter({hasText: "GitHub Copilot"}).click();
+  await dialog.locator(".plugin-source [tabindex='0']").waitFor();
+  assert.ok(await hosts.evaluate(el => {
+    const style = getComputedStyle(el);
+    return el.scrollWidth > el.clientWidth && style.textOverflow === "ellipsis" &&
+      style.whiteSpace === "nowrap" && el.clientHeight <= parseFloat(style.lineHeight) + 1;
+  }));
+  await hosts.hover();
+  const tooltip = page.locator('[data-slot="tooltip-popup"]');
+  await tooltip.waitFor();
+  assert.equal((await tooltip.innerText()).trim().split("\n").length, 15);
+  await dialog.locator("summary").click();
+  const footer = dialog.locator('[data-slot="dialog-footer"], .detail-aside');
+  const insideWindow = async () => {
+    await dialog.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map(a => a.finished.catch(() => {})));
+    });
+    assert.ok(await footer.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+  };
+  await insideWindow();
+  assert.ok(await dialog.locator("textarea").evaluateAll(nodes => nodes.length === 2 && nodes.every(el =>
+    el.getBoundingClientRect().bottom <= el.parentElement.getBoundingClientRect().bottom + 1)));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".plugin-left").filter({hasText: "Vercel v0"}).click();
+  await button(title("安装并启用", "Install and enable")).click();
+  const alert = dialog.getByRole("alert");
+  await alert.waitFor();
+  assert.ok(await dialog.evaluate(el => {
+    const warning = el.querySelector(".plugin-advice");
+    const error = el.querySelector("[role=alert]");
+    return error.getBoundingClientRect().top - warning.getBoundingClientRect().bottom >= 12 &&
+      error.querySelector("svg") && getComputedStyle(error.querySelector("p")).color !== getComputedStyle(warning).color;
+  }));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state: "hidden"});
+  await go("subscriptions");
+  await button(title("添加订阅", "Add subscription")).click();
+  await dialog.getByRole("searchbox").fill("github");
+  const choices = dialog.locator(".picker-service-item").filter({hasText: "GitHub Copilot"});
+  await choices.getByText(title("内置", "Built-in")).waitFor();
+  await choices.getByText(title("Magpie 社区", "Magpie community")).click();
+  await dialog.getByLabel("Account name").fill("demo");
+  const secret = dialog.getByLabel("Password");
+  assert.equal(await secret.getAttribute("type"), "password");
+  assert.ok(await dialog.locator('[type=submit]').isDisabled());
+  await secret.fill("test-value");
+  await dialog.getByRole("combobox").click();
+  await page.getByRole("option", {name: "Token"}).click();
+  const deployment = dialog.getByRole("combobox", {name: "Deployment"});
+  await deployment.getByText("GitHub.com").waitFor();
+  await deployment.click();
+  await page.getByRole("option", {name: "GitHub Enterprise"}).click();
+  assert.ok(await deployment.evaluate(el => {
+    const field = el.closest("form").querySelector('[data-slot="input-control"]');
+    const a = el.getBoundingClientRect(), b = field.getBoundingClientRect();
+    return Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1 &&
+      getComputedStyle(el).borderRadius === getComputedStyle(field).borderRadius;
+  }));
+  assert.equal(await dialog.locator('input[data-slot="input"]').count(), 1);
+  const access = dialog.getByLabel("Access token");
+  assert.equal(await access.getAttribute("type"), "password");
+  assert.equal(await access.inputValue(), "");
+  await access.fill("dummy");
+  await dialog.locator('[type=submit]').click();
+  await dialog.waitFor({state: "hidden"});
+  assert.deepEqual(await page.evaluate(() => window.pluginLogin), {method: 1, key: "", inputs: {site: "enterprise", access: "dummy"}});
+  await page.locator(".subscription-grid li").filter({hasText: "GitHub Copilot"}).locator(".source-open").click();
+  await dialog.getByText("demo-model-0", {exact:true}).waitFor();
+  await insideWindow();
+  const checkLayout = () => dialog.evaluate(el => {
+    const aside = el.querySelector(".detail-aside").getBoundingClientRect();
+    const models = el.querySelector(".detail-layout > section").getBoundingClientRect();
+    const [first, second] = [...el.querySelectorAll(".model-tile")].map(x => x.getBoundingClientRect());
+    return aside.right < models.left && Math.abs(aside.top - models.top) < 1 &&
+      first.right < second.left && first.top === second.top && !el.querySelector(".detail-usage") &&
+      el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+  });
+  assert.ok(await checkLayout());
+  const actions = dialog.locator(".detail-aside button").first();
+  const position = await actions.boundingBox();
+  await dialog.getByRole("searchbox").fill("demo-model-94");
+  assert.equal(await dialog.locator(".model-tile").count(), 1);
+  await dialog.getByRole("searchbox").fill("");
+  // Near the bottom ModelList loads the next page and removes "Show more".
+  await dialog.locator("section [data-slot=scroll-area-viewport]").evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await dialog.getByText("demo-model-94", {exact:true}).click();
+  await insideWindow();
+  assert.ok(await checkLayout());
+  assert.deepEqual(await actions.boundingBox(), position);
+  await page.setViewportSize(size);
   await page.goto("https://desktop.test/index.html?mode=artwork#/plugins");
   const tile = (name) => page.locator('.plugin-tile[data-kind="' + name + '"]');
   await tile("alias").locator("svg").waitFor();

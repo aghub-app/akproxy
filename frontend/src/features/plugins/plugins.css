@@ -236,22 +236,32 @@
 .plugin-left:focus-visible .plugin-hint {
   opacity: 1;
 }
-.plugin-hosts {
-  margin-top: 8px;
-  font-size: 14px;
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
+.plugin-dialog:has(> .detail-layout) {
+  height: 36rem;
+  max-width: 56rem;
+  overflow: hidden;
 }
-.plugin-hosts span {
-  color: var(--taste-soft);
+.plugin-dialog [data-slot="dialog-header"],
+.plugin-dialog [data-slot="dialog-footer"] {
   flex-shrink: 0;
 }
-.plugin-hosts code {
+.plugin-dialog .dialog-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   overflow-wrap: anywhere;
-  font-size: 12px;
-  flex: 1;
+  /* Leave room for the focus ring on the first input. */
+  margin-block-start: -4px;
+  padding-block-start: 4px;
 }
-.plugin-hosts button {
-  flex-shrink: 0;
+.plugin-dialog [data-slot="textarea"] {
+  field-sizing: fixed;
+  resize: vertical;
+  max-height: 32vh;
+  overflow: auto;
+}
+.plugin-dialog .field-label,
+.plugin-dialog [data-slot="select-trigger"] {
+  min-width: 0;
+  max-width: 100%;
 }

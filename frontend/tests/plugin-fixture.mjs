@@ -40,7 +40,6 @@ const packages = [
     "Redirect requests to another model and retain the original name in replies.",
     "0.1.2",
     "",
-    true,
   ],
   [
     "middleware-codex-image-history",
@@ -80,8 +79,8 @@ const packages = [
   auto: false,
   error: "",
   hosts: host ? [host] : [],
-  options: slug === "middleware-model-map" ? '{"mapping":{"fast":"gpt-5"}}' : "",
-  example: "",
+  options: "",
+  example: slug === "middleware-model-map" ? '{"mapping":{"fast":"gpt-5"}}' : "",
   services: host
     ? [
         {
@@ -97,6 +96,32 @@ const packages = [
     : [],
 }));
 const mode = new URLSearchParams(location.search).get("mode");
+if (mode === "plugin-layout") {
+  const p = packages[0];
+  p.package = "@magpie-community/opencode-copilot-auth";
+  p.name = "GitHub Copilot";
+  p.description = "连接个人或企业账号。";
+  p.descriptionEN = "Connect a personal or enterprise account.";
+  p.hosts = Array.from({length: 15}, (_, i) => "api" + i + ".example.test");
+  p.example = JSON.stringify({ rules: p.hosts });
+  const s = p.services[0];
+  s.id = "copilot";
+  s.name = p.name;
+  s.usage = false;
+  s.models = Array.from({length: 95}, (_, i) => "demo-model-" + i);
+  s.methods = [
+    { type: "oauth", label: "Account", prompts: JSON.stringify([
+      {key: "username", type: "input", message: "Account name"},
+      {key: "secret", type: "password", message: "Password", required: true},
+    ]) },
+    { type: "api", label: "Token", keyless: true, prompts: JSON.stringify([
+      {key: "site", type: "select", message: "Deployment", options: [
+        {value: "public", label: "GitHub.com"}, {value: "enterprise", label: "GitHub Enterprise"},
+      ]},
+      {key: "access", type: "password", message: "Access token"},
+    ]) },
+  ];
+}
 if (mode === "artwork") {
   const mock = (slug, name, icon) => ({
     ...packages[1],
@@ -114,7 +139,7 @@ const get = (name) => packages.find((p) => p.package === name);
 export async function PluginDirectory(refresh) {
   if (mode === "server") throw Error("Server called desktop-only plugin API");
   if (mode === "offline" && refresh) throw Error("Offline");
-  return mode === "plugins" || mode === "offline" || mode === "artwork" ? structuredClone(packages) : [];
+  return ["plugins", "plugin-layout", "offline", "artwork"].includes(mode) ? structuredClone(packages) : [];
 }
 export async function ReviewPlugin(name) {
   const p = get(name);
@@ -122,6 +147,8 @@ export async function ReviewPlugin(name) {
 }
 export async function InstallPlugin(grant) {
   if (grant.integrity !== "fixture-integrity") throw Error("Missing approval");
+  if (mode === "plugin-layout" && get(grant.package).name === "Vercel v0")
+    throw {code: "PLUGIN_ERROR", params: {reason: "plugin_failed"}};
   get(grant.package).installed = true;
   await EnablePlugin(grant.package, true);
 }
@@ -140,8 +167,13 @@ export async function RemovePlugin(name) {
 export async function ForgetPluginAccount(name) {
   get(name).services[0].account = "";
 }
-export async function BeginPluginLogin(_token, name, id, method, key) {
+export async function BeginPluginLogin(_token, name, id, method, key, inputs) {
   const p = get(name);
+  if (mode === "plugin-layout") {
+    window.pluginLogin = { method, key, inputs };
+    p.services[0].account = "studio@example.test";
+    return {};
+  }
   if (!p.enabled || p.services[0].id !== id || method !== 0 || !key) throw Error("Unexpected sign-in");
   p.services[0].account = "••••••••" + key.slice(-4);
   return { URL: "", Method: "", Instructions: "" };

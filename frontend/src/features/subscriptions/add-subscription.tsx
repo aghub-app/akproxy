@@ -123,7 +123,7 @@ export function AddSubscription({ session }: { session: LoginSession }) {
       onOpenChange={(open) => { if (!open) closeAddDialog(); }}
     >
       <DialogPopup
-        className={choice?"max-w-md":selectedService === null ? "max-w-xl" : undefined}
+        className={choice ? "plugin-dialog max-w-md" : selectedService === null ? "max-w-xl" : undefined}
         closeProps={{ "aria-label": t("关闭") }}
       >
         {choice?<ProviderFlow choice={choice} back={()=>pick(null)} close={closeAddDialog}/>:selectedService === null ? (

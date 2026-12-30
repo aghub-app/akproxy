@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { ChevronRight } from "kubai-icons-react/line";
@@ -15,32 +15,51 @@ import { Review, ConfirmChange, Configure } from "./manage";
 
 type Selection = { item: Listing; mode: "review" | "configure" | "disable" | "remove" };
 
+const setupAfterInstall = new Set([
+  "@magpie-community/middleware-model-map",
+  "@magpie-community/middleware-system-prompt",
+]);
+
 export function PluginsPage() {
   const { t } = usePresentation();
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("provider");
-  const [selection, select] = useState<Selection | null>(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
   const { entries, local, catalog } = usePlugins(true);
   const navigate = useNavigate();
+  const gateway = kind === "middleware";
+  const setupToast = useRef<string | null>(null);
+  const dismissSetup = useCallback(() => {
+    if (setupToast.current) toastManager.close(setupToast.current);
+    setupToast.current = null;
+  }, []);
+  useEffect(() => dismissSetup, [gateway, dismissSetup]);
+  function select(next: Selection | null) {
+    dismissSetup();
+    setSelection(next);
+  }
   const close = () => select(null);
   const filtered = entries.filter((item) => (item.kind === kind || item.kind === "dual") && contains(item, query));
   const failure = local.isError ? local : catalog.isError ? catalog : null;
   function installed(item: Listing) {
     close();
-    const canAdd = item.services?.some((s) => s.active && !s.account);
+    const configure = gateway && setupAfterInstall.has(item.package);
+    const canAdd = !gateway && item.services?.some((s) => s.active && !s.account);
     const id = toastManager.add({
       type: "success",
       title: t("已安装 {name}", { name: item.name }),
-      actionProps: canAdd
+      actionProps: configure || canAdd
         ? {
-            children: t("添加订阅"),
+            children: configure ? t("去配置") : t("添加订阅"),
             onClick: () => {
+              if (configure) return select({ item, mode: "configure" });
               toastManager.close(id);
               void navigate("/subscriptions?add=1&plugin=" + encodeURIComponent(item.package));
             },
           }
         : undefined,
     });
+    if (configure) setupToast.current = id;
   }
   return (
     <>
@@ -88,10 +107,10 @@ export function PluginsPage() {
           if (!v) close();
         }}
       >
-        <DialogPopup className="max-w-md" closeProps={{ "aria-label": t("关闭") }}>
+        <DialogPopup className="plugin-dialog max-w-md" closeProps={{ "aria-label": t("关闭") }}>
           {selection &&
             (selection.mode === "review" ? (
-              <Review item={selection.item} back={close} done={installed} />
+              <Review item={selection.item} fromGateway={gateway} back={close} done={installed} />
             ) : selection.mode === "configure" ? (
               <Configure
                 item={selection.item}

@@ -17,6 +17,7 @@ import (
 type Method struct {
 	Type, Label string
 	Prompts     json.RawMessage
+	Keyless     bool
 }
 type ProviderInfo struct {
 	ID, Name                        string

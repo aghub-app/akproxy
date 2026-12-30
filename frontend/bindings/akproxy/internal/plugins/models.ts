@@ -44,6 +44,7 @@ export interface LoginMethod {
     "type": string;
     "label": string;
     "prompts": string;
+    "keyless": boolean;
 }
 
 export interface ServiceInfo {
