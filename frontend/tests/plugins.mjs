@@ -27,22 +27,57 @@ export async function checkPlugins(page, locale, theme) {
       .locator('a[href="#/' + path + '"]')
       .first()
       .click();
+  const store = button(title("插件商城", "Plugin store"));
+  const back = button(title("已安装", "Installed"));
+  const find = page.locator(".plugin-tools").getByRole("searchbox");
+  const gateway = page.getByRole("radio", { name: title("网关重写", "Gateway rewrites") });
+  const provider = page.getByRole("radio", { name: title("供应商", "Providers") });
+  const storeCard = (name) => page.locator(".plugin-store-card").filter({ hasText: name });
   await page.goto("https://desktop.test/index.html?mode=plugins#/plugins");
-  await page.locator(".plugin-entry").first().waitFor();
-  assert.equal(await page.getByRole("radio").count(), 2);
-  assert.equal(await page.locator(".plugin-entry").count(), 4);
+  await store.waitFor();
+  assert.equal(await page.getByRole("radio").count(), 0);
+  assert.equal(await page.locator(".plugin-entry").count(), 1);
+  assert.equal(await page.evaluate(() => window.catalogRequests ?? 0), 0);
   await screenshot("plugins");
-  await page.getByText(title("网关重写", "Gateway rewrites"), { exact: true }).click();
+  // With no cached community list, a miss should carry the query into the
+  // right category once discovery completes.
+  await find.fill("model-map");
+  await button(title("去商城搜索", "Search the store")).click();
+  await storeCard("模型重定向").waitFor();
+  assert.equal(await gateway.getAttribute("aria-checked"), "true");
+  assert.equal(await find.inputValue(), "model-map");
+  assert.equal(await page.locator(".plugin-store-card").count(), 1);
+  await provider.click();
+  assert.equal(await page.getByRole("radio").count(), 2);
+  assert.equal(await find.inputValue(), "");
+  assert.equal(await page.locator(".plugin-store-card").count(), 3);
+  await screenshot("store");
+  await find.fill("kiro");
+  await gateway.click();
+  assert.equal(await find.inputValue(), "model-map");
+  await find.fill("");
+  await storeCard("系统提示词").waitFor();
+  // Measure the grid independent of the category's animated translateY.
+  const cells = await page.locator(".plugin-store-card").evaluateAll((cards) =>
+    cards.map(el => ({ top: el.offsetTop, left: el.offsetLeft, right: el.offsetLeft + el.offsetWidth,
+      overflow: el.scrollWidth - el.clientWidth })),
+  );
+  assert.equal(cells[0].top, cells[1].top);
+  assert.ok(cells[0].right < cells[1].left);
+  assert.deepEqual(cells.filter(cell => cell.overflow > 0), []);
   const setup = button(title("去配置", "Configure"));
   async function installGateway(name) {
-    await page.locator(".plugin-left").filter({ hasText: name }).click();
+    const card = storeCard(name);
+    const index = () => card.evaluate(el => [...el.parentElement.children].indexOf(el));
+    const before = await index();
+    await card.click();
     await dialog.locator(".plugin-advice").waitFor();
     assert.equal(await dialog.locator('input, textarea, summary, [role="switch"], [role="combobox"]').count(), 0);
     await button(title("安装并启用", "Install and enable")).click();
     await dialog.waitFor({ state: "hidden" });
-    const enabled = page.getByRole("switch", { name: new RegExp(name) });
-    await enabled.waitFor();
-    assert.equal(await enabled.getAttribute("aria-checked"), "true");
+    await card.getByText(title("已安装", "Installed"), {exact: true}).waitFor();
+    assert.equal(await index(), before);
+    assert.equal(await page.getByRole("switch").count(), 0);
   }
   await installGateway("模型重定向");
   await setup.click();
@@ -62,7 +97,7 @@ export async function checkPlugins(page, locale, theme) {
   await dialog.locator("textarea").fill("unsaved");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
-  await page.locator(".plugin-left").filter({ hasText: "系统提示词" }).click();
+  await storeCard("系统提示词").click();
   assert.equal(await dialog.locator("textarea").inputValue(), "");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
@@ -71,6 +106,23 @@ export async function checkPlugins(page, locale, theme) {
   await success.waitFor();
   assert.equal(await success.locator('[data-slot="toast-action"]').count(), 0);
   await screenshot("gateway");
+  await back.click();
+  assert.equal(await find.inputValue(), "model-map");
+  await find.fill("");
+  assert.equal(await page.locator(".plugin-collection").count(), 2);
+  assert.equal(await page.locator(".plugin-entry").count(), 4);
+  for (const name of ["模型重定向", "系统提示词", "工具参数修复"]) {
+    assert.equal(await page.getByRole("switch", { name: new RegExp(name) }).getAttribute("aria-checked"), "true");
+  }
+  await store.click();
+  assert.equal(await find.inputValue(), "kiro");
+  await gateway.click();
+  assert.equal(await storeCard("模型重定向").count(), 0);
+  await find.fill("model-map");
+  await storeCard("模型重定向").click();
+  assert.equal(await page.getByLabel(title("目标模型", "Target model")).inputValue(), "v0-pro");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state:"hidden"});
   await go("subscriptions");
   await button(title("添加订阅", "Add subscription")).click();
   await dialog.getByRole("button", { name: "Cursor", exact: true }).waitFor();
@@ -136,6 +188,7 @@ export async function checkPlugins(page, locale, theme) {
   const tooltip = page.locator('[data-slot="tooltip-popup"]');
   await tooltip.waitFor();
   assert.equal((await tooltip.innerText()).trim().split("\n").length, 15);
+  await screenshot("scope");
   await dialog.locator("summary").click();
   const footer = dialog.locator('[data-slot="dialog-footer"], .detail-aside');
   const insideWindow = async () => {
@@ -149,7 +202,8 @@ export async function checkPlugins(page, locale, theme) {
     el.getBoundingClientRect().bottom <= el.parentElement.getBoundingClientRect().bottom + 1)));
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
-  await page.locator(".plugin-left").filter({hasText: "Vercel v0"}).click();
+  await store.click();
+  await storeCard("Vercel v0").click();
   await button(title("安装并启用", "Install and enable")).click();
   const alert = dialog.getByRole("alert");
   await alert.waitFor();
@@ -159,6 +213,7 @@ export async function checkPlugins(page, locale, theme) {
     return error.getBoundingClientRect().top - warning.getBoundingClientRect().bottom >= 12 &&
       error.querySelector("svg") && getComputedStyle(error.querySelector("p")).color !== getComputedStyle(warning).color;
   }));
+  await screenshot("error");
   await page.keyboard.press("Escape");
   await dialog.waitFor({state: "hidden"});
   await go("subscriptions");
@@ -166,6 +221,7 @@ export async function checkPlugins(page, locale, theme) {
   await dialog.getByRole("searchbox").fill("github");
   const choices = dialog.locator(".picker-service-item").filter({hasText: "GitHub Copilot"});
   await choices.getByText(title("内置", "Built-in")).waitFor();
+  await screenshot("same");
   await choices.getByText(title("Magpie 社区", "Magpie community")).click();
   await dialog.getByLabel("Account name").fill("demo");
   const secret = dialog.getByLabel("Password");
@@ -188,6 +244,7 @@ export async function checkPlugins(page, locale, theme) {
   const access = dialog.getByLabel("Access token");
   assert.equal(await access.getAttribute("type"), "password");
   assert.equal(await access.inputValue(), "");
+  await screenshot("form");
   await access.fill("dummy");
   await dialog.locator('[type=submit]').click();
   await dialog.waitFor({state: "hidden"});
@@ -204,6 +261,7 @@ export async function checkPlugins(page, locale, theme) {
       el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
   });
   assert.ok(await checkLayout());
+  await screenshot("models");
   const actions = dialog.locator(".detail-aside button").first();
   const position = await actions.boundingBox();
   await dialog.getByRole("searchbox").fill("demo-model-94");
@@ -219,6 +277,9 @@ export async function checkPlugins(page, locale, theme) {
   assert.deepEqual(await actions.boundingBox(), position);
   await page.setViewportSize(size);
   await page.goto("https://desktop.test/index.html?mode=artwork#/plugins");
+  await back.waitFor();
+  await back.click();
+  await button(title("浏览插件商城", "Browse plugin store")).click();
   const tile = (name) => page.locator('.plugin-tile[data-kind="' + name + '"]');
   await tile("alias").locator("svg").waitFor();
   await tile("inferyard").locator("img").evaluate((el) => el.decode());
@@ -234,10 +295,14 @@ export async function checkPlugins(page, locale, theme) {
   await dialog.getByText(/local files|本机文件/).waitFor();
   assert.ok(await button(title("安装并启用", "Install and enable")).isDisabled());
   await page.goto("https://desktop.test/index.html?mode=offline#/plugins");
+  await store.click();
   await page
     .getByText(title("插件目录暂时无法更新", "Could not refresh the plugin directory"), { exact: true })
     .waitFor();
+  await storeCard("Vercel v0").waitFor();
+  await back.click();
   await page.locator(".plugin-entry").first().waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
   await page.goto("https://desktop.test/index.html?mode=server#/plugins");
   await page.waitForURL(/#\/$/);
   assert.equal(await page.locator('a[href="#/plugins"]').count(), 0);
