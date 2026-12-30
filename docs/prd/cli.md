@@ -99,7 +99,7 @@
 ### 7. 敏感输入、只读边界与初始化规则
 
 - **纯只读零写入 `[P0a/P0b]`**：所有只读路径绝不创建缺失配置目录，绝不隐式把遗留 v1 `sources.json` 写回磁盘（仅内存解码为 v2 视图）；未知参数或参数校验失败一律零磁盘写入。
-- **区分无宿主依赖与纯网络离线 `[P0a/P0b/P1a/P1b]`**：`usage`、`doctor` 默认不依赖运行中宿主但会联网查询；`model get`（不带 `--effective`）、`model clear`、`agent list`/`agents`、`doctor --offline`、`setting list`/`setting get`/`setting validate`、`key list`/`keys`、`source list`/`sources`、`source show`、`account show`、`log`/`logs`、`version`、`completion` 严格不访问网络（`source show` 与 `account show` 绝不触发上游探测或额度刷新）；`connect` 与 `env` 零外部/上游网络请求（存在运行中本机宿主时查询本机回环 Tier 1 `/_akproxy/v1/status`，否则纯离线读取本地配置）。
+- **区分无宿主依赖与纯网络离线 `[P0a/P0b/P1a/P1b]`**：`usage`、`doctor` 默认不依赖运行中宿主但会联网查询；`model get`（不带 `--effective`）、`model clear`、`agent list`/`agents`、`doctor --offline`、`setting validate`、`log`/`logs`、`version`、`completion` 严格不访问网络；`setting list`/`setting get`、`key list`/`keys`、`source list`/`sources`、`source show`、`account show`、`connect` 与 `env` **零外部/上游网络请求**（`source show` 与 `account show` 绝不触发上游探测或额度刷新；存在运行中本机宿主时查询本机回环 Tier 1 `/_akproxy/v1/*`，否则纯离线读取本地配置）。
 - **凭据输入与脱敏 `[P0a/P0b/P1a/P1b]`**：启动器启动子进程前清理环境中的 `AKPROXY_WEB_TOKEN` 等管理与控制面凭据（`[P0a]`）；`usage` 遵循 `app.json` 的 `livestream` 直播打码偏好并支持 `--unredacted`（`[P0a]`）；`doctor`、`agent inspect`、`connect`、`key list`/`keys`、`source list`/`sources`、`account list`/`accounts`、`setting list`/`setting get` 默认脱敏敏感信息（`[P0b/P1b]`）；`env` 未传 `--reveal` 时只输出 `*_BASE_URL` 并在 `stderr` 提示，绝不输出伪造遮罩占位密钥（`[P0b]`）；`log`/`logs` 输出经 `termsafe` 净化剥离控制字符（`[P1a]`）；一切导入密钥/口令的写命令提供 `--*-stdin`、`--*-env` 或隐藏 TTY 输入，不强制明文放进命令行参数（`[P1b]`）。
 - **Day-1 初始化与离线写门禁 `[P1a/P1b]`**：以有效配置状态（`config.yaml` 存在且可读）而非空目录存在与否判定初始化（适配 Docker 空挂载卷）；默认配置目录在参数校验通过后允许自动初始化（`[P1b]` 覆盖 `setting set`/`reset`、`key add`、`source add`、`login` 等离线写操作）；需已初始化配置的操作命令（如不带 `--init` 的 `serve` 及各 P1b 离线写命令）遇到未初始化的自定义 `--config-dir` 时以 `CONFIG_NOT_INITIALIZED`（退出码 `2`、`outcome: "unchanged"`）快速失败，需显式运行 `init` 或 `serve --init`（`status`、`doctor`、`setting validate` 等显式检查/校验命令则直接检查未初始化自定义目录）；离线写命令遇到已初始化但缺少 `ownershipProtocol >= 1` 的遗留无锁配置时以 `CLI_MIGRATION_REQUIRED`（退出码 `2`、`outcome: "unchanged"`）拒绝写入；已存在但损坏或不完整的配置拒绝静默覆盖（`CONFIG_READ_FAILED`）。
 
@@ -281,7 +281,7 @@
 ### 5. 账号与订阅登录（`login` / `account` / `accounts`）
 
 - 提供顶层快捷命令 `login <service>` 与 `account [list|show|login|reauth|refresh|rm]`、薄复数快捷命令 `accounts [service]`（等价 `account list [service]`），覆盖全部十家内置订阅（浏览器 OAuth、设备码与 Key 计划）。
-- `login <service>` / `account login <service>` 支持 `--site kimi|kimi-ai`、`--no-open`、`--timeout <dur>` 以及 Key 计划的 `--api-key-stdin`/`--api-key-env <VAR>`。
+- `login <service>` / `account login <service>` 支持 `--site kimi|kimi-ai`、`--no-open`、`--timeout <dur>` 以及 Key 计划的 `--api-key-stdin`/`--api-key-env <VAR>`；交互式设备码登录（`copilot`/`meta`）及设备码账号重授权拒绝 `--json`（`CLI_NON_INTERACTIVE`，退出码 `2`、`outcome: "unchanged"`）以维护 `--json` 输出流纯净。
 - `account show <id> [--json] [--unredacted]` 为**严格纯只读快照**，绝不触发上游探测或额度查询。
 - `account reauth <id>` 强制执行 `sameAccountStore` 同账号同站点重授权校验（登录到不同账号时不写入，拒绝缺少稳定身份标识的旧版时间戳 Kimi 凭据文件）；`account refresh <id>` 刷新 Key 计划模型目录；`account rm <id>` 删除 OAuth 凭据或 Key 计划记录并在非交互环境下要求 `-y`/`--yes`（否则 `CLI_CONFIRM_REQUIRED`，退出码 `2`、`outcome: "unchanged"`）。
 
