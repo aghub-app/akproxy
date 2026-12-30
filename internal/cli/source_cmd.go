@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -168,7 +169,7 @@ func apiSourceToDTO(src desktop.APISource, redact bool) SourceItemDTO {
 	}
 	baseURL := src.BaseURL
 	if strings.TrimSpace(baseURL) != "" {
-		baseURL = desktop.RedactProxyURL(baseURL)
+		baseURL = redactSourceBaseURL(baseURL)
 	}
 	return SourceItemDTO{
 		ID:         src.ID,
@@ -180,6 +181,30 @@ func apiSourceToDTO(src desktop.APISource, redact bool) SourceItemDTO {
 		ModelCount: src.ModelCount,
 		UpdatedAt:  src.UpdatedAt,
 	}
+}
+
+// redactSourceBaseURL strips query/fragment and redacts userinfo from an HTTP(S)
+// API source URL while preserving valid API paths such as /v1 or /….
+func redactSourceBaseURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	if containsControlRune(u.Host) || containsControlRune(u.Path) {
+		return ""
+	}
+	if u.User != nil {
+		return scheme + "://[REDACTED]@" + u.Host + u.Path
+	}
+	return scheme + "://" + u.Host + u.Path
 }
 
 func sourceModelsToDTO(models []desktop.APISourceModel) []SourceModelDTO {

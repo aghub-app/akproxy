@@ -290,6 +290,8 @@ func runHealthcheck(reqCtx context.Context, ctx *cliContext, opts healthcheckOpt
 		targetKind = "admin"
 	}
 
+	dynamicTarget := opts.wait && !opts.urlChanged && !opts.admin && !ctx.flagChanged("port")
+
 	started := time.Now()
 	deadline := started.Add(timeout)
 	attempts := 0
@@ -308,6 +310,22 @@ func runHealthcheck(reqCtx context.Context, ctx *cliContext, opts healthcheckOpt
 				break
 			}
 			probeTimeout = min(3*time.Second, remaining)
+		}
+		if dynamicTarget && attempts > 0 {
+			resolveCtx, cancelResolve := context.WithTimeout(reqCtx, min(probeTimeout, 2*time.Second))
+			resolvedURL, resolveErr := resolveHealthcheckURL(resolveCtx, ctx, opts)
+			cancelResolve()
+			if resolveErr != nil {
+				if isInterruptError(resolveErr) || reqCtx.Err() != nil {
+					return interruptedError(resolveErr)
+				}
+				var ce *CLIError
+				if errors.As(resolveErr, &ce) && ce != nil && ce.App != nil && ce.App.Code == ErrCodeCLIStaleDaemon {
+					return resolveErr
+				}
+			} else if resolvedURL != "" {
+				targetURL = resolvedURL
+			}
 		}
 		attempts++
 		ok, statusCode, probeErr := probeHealthURL(reqCtx, targetURL, probeTimeout, !opts.urlChanged)

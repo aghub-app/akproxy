@@ -1212,3 +1212,88 @@ func TestP1aMargoPolishInvariants(t *testing.T) {
 		t.Fatalf("expected unreachable runtime.json warning in StatusDTO.Warnings, got %+v", stDTO.Warnings)
 	}
 }
+
+func TestHealthcheckWaitDiscoversLateRuntimeJSONAndEnglishDetailHygiene(t *testing.T) {
+	t.Setenv("AKPROXY_PORT", "")
+	deadPort := pickFreePort(t)
+	paths := setupIsolatedProfile(t, deadPort, []string{"sk-late-hc-key-123456"}, nil)
+
+	// Start a mock healthy proxy on a DIFFERENT port than config.yaml.
+	liveProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(liveProxy.Close)
+
+	// Simulate a cold-starting host: first 2 probeLiveControl calls see no runtime.json,
+	// then runtime.json appears pointing at liveProxy.URL.
+	prevProbe := probeLiveControl
+	t.Cleanup(func() { probeLiveControl = prevProbe })
+	var calls int
+	probeLiveControl = func(_ context.Context, _ desktop.Paths) (*control.Client, *control.StatusPayload, error) {
+		calls++
+		if calls <= 2 {
+			return nil, nil, control.ErrControlUnavailable
+		}
+		return nil, &control.StatusPayload{
+			AppName:      desktop.AppName(),
+			Version:      "1.0.0",
+			Initialized:  true,
+			ConfigDir:    paths.Root,
+			ProxyRunning: true,
+			ProxyAddr:    liveProxy.URL,
+			Capabilities: control.Capabilities{Mode: "local-ipc", CanControlService: true},
+		}, nil
+	}
+
+	var out, errOut bytes.Buffer
+	err := Execute(&out, &errOut, []string{"--lang", "en", "healthcheck", "--wait", "--timeout", "4s", "--json"}, WithPaths(paths))
+	if err != nil {
+		t.Fatalf("healthcheck --wait failed to discover late runtime.json: err=%v out=%q err=%q", err, out.String(), errOut.String())
+	}
+	var hc HealthcheckDTO
+	if uErr := json.Unmarshal(out.Bytes(), &hc); uErr != nil || !hc.Healthy || hc.URL != liveProxy.URL+"/healthz" {
+		t.Fatalf("unexpected late-discovery HealthcheckDTO = %+v err=%v", hc, uErr)
+	}
+	if calls < 3 {
+		t.Fatalf("expected re-probe of runtime.json across retries, got calls=%d", calls)
+	}
+	probeLiveControl = prevProbe
+
+	// Verify --lang en never leaks Chinese AppError.Message into JSON detail for numeric key ref or invalid auth-dir.
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--lang", "en", "--json", "key", "rm", "1", "-y"}, WithPaths(paths)); err == nil || ExitCode(err) != 2 {
+		t.Fatalf("expected exit 2 on numeric key rm, got err=%v exit=%d", err, ExitCode(err))
+	}
+	var numEnv errorEnvelope
+	if uErr := json.Unmarshal(errOut.Bytes(), &numEnv); uErr != nil {
+		t.Fatalf("unmarshal numeric key error: %v raw=%q", uErr, errOut.String())
+	}
+	if containsHan(numEnv.Error.Message) || containsHan(numEnv.Error.Detail) || containsHan(numEnv.Error.Hint) {
+		t.Fatalf("Chinese leaked under --lang en in numeric key error: %+v", numEnv.Error)
+	}
+
+	badAuthRoot := t.TempDir()
+	badPaths := desktop.ResolveDir(badAuthRoot)
+	badCfg := "host: \"127.0.0.1\"\nport: 8317\nauth-dir: \"/outside/other\"\napi-keys:\n  - \"sk-test-key-123456\"\n"
+	if err := os.WriteFile(badPaths.Config, []byte(badCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--lang", "en", "--json", "init", "--migrate-lock"}, WithPaths(badPaths)); err == nil {
+		t.Fatal("expected init --migrate-lock to fail on outside auth-dir")
+	}
+	var authEnv errorEnvelope
+	if uErr := json.Unmarshal(errOut.Bytes(), &authEnv); uErr != nil {
+		t.Fatalf("unmarshal bad auth-dir error: %v raw=%q", uErr, errOut.String())
+	}
+	if containsHan(authEnv.Error.Message) || containsHan(authEnv.Error.Detail) || containsHan(authEnv.Error.Hint) {
+		t.Fatalf("Chinese leaked under --lang en in bad auth-dir error: %+v", authEnv.Error)
+	}
+}

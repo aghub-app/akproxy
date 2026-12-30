@@ -592,4 +592,26 @@ func TestProbeLiveAndRuntimeEndToEndControl(t *testing.T) {
 			t.Fatalf("second StopService err = %#v, want SERVICE_NOT_RUNNING", err)
 		}
 	}
+
+	// Verify StatusPayload separates process-overridden bound ProxyAddr from config.yaml SavedAddress.
+	overrideLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	overridePort := overrideLn.Addr().(*net.TCPAddr).Port
+	_ = overrideLn.Close()
+	t.Setenv(desktop.EnvPortKey, strconv.Itoa(overridePort))
+	overridden, err := client.StartService(context.Background())
+	if err != nil {
+		t.Fatalf("StartService(with AKPROXY_PORT) error = %v", err)
+	}
+	if !overridden.ProxyRunning || overridden.ProxyAddr != "http://127.0.0.1:"+strconv.Itoa(overridePort) {
+		t.Fatalf("overridden ProxyAddr = %q, want :%d", overridden.ProxyAddr, overridePort)
+	}
+	if overridden.SavedAddress == overridden.ProxyAddr {
+		t.Fatalf("SavedAddress %q should remain config.yaml's persisted port, not process override %q", overridden.SavedAddress, overridden.ProxyAddr)
+	}
+	if _, err := client.StopService(context.Background()); err != nil {
+		t.Fatalf("final StopService() error = %v", err)
+	}
 }
