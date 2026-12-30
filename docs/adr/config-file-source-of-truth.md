@@ -20,7 +20,7 @@
 
 沿用唯一的 `proxy-url`（兼容 v8 的 `requests.proxy-url`）。Wails 的 `proxyMode` 从已保存地址推导，空为 `system`，非空为 `custom`。系统地址只进入当次登录的配置副本和临时运行配置。在启动和每次重载时重新解析，SDK 的全局代理使用 HTTPS 出口。已知上游地址的协议与排除规则通过逐凭据代理表达，保留手写的逐凭据覆盖。新登录和桌面请求独立于内嵌服务是否运行。
 
-自定义优先。系统模式按目标协议查找 `HTTPS_PROXY`、`HTTP_PROXY`，兼容小写。缺失时先尝试 `ALL_PROXY`，再尝试另一协议的地址。无环境代理时用 go-sysproxy 限时读取 macOS、Windows 或 Linux 桌面的静态 HTTP、HTTPS、SOCKS 设置。按目标使用 x/net/httpproxy 匹配 `NO_PROXY` 和系统排除项。浏览器登录按令牌交换主机判断，设备授权按每次请求判断。桌面请求始终绕过回环地址。没有可用设置时直连。SDK 全局地址只能表达一个出口，不执行 PAC 脚本，不监视系统网络设置变化。
+自定义优先。系统模式按目标协议查找 `HTTPS_PROXY`、`HTTP_PROXY`，兼容小写。缺失时先尝试 `ALL_PROXY`，再尝试另一协议的地址。无环境代理时读取系统的静态 HTTP、HTTPS、SOCKS 设置。macOS 和 Linux 通过 go-sysproxy 限时读取。Windows 直接只读当前用户 Internet Settings 中的 ProxyEnable、ProxyServer、ProxyOverride，避免每次探测启动多个 reg.exe。按目标使用 x/net/httpproxy 匹配 `NO_PROXY` 和系统排除项。浏览器登录按令牌交换主机判断，设备授权按每次请求判断。桌面请求始终绕过回环地址。没有可用设置时直连。SDK 全局地址只能表达一个出口，不执行 PAC 脚本，不监视系统网络设置变化。
 
 把解析结果写回用户文件会把跟随系统永久变成自定义。修改进程环境或全局默认传输会干扰本机调用和并发请求。采用独立的 HTTP 传输，保留各调用的超时和取消语义。
 

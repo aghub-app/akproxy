@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -10,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	sysproxy "github.com/mar0ls/go-sysproxy"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/sync/singleflight"
@@ -27,18 +25,19 @@ func validProxyURL(raw string) bool {
 		(u.Path == "" || u.Path == "/") && !u.ForceQuery && u.RawQuery == "" && !strings.Contains(raw, "#")
 }
 
+type staticProxy struct {
+	HTTP, HTTPS, SOCKS, NoProxy string
+}
+
 // Concurrent quota queries should only run one set of OS lookups. Do not
 // retain the result across logins or reloads, or modify the process environment.
 var systemLookups singleflight.Group
 
-func systemProxy() sysproxy.ProxyConfig {
+func systemProxy() staticProxy {
 	result, _, _ := systemLookups.Do("proxy", func() (any, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		cfg, _ := sysproxy.GetConfigContext(ctx)
-		return cfg, nil
+		return nativeProxy(), nil
 	})
-	return result.(sysproxy.ProxyConfig)
+	return result.(staticProxy)
 }
 
 func firstProxy(values ...string) string {
@@ -67,7 +66,7 @@ func outboundConfig(custom string) (*httpproxy.Config, error) {
 	return systemProxyConfig(systemProxy), nil
 }
 
-func systemProxyConfig(lookup func() sysproxy.ProxyConfig) *httpproxy.Config {
+func systemProxyConfig(lookup func() staticProxy) *httpproxy.Config {
 	env := httpproxy.FromEnvironment()
 	if env.CGI {
 		env.HTTPProxy = ""

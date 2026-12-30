@@ -3,12 +3,13 @@ package desktop
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"akproxy/internal/probe"
 )
 
 const (
@@ -131,7 +132,7 @@ func cliMarkerPath(home string) string {
 func installedCLIVersion(path string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "--version").Output()
+	out, err := probe.CommandContext(ctx, path, "--version").Output()
 	if err != nil {
 		return ""
 	}
