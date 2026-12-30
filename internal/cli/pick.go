@@ -2,7 +2,6 @@ package cli
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -10,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/gum/v2/filter"
 	"charm.land/gum/v2/style"
+	"akproxy/internal/desktop"
 )
 
 func gumStyle(foreground string) style.Styles {
@@ -43,10 +43,20 @@ func prioritizeModel(models []string, current string) []string {
 
 // pickWithGum opens gum's fuzzy filter list with its default colors.
 func pickWithGum(models []string, current string) (string, error) {
+	return pickWithGumOptions(models, current, false)
+}
+
+func pickWithGumOptions(models []string, current string, noColor bool) (string, error) {
+	colorOrEmpty := func(fg string) string {
+		if noColor {
+			return ""
+		}
+		return fg
+	}
 	options := filter.Options{
 		Options:          prioritizeModel(models, current),
 		Indicator:        "•",
-		IndicatorStyle:   gumStyle("212"),
+		IndicatorStyle:   gumStyle(colorOrEmpty("212")),
 		Limit:            1,
 		ShowHelp:         true,
 		Strict:           true,
@@ -55,20 +65,20 @@ func pickWithGum(models []string, current string) (string, error) {
 		Sort:             true,
 		Height:           10,
 		Prompt:           "> ",
-		PromptStyle:      gumStyle("240"),
+		PromptStyle:      gumStyle(colorOrEmpty("240")),
 		Placeholder:      "Filter...",
-		PlaceholderStyle: gumStyle("240"),
-		HeaderStyle:      gumStyle("99"),
+		PlaceholderStyle: gumStyle(colorOrEmpty("240")),
+		HeaderStyle:      gumStyle(colorOrEmpty("99")),
 		TextStyle:        gumStyle(""),
-		CursorTextStyle:  gumStyle("212"),
-		MatchStyle:       gumStyle("212"),
+		CursorTextStyle:  gumStyle(colorOrEmpty("212")),
+		MatchStyle:       gumStyle(colorOrEmpty("212")),
 		InputDelimiter:   "\n",
 		OutputDelimiter:  "\n",
 		Padding:          "0 0",
 	}
 	reader, writer, err := os.Pipe()
 	if err != nil {
-		return "", fmt.Errorf("无法打开模型选择: %w", err)
+		return "", newCLIError(desktop.ErrCodeUnknown, OutcomeUnchanged, 1, "", nil, err)
 	}
 	previous := os.Stdout
 	os.Stdout = writer
@@ -79,16 +89,16 @@ func pickWithGum(models []string, current string) (string, error) {
 	_ = reader.Close()
 	if runErr != nil {
 		if errors.Is(runErr, tea.ErrInterrupted) || strings.Contains(runErr.Error(), "nothing selected") {
-			return "", errors.New("已取消")
+			return "", interruptedError(runErr)
 		}
-		return "", fmt.Errorf("无法打开模型选择: %w", runErr)
+		return "", newCLIError(desktop.ErrCodeUnknown, OutcomeUnchanged, 1, "", nil, runErr)
 	}
 	if readErr != nil {
-		return "", fmt.Errorf("无法打开模型选择: %w", readErr)
+		return "", newCLIError(desktop.ErrCodeUnknown, OutcomeUnchanged, 1, "", nil, readErr)
 	}
 	chosen := strings.TrimSpace(string(body))
 	if chosen == "" {
-		return "", errors.New("已取消")
+		return "", interruptedError(nil)
 	}
 	return chosen, nil
 }

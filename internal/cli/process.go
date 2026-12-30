@@ -1,10 +1,9 @@
 package cli
 
 import (
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 
 	"akproxy/internal/desktop"
@@ -28,18 +27,25 @@ func startProcess(launch Launch) error {
 	return cmd.Run()
 }
 
+func envKeyNorm(key string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToUpper(key)
+	}
+	return key
+}
+
 func mergeEnv(base []string, launch Launch) []string {
 	drop := map[string]bool{}
 	for _, key := range launch.Clear {
-		drop[key] = true
+		drop[envKeyNorm(key)] = true
 	}
 	for key := range launch.Env {
-		drop[key] = true
+		drop[envKeyNorm(key)] = true
 	}
 	out := make([]string, 0, len(base)+len(launch.Env))
 	for _, item := range base {
 		key, _, ok := strings.Cut(item, "=")
-		if ok && drop[key] {
+		if ok && drop[envKeyNorm(key)] {
 			continue
 		}
 		out = append(out, item)
@@ -54,14 +60,5 @@ func findBinary(name string) (string, error) {
 	if path, ok := desktop.FindBinary(name); ok {
 		return path, nil
 	}
-	return "", fmt.Errorf("找不到 %s", name)
-}
-
-// ExitCode reports a launched program's own status.
-func ExitCode(err error) (int, bool) {
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return exitErr.ExitCode(), true
-	}
-	return 0, false
+	return "", newCLIError(ErrCodeCLIAgentNotFound, OutcomeUnchanged, 1, "", map[string]string{"agent": name}, nil)
 }

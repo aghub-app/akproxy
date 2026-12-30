@@ -2,13 +2,14 @@ package cli
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+
+	"akproxy/internal/desktop"
 )
 
 // CodexKeyEnv is the environment variable Codex and Pi read for this launch.
@@ -16,6 +17,11 @@ import (
 const CodexKeyEnv = "AKPROXY_CLI_KEY"
 
 const codexBaseInstructions = "You are a coding agent running in the Codex CLI. Help the user with software engineering tasks concisely and accurately."
+
+var scrubbedChildEnvKeys = []string{
+	"AKPROXY_WEB_TOKEN",
+	"AKPROXY_CONTROL_TOKEN",
+}
 
 var (
 	piUserDir     = defaultPiUserDir
@@ -32,6 +38,13 @@ type Launch struct {
 	Dir   string
 }
 
+func baseClearEnv(extra ...string) []string {
+	out := make([]string, 0, len(extra)+len(scrubbedChildEnvKeys))
+	out = append(out, extra...)
+	out = append(out, scrubbedChildEnvKeys...)
+	return out
+}
+
 // BuildLaunch assembles the process for one CLI with the full live model catalog.
 // baseURL is the proxy origin, without a path.
 func BuildLaunch(name, baseURL, apiKey, model string, models, extra []string) (Launch, error) {
@@ -40,7 +53,7 @@ func BuildLaunch(name, baseURL, apiKey, model string, models, extra []string) (L
 	model = strings.TrimSpace(model)
 	catalog := normalizeModels(models, model)
 	if baseURL == "" || apiKey == "" || len(catalog) == 0 {
-		return Launch{}, fmt.Errorf("启动环境不完整")
+		return Launch{}, usageError("incomplete_launch", nil, nil)
 	}
 	if model == "" || !slices.Contains(catalog, model) {
 		model = defaultModelFor(name, model, catalog)
@@ -60,7 +73,7 @@ func BuildLaunch(name, baseURL, apiKey, model string, models, extra []string) (L
 		return Launch{
 			Argv:  append(argv, extra...),
 			Env:   env,
-			Clear: []string{"ANTHROPIC_API_KEY"},
+			Clear: baseClearEnv("ANTHROPIC_API_KEY"),
 			Dir:   dir,
 		}, nil
 	case "codex":
@@ -81,9 +94,10 @@ func BuildLaunch(name, baseURL, apiKey, model string, models, extra []string) (L
 			argv = append(argv, "-c", configValue("model", model))
 		}
 		return Launch{
-			Argv: append(argv, extra...),
-			Env:  map[string]string{CodexKeyEnv: apiKey},
-			Dir:  dir,
+			Argv:  append(argv, extra...),
+			Env:   map[string]string{CodexKeyEnv: apiKey},
+			Clear: baseClearEnv(),
+			Dir:   dir,
 		}, nil
 	case "opencode":
 		content, err := openCodeConfig(baseURL+"/v1", apiKey, model, catalog)
@@ -91,8 +105,9 @@ func BuildLaunch(name, baseURL, apiKey, model string, models, extra []string) (L
 			return Launch{}, err
 		}
 		return Launch{
-			Argv: append([]string{"opencode"}, extra...),
-			Env:  map[string]string{"OPENCODE_CONFIG_CONTENT": content},
+			Argv:  append([]string{"opencode"}, extra...),
+			Env:   map[string]string{"OPENCODE_CONFIG_CONTENT": content},
+			Clear: baseClearEnv(),
 		}, nil
 	case "pi":
 		dir, sessionDir, err := writePiConfig(baseURL+"/v1", model, catalog)
@@ -109,10 +124,11 @@ func BuildLaunch(name, baseURL, apiKey, model string, models, extra []string) (L
 				CodexKeyEnv:           apiKey,
 				"PI_CODING_AGENT_DIR": dir,
 			},
-			Dir: dir,
+			Clear: baseClearEnv(),
+			Dir:   dir,
 		}, nil
 	default:
-		return Launch{}, fmt.Errorf("未知命令 %q", name)
+		return Launch{}, usageError("unknown_command", map[string]string{"command": name}, nil)
 	}
 }
 
@@ -134,33 +150,8 @@ func normalizeModels(models []string, fallback string) []string {
 }
 
 func defaultModelFor(name, saved string, models []string) string {
-	if len(models) == 0 {
-		return ""
-	}
-	saved = strings.TrimSpace(saved)
-	if saved != "" && slices.Contains(models, saved) {
-		return saved
-	}
-	switch name {
-	case "claude":
-		if m := firstMatching(models, "claude", "sonnet"); m != "" {
-			return m
-		}
-		if m := firstMatching(models, "claude", "opus"); m != "" {
-			return m
-		}
-		if m := firstMatching(models, "claude"); m != "" {
-			return m
-		}
-	case "codex":
-		if m := firstMatching(models, "codex"); m != "" {
-			return m
-		}
-		if m := firstMatching(models, "gpt-"); m != "" {
-			return m
-		}
-	}
-	return models[0]
+	model, _ := resolveEffectiveModel(name, saved, models)
+	return model
 }
 
 func firstMatching(models []string, needles ...string) string {
@@ -218,10 +209,20 @@ func claudeEnv(baseURL, apiKey, model string, models []string) map[string]string
 	}
 }
 
+func launchConfigWriteError(agent string, err error) error {
+	return wrapWithOutcome(
+		desktop.WrapAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{
+			"resource": "launch",
+			"agent":    agent,
+		}, err),
+		OutcomeUnchanged,
+	)
+}
+
 func writeClaudeSettings(models []string, env map[string]string) (string, string, error) {
 	dir, err := os.MkdirTemp("", "akproxy-claude-")
 	if err != nil {
-		return "", "", fmt.Errorf("无法准备 Claude 配置: %w", err)
+		return "", "", launchConfigWriteError("claude", err)
 	}
 	options := make([]map[string]any, 0, len(models))
 	for _, id := range models {
@@ -239,7 +240,7 @@ func writeClaudeSettings(models []string, env map[string]string) (string, string
 		},
 	}
 	path := filepath.Join(dir, "settings.json")
-	if err := writeJSON(path, settings, "无法准备 Claude 配置"); err != nil {
+	if err := writeJSON(path, settings, "claude"); err != nil {
 		os.RemoveAll(dir)
 		return "", "", err
 	}
@@ -249,7 +250,7 @@ func writeClaudeSettings(models []string, env map[string]string) (string, string
 func writeCodexCatalog(models []string) (string, string, error) {
 	dir, err := os.MkdirTemp("", "akproxy-codex-")
 	if err != nil {
-		return "", "", fmt.Errorf("无法准备 Codex 配置: %w", err)
+		return "", "", launchConfigWriteError("codex", err)
 	}
 	reasoningLevels := []map[string]string{
 		{"effort": "low", "description": "Fast responses with lighter reasoning"},
@@ -284,7 +285,7 @@ func writeCodexCatalog(models []string) (string, string, error) {
 		})
 	}
 	path := filepath.Join(dir, "catalog.json")
-	if err := writeJSON(path, map[string]any{"models": entries}, "无法准备 Codex 配置"); err != nil {
+	if err := writeJSON(path, map[string]any{"models": entries}, "codex"); err != nil {
 		os.RemoveAll(dir)
 		return "", "", err
 	}
@@ -313,7 +314,7 @@ func openCodeConfig(baseURL, apiKey, model string, models []string) (string, err
 	}
 	body, err := json.Marshal(config)
 	if err != nil {
-		return "", fmt.Errorf("无法准备 OpenCode 配置: %w", err)
+		return "", launchConfigWriteError("opencode", err)
 	}
 	return string(body), nil
 }
@@ -329,7 +330,7 @@ func defaultPiUserDir() string {
 func writePiConfig(baseURL, model string, models []string) (string, string, error) {
 	dir, err := os.MkdirTemp("", "akproxy-pi-")
 	if err != nil {
-		return "", "", fmt.Errorf("无法准备 Pi 配置: %w", err)
+		return "", "", launchConfigWriteError("pi", err)
 	}
 	settings := map[string]any{}
 	var sessionDir string
@@ -356,11 +357,11 @@ func writePiConfig(baseURL, model string, models []string) (string, string, erro
 			},
 		},
 	}
-	if err := writeJSON(filepath.Join(dir, "models.json"), doc, "无法准备 Pi 配置"); err != nil {
+	if err := writeJSON(filepath.Join(dir, "models.json"), doc, "pi"); err != nil {
 		os.RemoveAll(dir)
 		return "", "", err
 	}
-	if err := writeJSON(filepath.Join(dir, "settings.json"), settings, "无法准备 Pi 配置"); err != nil {
+	if err := writeJSON(filepath.Join(dir, "settings.json"), settings, "pi"); err != nil {
 		os.RemoveAll(dir)
 		return "", "", err
 	}
@@ -503,13 +504,13 @@ func copyPiFile(src, dst string) error {
 	return out.Close()
 }
 
-func writeJSON(path string, value any, errPrefix string) error {
+func writeJSON(path string, value any, agent string) error {
 	body, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
-		return fmt.Errorf("%s: %w", errPrefix, err)
+		return launchConfigWriteError(agent, err)
 	}
 	if err := os.WriteFile(path, append(body, '\n'), 0o600); err != nil {
-		return fmt.Errorf("%s: %w", errPrefix, err)
+		return launchConfigWriteError(agent, err)
 	}
 	return nil
 }

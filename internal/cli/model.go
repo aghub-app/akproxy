@@ -3,10 +3,14 @@ package cli
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"akproxy/internal/desktop"
 )
+
+var errNoModel = errors.New("no default model selected")
 
 // ReadModelID reads cli.json. A missing file, broken JSON, or blank id all
 // mean the user has not chosen a model.
@@ -16,7 +20,10 @@ func ReadModelID(path string) (string, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", errNoModel
 		}
-		return "", fmt.Errorf("无法读取模型选择: %w", err)
+		return "", wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", map[string]string{"resource": "model"}, err),
+			OutcomeUnchanged,
+		)
 	}
 	var doc struct {
 		Model struct {
@@ -33,7 +40,7 @@ func ReadModelID(path string) (string, error) {
 	return id, nil
 }
 
-// WriteModelID stores the one selected model in cli.json.
+// WriteModelID atomically stores the selected default model in cli.json.
 func WriteModelID(path, id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -47,10 +54,57 @@ func WriteModelID(path, id string) error {
 	doc.Model.ID = id
 	body, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return fmt.Errorf("无法保存模型选择: %w", err)
+		return wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{"resource": "model"}, err),
+			OutcomeUnchanged,
+		)
 	}
-	if err := os.WriteFile(path, append(body, '\n'), 0o600); err != nil {
-		return fmt.Errorf("无法保存模型选择: %w", err)
+	if err := writeFileAtomic(path, append(body, '\n')); err != nil {
+		return wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{"resource": "model"}, err),
+			OutcomeUnchanged,
+		)
 	}
 	return nil
+}
+
+// ClearModelID removes cli.json if present (idempotent, zero writes when absent).
+func ClearModelID(path string) (existed bool, previous string, err error) {
+	prev, readErr := ReadModelID(path)
+	if readErr == nil {
+		previous = prev
+	}
+	if _, statErr := os.Stat(path); statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return false, "", nil
+		}
+		return false, "", wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", map[string]string{"resource": "model"}, statErr),
+			OutcomeUnchanged,
+		)
+	}
+	if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		return false, "", wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{"resource": "model"}, rmErr),
+			OutcomeUnchanged,
+		)
+	}
+	return true, previous, nil
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".akproxy-cli-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
