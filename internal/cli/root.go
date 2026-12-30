@@ -287,7 +287,7 @@ func executeWithRoot(sigCtx context.Context, ctx *cliContext, root *cobra.Comman
 	if split.invalidFlag != "" {
 		return usageError("", map[string]string{
 			"flag":  split.invalidFlag,
-			"value": redactSecrets(split.invalidVal),
+			"value": safeScalarFlagValue(split.invalidVal),
 		}, nil)
 	}
 	if split.missingValFlag != "" {
@@ -372,14 +372,24 @@ func newRoot(ctx *cliContext, lang Lang) *cobra.Command {
 	// directly from root.Flags() as a single source of truth.
 	root.InitDefaultHelpFlag()
 	root.InitDefaultVersionFlag()
-	root.SetHelpCommand(helpCommand(root, lang))
+	root.InitDefaultHelpCmd()
+	var defaultHelpValidArgs cobra.CompletionFunc
+	for _, sub := range root.Commands() {
+		if sub.Name() == "help" {
+			defaultHelpValidArgs = sub.ValidArgsFunction
+			root.RemoveCommand(sub)
+			break
+		}
+	}
+	root.SetHelpCommand(helpCommand(root, lang, defaultHelpValidArgs))
 	return root
 }
 
-func helpCommand(root *cobra.Command, lang Lang) *cobra.Command {
+func helpCommand(root *cobra.Command, lang Lang, validArgsFn cobra.CompletionFunc) *cobra.Command {
 	return &cobra.Command{
-		Use:   tr(lang, "help [命令]", "help [command]"),
-		Short: tr(lang, "查看任意命令的帮助信息", "Help about any command"),
+		Use:               tr(lang, "help [命令]", "help [command]"),
+		Short:             tr(lang, "查看任意命令的帮助信息", "Help about any command"),
+		ValidArgsFunction: validArgsFn,
 		RunE: func(_ *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				return root.Help()
@@ -391,6 +401,9 @@ func helpCommand(root *cobra.Command, lang Lang) *cobra.Command {
 					topic = extra[0]
 				}
 				return usageError("unknown_command", map[string]string{"command": topic}, err)
+			}
+			if !cmd.DisableFlagParsing {
+				cmd.InitDefaultHelpFlag()
 			}
 			return cmd.Help()
 		},
@@ -653,7 +666,7 @@ func flagErrorToCLI(err error) *CLIError {
 		if unq, err := strconv.Unquote(`"` + rawVal + `"`); err == nil {
 			rawVal = unq
 		}
-		val := redactSecrets(rawVal)
+		val := safeScalarFlagValue(rawVal)
 		switch {
 		case strings.Contains(flag, "--port"):
 			return usageError("invalid_port", map[string]string{"value": val}, nil)

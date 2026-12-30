@@ -14,6 +14,10 @@ import (
 // start may be set by tests to intercept child process launches.
 var start func(Launch) error
 
+// interruptGracePeriod bounds how long startProcessContext waits after sending
+// os.Interrupt before forcing termination so temp dirs are always cleaned up.
+var interruptGracePeriod = 2 * time.Second
+
 func startWithContext(ctx context.Context, launch Launch) error {
 	if start != nil {
 		return start(launch)
@@ -41,6 +45,9 @@ func startProcessContext(ctx context.Context, launch Launch) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Env = mergeEnv(os.Environ(), launch)
+	if ctx != nil && ctx.Err() != nil {
+		return interruptedError(ctx.Err())
+	}
 	if err := cmd.Start(); err != nil {
 		return wrapWithOutcome(err, OutcomeUnchanged)
 	}
@@ -56,25 +63,23 @@ func startProcessContext(ctx context.Context, launch Launch) error {
 		return err
 	case <-ctx.Done():
 		if cmd.Process != nil {
-			if sigErr := cmd.Process.Signal(os.Interrupt); sigErr != nil {
-				// Windows does not support Process.Signal(os.Interrupt); give console
-				// Ctrl+C a brief window to propagate before terminating the child.
-				select {
-				case err := <-waitDone:
-					if err != nil {
-						return err
-					}
-					return interruptedError(ctx.Err())
-				case <-time.After(200 * time.Millisecond):
-					_ = cmd.Process.Kill()
-				}
+			_ = cmd.Process.Signal(os.Interrupt)
+		}
+		timer := time.NewTimer(interruptGracePeriod)
+		defer timer.Stop()
+		select {
+		case err := <-waitDone:
+			if err != nil {
+				return err
 			}
+			return interruptedError(ctx.Err())
+		case <-timer.C:
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			<-waitDone
+			return interruptedError(ctx.Err())
 		}
-		err := <-waitDone
-		if err != nil {
-			return err
-		}
-		return interruptedError(ctx.Err())
 	}
 }
 

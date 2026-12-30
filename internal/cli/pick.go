@@ -46,18 +46,21 @@ func pickWithGum(models []string, current string) (string, error) {
 	return pickWithGumOptions(models, current, false)
 }
 
+var runGumFilter = func(opts filter.Options) error {
+	return opts.Run()
+}
+
 func pickWithGumOptions(models []string, current string, noColor bool) (string, error) {
 	if noColor {
-		if prev, existed := os.LookupEnv("NO_COLOR"); !existed || strings.TrimSpace(prev) == "" {
-			_ = os.Setenv("NO_COLOR", "1")
-			defer func() {
-				if existed {
-					_ = os.Setenv("NO_COLOR", prev)
-				} else {
-					_ = os.Unsetenv("NO_COLOR")
-				}
-			}()
-		}
+		prev, existed := os.LookupEnv("NO_COLOR")
+		_ = os.Setenv("NO_COLOR", "1")
+		defer func() {
+			if existed {
+				_ = os.Setenv("NO_COLOR", prev)
+			} else {
+				_ = os.Unsetenv("NO_COLOR")
+			}
+		}()
 	}
 	colorOrEmpty := func(fg string) string {
 		if noColor {
@@ -94,7 +97,7 @@ func pickWithGumOptions(models []string, current string, noColor bool) (string, 
 	}
 	previous := os.Stdout
 	os.Stdout = writer
-	runErr := options.Run()
+	runErr := runGumFilter(options)
 	os.Stdout = previous
 	_ = writer.Close()
 	body, readErr := io.ReadAll(reader)

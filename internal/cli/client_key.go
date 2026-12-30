@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"strings"
 
 	"akproxy/internal/desktop"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	"gopkg.in/yaml.v3"
 )
 
@@ -32,70 +35,42 @@ type clientKeyEntry struct {
 	CreatedAt string
 }
 
-type cliConfigTLS struct {
-	Enable bool   `yaml:"enable"`
-	Cert   string `yaml:"cert"`
-	Key    string `yaml:"key"`
-}
-
-type cliConfigDoc struct {
-	ConfigVersion int          `yaml:"config-version"`
-	Host          string       `yaml:"host"`
-	Port          int          `yaml:"port"`
-	TLS           cliConfigTLS `yaml:"tls"`
-	APIKeys       []string     `yaml:"api-keys"`
-	Server        *struct {
-		Host string       `yaml:"host"`
-		Port int          `yaml:"port"`
-		TLS  cliConfigTLS `yaml:"tls"`
-	} `yaml:"server"`
-	Access *struct {
-		APIKeys []string `yaml:"api-keys"`
-	} `yaml:"access"`
-}
-
 func parseClientConfig(raw []byte) (desktop.Listen, []string, error) {
-	var root yaml.Node
-	if err := yaml.Unmarshal(raw, &root); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
 		return desktop.Listen{}, nil, wrapWithOutcome(
 			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
 			OutcomeUnchanged,
 		)
 	}
-	if root.Kind == 0 || len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return desktop.Listen{}, nil, wrapWithOutcome(
 			desktop.NewAppError(desktop.ErrCodeConfigRead, "", "", nil),
 			OutcomeUnchanged,
 		)
 	}
-	var doc cliConfigDoc
-	if err := root.Content[0].Decode(&doc); err != nil {
+	var extra yaml.Node
+	if err := dec.Decode(&extra); err != io.EOF {
+		return desktop.Listen{}, nil, wrapWithOutcome(
+			desktop.NewAppError(desktop.ErrCodeConfigRead, "", "", nil),
+			OutcomeUnchanged,
+		)
+	}
+	var cfg config.Config
+	if err := doc.Content[0].Decode(&cfg); err != nil {
 		return desktop.Listen{}, nil, wrapWithOutcome(
 			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
 			OutcomeUnchanged,
 		)
 	}
-	host := doc.Host
-	port := doc.Port
-	tls := doc.TLS
-	keys := doc.APIKeys
-	if doc.ConfigVersion >= 8 || doc.Server != nil || doc.Access != nil {
-		if doc.Server != nil {
-			host = doc.Server.Host
-			port = doc.Server.Port
-			tls = doc.Server.TLS
-		}
-		if doc.Access != nil {
-			keys = doc.Access.APIKeys
-		}
-	}
 	return desktop.Listen{
-		Host:       host,
-		Port:       port,
-		TLSEnabled: tls.Enable,
-		TLSCert:    tls.Cert,
-		TLSKey:     tls.Key,
-	}, keys, nil
+		Host:       cfg.Host,
+		Port:       cfg.Port,
+		TLSEnabled: cfg.TLS.Enable,
+		TLSCert:    cfg.TLS.Cert,
+		TLSKey:     cfg.TLS.Key,
+	}, cfg.APIKeys, nil
 }
 
 func resolveProxyClient(paths desktop.Paths, portOverride int, portSet bool, keyRef string, keyRefSet bool) (string, string, error) {
@@ -117,7 +92,7 @@ func resolveProxyClient(paths desktop.Paths, portOverride int, portSet bool, key
 		if envErr != nil {
 			return "", "", usageError("invalid_port", map[string]string{
 				"env":   desktop.EnvPortKey,
-				"value": redactSecrets(os.Getenv(desktop.EnvPortKey)),
+				"value": safeScalarFlagValue(os.Getenv(desktop.EnvPortKey)),
 			}, nil)
 		}
 		listen.Port = envPort

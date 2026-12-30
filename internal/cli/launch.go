@@ -374,14 +374,19 @@ func inheritPiUserDir(userDir, tempDir string, settings map[string]any) string {
 	if err != nil {
 		return ""
 	}
-	settingsFile := "settings.json"
+	exactSettings := false
+	fallbackSettings := ""
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.EqualFold(name, "models.json") {
 			continue
 		}
 		if strings.EqualFold(name, "settings.json") {
-			settingsFile = name
+			if name == "settings.json" {
+				exactSettings = true
+			} else if fallbackSettings == "" {
+				fallbackSettings = name
+			}
 			continue
 		}
 		src := filepath.Join(userDir, name)
@@ -411,6 +416,10 @@ func inheritPiUserDir(userDir, tempDir string, settings map[string]any) string {
 			continue
 		}
 		_ = copyPiFile(src, dst)
+	}
+	settingsFile := "settings.json"
+	if !exactSettings && fallbackSettings != "" {
+		settingsFile = fallbackSettings
 	}
 	body, err := os.ReadFile(filepath.Join(userDir, settingsFile))
 	if err != nil {

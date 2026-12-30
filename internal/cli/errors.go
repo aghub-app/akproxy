@@ -116,6 +116,35 @@ func wrapWithOutcome(err error, outcome Outcome) error {
 	}
 }
 
+// wrapPostMutationOutputError preserves an applied/persisted outcome when an
+// output write fails (or is cancelled) after disk state was already mutated.
+func wrapPostMutationOutputError(err error, outcome Outcome) error {
+	if err == nil {
+		return nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return err
+	}
+	if isInterruptError(err) {
+		return newCLIError(ErrCodeCLIInterrupted, outcome, 130, "", nil, err)
+	}
+	var ce *CLIError
+	if errors.As(err, &ce) && ce != nil {
+		out := *ce
+		if outcome != "" {
+			out.Outcome = outcome
+		}
+		return &out
+	}
+	app := desktop.ClassifyError(err)
+	return &CLIError{
+		App:      app,
+		Outcome:  outcome,
+		ExitCode: exitCodeForErrorCode(app.Code),
+	}
+}
+
 func usageError(reason string, params map[string]string, cause error) *CLIError {
 	merged := make(map[string]string, len(params)+1)
 	for k, v := range params {
@@ -363,8 +392,31 @@ var credentialPatterns = []struct {
 	{regexp.MustCompile(`(?i)(https?://)([^/\s:@]+):([^/\s@]+)@`), "$1[REDACTED]@"},
 	{regexp.MustCompile(`\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}\b`), "[REDACTED]"},
 	{regexp.MustCompile(`\bgh[opsu]_[A-Za-z0-9_]{12,}\b`), "[REDACTED]"},
-	{regexp.MustCompile(`(?i)((?:\\?"|\\?')?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|token|authorization)(?:\\?"|\\?')?\s*[:=]\s*(?:\\?"|'))([^"'\\]+)`), "${1}[REDACTED]"},
+	{regexp.MustCompile(`(?i)(\\"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|token|authorization)\\"\s*[:=]\s*\\")((?:\\[^"]|[^"\\])*)(\\")`), `${1}[REDACTED]${3}`},
+	{regexp.MustCompile(`(?i)("?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|token|authorization)"?\s*[:=]\s*")((?:\\.|[^"\\])*)(")`), `${1}[REDACTED]${3}`},
+	{regexp.MustCompile(`(?i)('?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|token|authorization)'?\s*[:=]\s*')((?:\\.|[^'\\])*)(')`), `${1}[REDACTED]${3}`},
 	{regexp.MustCompile(`(?i)(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|token|authorization)\s*[:=]\s*)([^\s"'&,;}\\]{4,})`), "${1}[REDACTED]"},
+}
+
+// safeScalarFlagValue returns raw only when it is a short, safe ASCII scalar
+// suitable for echoing in usage diagnostics. Complex, structured, or
+// secret-shaped payloads return "" so callers omit them from error output.
+func safeScalarFlagValue(raw string) string {
+	if len(raw) == 0 || len(raw) > 24 {
+		return ""
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "sk-") || strings.HasPrefix(lower, "pk-") || strings.HasPrefix(lower, "rk-") {
+		return ""
+	}
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '.' && c != '_' && c != '-' {
+			return ""
+		}
+	}
+	return raw
 }
 
 func redactSecrets(s string) string {

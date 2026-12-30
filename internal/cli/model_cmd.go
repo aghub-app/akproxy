@@ -176,7 +176,7 @@ func selectModelWithClient(reqCtx context.Context, stdout io.Writer, paths deskt
 		return err
 	}
 	if _, err := fmt.Fprintln(stdout, termsafe.Line(chosen)); err != nil {
-		return wrapWithOutcome(err, OutcomeApplied)
+		return wrapPostMutationOutputError(err, OutcomeApplied)
 	}
 	return nil
 }
@@ -318,12 +318,12 @@ func runModelSet(reqCtx context.Context, ctx *cliContext, rawID string, force bo
 			Saved:  true,
 			Forced: force,
 		}); err != nil {
-			return wrapWithOutcome(err, OutcomeApplied)
+			return wrapPostMutationOutputError(err, OutcomeApplied)
 		}
 		return nil
 	}
 	if _, err := fmt.Fprintln(ctx.stdout, termsafe.Line(id)); err != nil {
-		return wrapWithOutcome(err, OutcomeApplied)
+		return wrapPostMutationOutputError(err, OutcomeApplied)
 	}
 	return nil
 }
@@ -361,19 +361,19 @@ func runModelClear(reqCtx context.Context, ctx *cliContext) error {
 			Existed:       existed,
 			PreviousModel: prev,
 		}); err != nil {
-			return wrapWithOutcome(err, outOutcome)
+			return wrapPostMutationOutputError(err, outOutcome)
 		}
 		return nil
 	}
 	lang := ctx.lang(false, "", false, "")
 	if existed {
 		if _, err := fmt.Fprintln(ctx.stdout, tr(lang, "已清除默认模型", "Cleared default model")); err != nil {
-			return wrapWithOutcome(err, outOutcome)
+			return wrapPostMutationOutputError(err, outOutcome)
 		}
 		return nil
 	}
 	if _, err := fmt.Fprintln(ctx.stdout, tr(lang, "未设置默认模型", "No default model was set")); err != nil {
-		return wrapWithOutcome(err, outOutcome)
+		return wrapPostMutationOutputError(err, outOutcome)
 	}
 	return nil
 }

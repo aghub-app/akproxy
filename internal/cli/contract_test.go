@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -26,6 +27,7 @@ import (
 	"unicode"
 
 	"akproxy/internal/desktop"
+	"charm.land/gum/v2/filter"
 	"github.com/spf13/cobra"
 )
 
@@ -1299,9 +1301,10 @@ func TestSecretRedactionInClientKeyAndFlagErrors(t *testing.T) {
 		}
 	}
 
-	// Flag parse errors must not echo raw JSON / escaped secrets in detail or params.
+	// Flag parse errors must not echo complex/JSON/escaped secrets in message, params, or detail.
 	secretPayloads := []string{
 		`{"access_token":"tok_super_secret_123"}`,
+		`{"access_token":"a'b\"c"}`,
 		`{\"password\":\"pw_super_secret_456\"}`,
 		`sk-12345678`,
 	}
@@ -1311,7 +1314,7 @@ func TestSecretRedactionInClientKeyAndFlagErrors(t *testing.T) {
 		if err == nil || ExitCode(err) != 2 {
 			t.Fatalf("--port %q should fail with exit 2: err=%v exit=%d", payload, err, ExitCode(err))
 		}
-		for _, needle := range []string{"tok_super_secret_123", "pw_super_secret_456", "sk-12345678"} {
+		for _, needle := range []string{"tok_super_secret_123", `a'b\"c`, "pw_super_secret_456", "sk-12345678", "access_token"} {
 			if strings.Contains(errOut.String(), needle) {
 				t.Fatalf("secret %q leaked in flag error stderr: %q", needle, errOut.String())
 			}
@@ -1320,9 +1323,17 @@ func TestSecretRedactionInClientKeyAndFlagErrors(t *testing.T) {
 		if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil {
 			t.Fatalf("invalid json error: %v\n%s", uErr, errOut.String())
 		}
-		if env.Error.Detail != "" {
-			t.Fatalf("invalid arg flag error should omit raw pflag detail, got: %q", env.Error.Detail)
+		if env.Error.Detail != "" || env.Error.Params["value"] != "" {
+			t.Fatalf("unsafe flag payload should omit detail & value param, got: %+v", env.Error)
 		}
+	}
+
+	// Verify redactSecrets handles embedded quotes/escapes in double- and single-quoted values.
+	if got := redactSecrets(`{"access_token":"a'b\"c","ok":"1"}`); strings.Contains(got, `a'b`) || !strings.Contains(got, `"ok":"1"`) {
+		t.Fatalf("redactSecrets double-quoted with escapes = %q", got)
+	}
+	if got := redactSecrets(`secret='a"b\'c' ok=1`); strings.Contains(got, `a"b`) || !strings.Contains(got, `ok=1`) {
+		t.Fatalf("redactSecrets single-quoted with escapes = %q", got)
 	}
 }
 
@@ -1382,9 +1393,13 @@ func TestContextCancellationAndInterruptExit130(t *testing.T) {
 	t.Cleanup(func() { fetchModels = prevFetch })
 
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	go func() {
-		<-started
-		cancel()
+		select {
+		case <-started:
+			cancel()
+		case <-release:
+		}
 	}()
 	var out, errOut bytes.Buffer
 	err := Execute(&out, &errOut, []string{"model", "get", "--effective"}, WithPaths(paths), WithContext(ctx))
@@ -1441,32 +1456,103 @@ func TestResolveProxyClientYAMLAndPortHygiene(t *testing.T) {
 	t.Setenv("AKPROXY_PORT", "")
 	t.Setenv("AKPROXY_CLIENT_KEY", "")
 
-	// 1. Standard config with unknown/warning fields parses silently via yaml.v3.
+	// 1. Standard config with unknown/warning fields parses silently via (*config.Config).UnmarshalYAML.
+	wantKey1 := "client-yaml-fixture-1"
 	root1 := t.TempDir()
 	paths1 := desktop.ResolveDir(root1)
-	cfg1 := "host: \"127.0.0.1\"\nport: 9123\nredis-usage-queue-retention-seconds: 3601\napi-keys:\n  - \"sk-yaml-ok-111111\"\n"
+	cfg1 := fmt.Sprintf("host: \"127.0.0.1\"\nport: 9123\nredis-usage-queue-retention-seconds: 3601\napi-keys:\n  - %q\n", wantKey1)
 	if err := os.WriteFile(paths1.Config, []byte(cfg1), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	base, key, err := resolveProxyClient(paths1, 0, false, "", false)
-	if err != nil || base != "http://127.0.0.1:9123" || key != "sk-yaml-ok-111111" {
+	if err != nil || base != "http://127.0.0.1:9123" || key != wantKey1 {
 		t.Fatalf("standard yaml = (%q, %q, %v)", base, key, err)
 	}
 
 	// 2. v8 config format (server + access) decodes cleanly.
+	wantKeyV8 := "client-v8-fixture-2"
 	rootV8 := t.TempDir()
 	pathsV8 := desktop.ResolveDir(rootV8)
-	cfgV8 := "config-version: 8\nserver:\n  host: \"0.0.0.0\"\n  port: 9443\n  tls:\n    enable: true\naccess:\n  api-keys:\n    - \"sk-v8-key-222222\"\n"
+	cfgV8 := fmt.Sprintf("config-version: 8\nserver:\n  host: \"0.0.0.0\"\n  port: 9443\n  tls:\n    enable: true\naccess:\n  api-keys:\n    - %q\n", wantKeyV8)
 	if err := os.WriteFile(pathsV8.Config, []byte(cfgV8), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	base, key, err = resolveProxyClient(pathsV8, 0, false, "", false)
-	if err != nil || base != "https://127.0.0.1:9443" || key != "sk-v8-key-222222" {
+	if err != nil || base != "https://127.0.0.1:9443" || key != wantKeyV8 {
 		t.Fatalf("v8 yaml = (%q, %q, %v)", base, key, err)
 	}
 
-	// 3. Empty or non-mapping YAML fails with ErrCodeConfigRead.
-	for _, badYAML := range []string{"", "   \n", "- not-a-map\n", "just-a-scalar"} {
+	// 2b. Mixed legacy host+tls+api-keys with server.port merges field-by-field like SDK.
+	wantKeyMixed := "client-mixed-fixture-3"
+	rootMixed := t.TempDir()
+	pathsMixed := desktop.ResolveDir(rootMixed)
+	cfgMixed := fmt.Sprintf("host: \"192.168.1.20\"\ntls:\n  enable: true\napi-keys:\n  - %q\nserver:\n  port: 9443\n", wantKeyMixed)
+	if err := os.WriteFile(pathsMixed.Config, []byte(cfgMixed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base, key, err = resolveProxyClient(pathsMixed, 0, false, "", false)
+	if err != nil || base != "https://192.168.1.20:9443" || key != wantKeyMixed {
+		t.Fatalf("mixed yaml = (%q, %q, %v)", base, key, err)
+	}
+
+	// 2c. v8 top-level api-keys upstream provider map alongside access.api-keys client keys.
+	wantKeyV8Map := "client-v8-map-fixture-4"
+	rootV8Map := t.TempDir()
+	pathsV8Map := desktop.ResolveDir(rootV8Map)
+	cfgV8Map := fmt.Sprintf(`config-version: 8
+server:
+  host: "127.0.0.1"
+  port: 9555
+access:
+  api-keys:
+    - %q
+api-keys:
+  claude:
+    - base-url: "https://upstream.example"
+      keys:
+        - api-key: "upstream-provider-fixture"
+          models:
+            - name: "claude-sonnet-4-6"
+`, wantKeyV8Map)
+	if err := os.WriteFile(pathsV8Map.Config, []byte(cfgV8Map), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base, key, err = resolveProxyClient(pathsV8Map, 0, false, "", false)
+	if err != nil || base != "http://127.0.0.1:9555" || key != wantKeyV8Map {
+		t.Fatalf("v8 map yaml = (%q, %q, %v)", base, key, err)
+	}
+
+	// 2d. usage goat --json on legacy v1 sources.json with redis-usage-queue-retention-seconds: 3601 emits empty stderr.
+	rootLegacy := t.TempDir()
+	pathsLegacy := desktop.ResolveDir(rootLegacy)
+	if err := os.MkdirAll(pathsLegacy.Auth, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgLegacy := fmt.Sprintf("host: \"127.0.0.1\"\nport: 8317\nauth-dir: %q\nredis-usage-queue-retention-seconds: 3601\napi-keys:\n  - %q\n", pathsLegacy.Auth, wantKey1)
+	if err := os.WriteFile(pathsLegacy.Config, []byte(cfgLegacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyV1 := `{"version":1,"sources":[{"id":"legacy-plan","page":"opencode-go","apiKey":"plan-fixture","label":"plan-fixture","bindings":{}}]}`
+	if err := os.WriteFile(filepath.Join(pathsLegacy.Root, "sources.json"), []byte(legacyV1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var legacyOut, legacyErr bytes.Buffer
+	if err := Execute(&legacyOut, &legacyErr, []string{"usage", "goat", "--json"}, WithPaths(pathsLegacy)); err != nil {
+		t.Fatalf("usage goat --json with retention field failed: %v (stderr=%q)", err, legacyErr.String())
+	}
+	if strings.TrimSpace(legacyOut.String()) != "[]" || legacyErr.Len() != 0 {
+		t.Fatalf("usage goat --json expected [] and empty stderr, got out=%q err=%q", legacyOut.String(), legacyErr.String())
+	}
+
+	// 3. Empty, non-mapping, multi-doc, or unsupported config-version YAML fails with ErrCodeConfigRead.
+	for _, badYAML := range []string{
+		"",
+		"   \n",
+		"- not-a-map\n",
+		"just-a-scalar",
+		"host: 127.0.0.1\nport: 8317\n---\nhost: 127.0.0.2\n",
+		"config-version: 99\nserver:\n  port: 8317\n",
+	} {
 		r := t.TempDir()
 		p := desktop.ResolveDir(r)
 		if err := os.WriteFile(p.Config, []byte(badYAML), 0o600); err != nil {
@@ -1480,9 +1566,10 @@ func TestResolveProxyClientYAMLAndPortHygiene(t *testing.T) {
 	}
 
 	// 4. Saved port <= 0 MUST fail with INVALID_PORT (exit 1), NEVER fallback to DefaultPort().
+	wantKeyZero := "client-zero-fixture-5"
 	rootZero := t.TempDir()
 	pathsZero := desktop.ResolveDir(rootZero)
-	if err := os.WriteFile(pathsZero.Config, []byte("host: \"127.0.0.1\"\nport: 0\napi-keys:\n  - \"sk-zero-port\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(pathsZero.Config, []byte(fmt.Sprintf("host: \"127.0.0.1\"\nport: 0\napi-keys:\n  - %q\n", wantKeyZero)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err = resolveProxyClient(pathsZero, 0, false, "", false)
@@ -1590,6 +1677,24 @@ func TestPreSplitterHardeningHelpAndTestFlags(t *testing.T) {
 		t.Fatalf("help nonexistent envelope = %+v err=%v raw=%q", env, uErr, errOut.String())
 	}
 
+	// 3b. help usage includes -h, --help consistently and preserves completion ValidArgsFunction.
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"--lang", "en", "help", "usage"}, WithPaths(paths)); err != nil {
+		t.Fatalf("help usage failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "-h, --help") {
+		t.Fatalf("help usage missing -h, --help:\n%s", out.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"__complete", "help", "model", "g"}, WithPaths(paths)); err != nil {
+		t.Fatalf("__complete help model g failed: %v (stderr=%q)", err, errOut.String())
+	}
+	if !strings.Contains(out.String(), "get") {
+		t.Fatalf("__complete help model g missing get:\n%s", out.String())
+	}
+
 	// 4. Fast-path --help ignores app.json even when --config-dir points to a dir with language=en (or a dir named app.json).
 	t.Setenv("AKPROXY_LANG", "")
 	t.Setenv("LC_ALL", "")
@@ -1655,6 +1760,12 @@ func (failingWriter) Write([]byte) (int, error) {
 	return 0, errors.New("broken pipe")
 }
 
+type cancelledWriter struct{}
+
+func (cancelledWriter) Write([]byte) (int, error) {
+	return 0, context.Canceled
+}
+
 func TestModelClearAndPostWriteOutcomeAndLocaleFallback(t *testing.T) {
 	// 1. OS locale fallback when env vars are unset.
 	prevDetector := osLocaleDetector
@@ -1677,7 +1788,16 @@ func TestModelClearAndPostWriteOutcomeAndLocaleFallback(t *testing.T) {
 		t.Fatalf("osLocaleDetector ja-JP = %q, want zh-CN fallback", got)
 	}
 
-	// 2. ClearModelID refuses to delete a directory named cli.json.
+	// 2. ClearModelID performs zero writes when cli.json is absent (no .cli.json.lock created)
+	//    and refuses to delete a directory named cli.json.
+	emptyRoot := t.TempDir()
+	if existed, prev, err := ClearModelID(filepath.Join(emptyRoot, "cli.json")); err != nil || existed || prev != "" {
+		t.Fatalf("ClearModelID absent = (%v, %q, %v)", existed, prev, err)
+	}
+	if entries, err := os.ReadDir(emptyRoot); err != nil || len(entries) != 0 {
+		t.Fatalf("ClearModelID on absent cli.json created files: %v (err=%v)", entries, err)
+	}
+
 	dirRoot := t.TempDir()
 	dirCliJSON := filepath.Join(dirRoot, "cli.json")
 	if err := os.Mkdir(dirCliJSON, 0o700); err != nil {
@@ -1712,6 +1832,17 @@ func TestModelClearAndPostWriteOutcomeAndLocaleFallback(t *testing.T) {
 		t.Fatalf("post-delete model clear stdout error expected outcome=applied, got %+v raw=%q", env, errOut.String())
 	}
 
+	// 3b. Cancelled stdout write after WriteModelID preserves OutcomeApplied + exit 130.
+	errOut.Reset()
+	err = Execute(cancelledWriter{}, &errOut, []string{"--json", "--lang", "en", "model", "set", "m-cancel-out", "--force"}, WithPaths(paths))
+	if err == nil || ExitCode(err) != 130 {
+		t.Fatalf("cancelled post-write expected exit 130, got err=%v exit=%d", err, ExitCode(err))
+	}
+	env = errorEnvelope{}
+	if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Outcome != OutcomeApplied || env.Error.Code != string(ErrCodeCLIInterrupted) {
+		t.Fatalf("cancelled post-write envelope expected outcome=applied CLI_INTERRUPTED, got %+v raw=%q", env, errOut.String())
+	}
+
 	// 4. redactUsageLabel preserves non-email OAuth labels containing "…" while redacting emails & key-plans.
 	if got := redactUsageLabel("codex", "工作区…上海", true, false); got != "工作区…上海" {
 		t.Fatalf("non-email OAuth label with ellipsis was redacted: %q", got)
@@ -1724,5 +1855,91 @@ func TestModelClearAndPostWriteOutcomeAndLocaleFallback(t *testing.T) {
 	}
 	if got := redactUsageLabel("commandcode", "sk-cd…1234", true, false); got != "••••••••" {
 		t.Fatalf("commandcode key mask should be redacted: %q", got)
+	}
+}
+
+func TestPickWithGumForcesNoColorEvenWhenZero(t *testing.T) {
+	prevRun := runGumFilter
+	t.Cleanup(func() { runGumFilter = prevRun })
+
+	var seenInPicker string
+	runGumFilter = func(filter.Options) error {
+		seenInPicker = os.Getenv("NO_COLOR")
+		_, err := os.Stdout.WriteString("m1\n")
+		return err
+	}
+
+	// When NO_COLOR=0 is set, noColor=true MUST force NO_COLOR=1 during execution and restore "0" after.
+	t.Setenv("NO_COLOR", "0")
+	chosen, err := pickWithGumOptions([]string{"m1", "m2"}, "", true)
+	if err != nil || chosen != "m1" {
+		t.Fatalf("pickWithGumOptions = (%q, %v)", chosen, err)
+	}
+	if seenInPicker != "1" {
+		t.Fatalf("NO_COLOR during picker = %q, want 1", seenInPicker)
+	}
+	if got := os.Getenv("NO_COLOR"); got != "0" {
+		t.Fatalf("NO_COLOR after picker = %q, want restored 0", got)
+	}
+
+	// When NO_COLOR is originally unset, noColor=true sets "1" and unsets after.
+	if err := os.Unsetenv("NO_COLOR"); err != nil {
+		t.Fatal(err)
+	}
+	seenInPicker = ""
+	if _, err := pickWithGumOptions([]string{"m1"}, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if seenInPicker != "1" {
+		t.Fatalf("NO_COLOR during picker (unset case) = %q, want 1", seenInPicker)
+	}
+	if _, stillSet := os.LookupEnv("NO_COLOR"); stillSet {
+		t.Fatal("NO_COLOR should be unset after picker returns")
+	}
+}
+
+func TestHelperProcessSleep(t *testing.T) {
+	if os.Getenv("AKPROXY_TEST_SLEEP_CHILD") != "1" {
+		return
+	}
+	signal.Ignore(os.Interrupt)
+	time.Sleep(30 * time.Second)
+	os.Exit(0)
+}
+
+func TestStartProcessContextBoundedInterruptGracePeriod(t *testing.T) {
+	prevGrace := interruptGracePeriod
+	interruptGracePeriod = 150 * time.Millisecond
+	t.Cleanup(func() { interruptGracePeriod = prevGrace })
+
+	tempDir, err := os.MkdirTemp("", "akproxy-grace-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tempDir) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+
+	startTime := time.Now()
+	launch := Launch{
+		Argv: []string{os.Args[0], "-test.run=^TestHelperProcessSleep$"},
+		Env:  map[string]string{"AKPROXY_TEST_SLEEP_CHILD": "1"},
+		Dir:  tempDir,
+	}
+	err = startProcessContext(ctx, launch)
+	elapsed := time.Since(startTime)
+	if err == nil || ExitCode(err) != 130 {
+		t.Fatalf("expected exit 130 on cancelled child, got err=%v exit=%d", err, ExitCode(err))
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("startProcessContext took too long (%v); grace kill did not bound wait", elapsed)
+	}
+	if _, statErr := os.Stat(tempDir); !os.IsNotExist(statErr) {
+		t.Fatalf("launch.Dir was not cleaned up after kill: statErr=%v", statErr)
 	}
 }

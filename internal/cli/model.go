@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,19 +13,7 @@ import (
 
 var errNoModel = errors.New("no default model selected")
 
-// ReadModelID reads cli.json. A missing file, broken JSON, or blank id all
-// mean the user has not chosen a model.
-func ReadModelID(path string) (string, error) {
-	body, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", errNoModel
-		}
-		return "", wrapWithOutcome(
-			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", map[string]string{"resource": "model"}, err),
-			OutcomeUnchanged,
-		)
-	}
+func decodeModelID(body []byte) (string, error) {
 	var doc struct {
 		Model struct {
 			ID string `json:"id"`
@@ -40,12 +29,42 @@ func ReadModelID(path string) (string, error) {
 	return id, nil
 }
 
-// WriteModelID atomically stores the selected default model in cli.json.
+func modelLockPath(path string) string {
+	return filepath.Join(filepath.Dir(path), ".cli.json.lock")
+}
+
+// ReadModelID reads cli.json. A missing file, broken JSON, or blank id all
+// mean the user has not chosen a model.
+func ReadModelID(path string) (string, error) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", errNoModel
+		}
+		return "", wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", map[string]string{"resource": "model"}, err),
+			OutcomeUnchanged,
+		)
+	}
+	return decodeModelID(body)
+}
+
+// WriteModelID atomically stores the selected default model in cli.json while
+// holding the per-directory .cli.json.lock file lock.
 func WriteModelID(path, id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return errNoModel
 	}
+	unlock, err := acquireFileLock(modelLockPath(path))
+	if err != nil {
+		return wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{"resource": "model"}, err),
+			OutcomeUnchanged,
+		)
+	}
+	defer unlock()
+
 	doc := struct {
 		Model struct {
 			ID string `json:"id"`
@@ -69,10 +88,22 @@ func WriteModelID(path, id string) error {
 }
 
 // ClearModelID removes cli.json if it is a regular readable file (idempotent,
-// zero writes when absent). Directories, non-regular entries, and unreadable
-// files are never deleted.
+// zero writes when absent). Serialized with WriteModelID via .cli.json.lock and
+// verified with os.SameFile between Lstat and the opened file descriptor.
 func ClearModelID(path string) (existed bool, previous string, err error) {
-	info, statErr := os.Lstat(path)
+	if _, preErr := os.Lstat(path); errors.Is(preErr, os.ErrNotExist) {
+		return false, "", nil
+	}
+	unlock, lockErr := acquireFileLock(modelLockPath(path))
+	if lockErr != nil {
+		return false, "", wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{"resource": "model"}, lockErr),
+			OutcomeUnchanged,
+		)
+	}
+	defer unlock()
+
+	lstatInfo, statErr := os.Lstat(path)
 	if statErr != nil {
 		if errors.Is(statErr, os.ErrNotExist) {
 			return false, "", nil
@@ -82,20 +113,60 @@ func ClearModelID(path string) (existed bool, previous string, err error) {
 			OutcomeUnchanged,
 		)
 	}
-	if !info.Mode().IsRegular() {
+	if !lstatInfo.Mode().IsRegular() {
 		return false, "", wrapWithOutcome(
 			desktop.NewAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{"resource": "model"}),
 			OutcomeUnchanged,
 		)
 	}
-	prev, readErr := ReadModelID(path)
-	if readErr != nil && !errors.Is(readErr, errNoModel) {
-		return false, "", readErr
+
+	f, openErr := os.Open(path)
+	if openErr != nil {
+		if errors.Is(openErr, os.ErrNotExist) {
+			return false, "", nil
+		}
+		return false, "", wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", map[string]string{"resource": "model"}, openErr),
+			OutcomeUnchanged,
+		)
 	}
-	if readErr == nil {
+	fStatInfo, fStatErr := f.Stat()
+	if fStatErr != nil {
+		_ = f.Close()
+		return false, "", wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", map[string]string{"resource": "model"}, fStatErr),
+			OutcomeUnchanged,
+		)
+	}
+	if !os.SameFile(lstatInfo, fStatInfo) || !fStatInfo.Mode().IsRegular() {
+		_ = f.Close()
+		return false, "", wrapWithOutcome(
+			desktop.NewAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{"resource": "model"}),
+			OutcomeUnchanged,
+		)
+	}
+	body, readErr := io.ReadAll(f)
+	closeErr := f.Close()
+	if readErr != nil {
+		return false, "", wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", map[string]string{"resource": "model"}, readErr),
+			OutcomeUnchanged,
+		)
+	}
+	if closeErr != nil {
+		return false, "", wrapWithOutcome(
+			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", map[string]string{"resource": "model"}, closeErr),
+			OutcomeUnchanged,
+		)
+	}
+	if prev, decErr := decodeModelID(body); decErr == nil {
 		previous = prev
 	}
-	if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+
+	if rmErr := os.Remove(path); rmErr != nil {
+		if errors.Is(rmErr, os.ErrNotExist) {
+			return false, "", nil
+		}
 		return false, "", wrapWithOutcome(
 			desktop.WrapAppError(desktop.ErrCodeConfigWrite, "", "", map[string]string{"resource": "model"}, rmErr),
 			OutcomeUnchanged,
