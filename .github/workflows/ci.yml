@@ -119,6 +119,57 @@ jobs:
           go build -o "build/bin/akproxy-cli$ext" ./cmd/akproxy
       - run: git diff --exit-code -- go.mod go.sum
 
+  plugins:
+    name: Plugins (${{ matrix.os }})
+    needs: frontend
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - *setup-go
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: magpie-community/plugins
+          ref: a142c6d869ade2ca801071a6218877923d0a448d
+          path: .community
+          persist-credentials: false
+      - *renderer
+      - *linux-deps
+      - name: Build release binaries and test installed engines without release credentials
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            rustup target add --toolchain 1.100.0 aarch64-apple-darwin x86_64-apple-darwin
+          fi
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+          wails3 task desktop VERSION=1.0.5-rc.1
+          if [[ "$RUNNER_OS" == macOS ]]; then bash scripts/package-dmg.sh build/bin/akproxy.dmg; fi
+          bash scripts/package-desktop.sh
+      - name: Exercise cache recovery, Wails helper upgrades and loaded library coexistence
+        if: runner.os != 'macOS'
+        run: |
+          go test -race -count=1 -v -tags bundledengine -run '^TestBundledEngineRetry$' ./internal/plugins
+          go test -count=1 -v -tags bundledengine -run '^TestEngineUpgrade$' .
+      - name: Verify Scarf, community fixtures and CPA over loopback
+        run: |
+          case "$RUNNER_OS" in
+            macOS) lib=libakplugins.dylib ;;
+            Windows) lib=x86_64-pc-windows-msvc/release/akplugins.dll ;;
+            Linux) lib=x86_64-unknown-linux-gnu/release/libakplugins.so ;;
+          esac
+          export AK_TEST_ENGINE="$GITHUB_WORKSPACE/engine/target/$lib"
+          export AK_TEST_PACKAGES="$GITHUB_WORKSPACE/.community/packages"
+          export SCARF_TEST_LIB="$AK_TEST_ENGINE"
+          go test -race -v -count=1 ./internal/plugins/...
+          go test -race -v -count=1 -run '^TestPlugin' ./internal/desktop
+
   server:
     name: Server
     needs: frontend

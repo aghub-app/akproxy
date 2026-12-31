@@ -7,10 +7,21 @@ env:
 vars:
   BIN: 'build/bin/akproxy{{if eq OS "windows"}}.exe{{end}}'
   VERSION: '{{.VERSION | default "dev"}}'
+  DESKTOP_NAME: '{{if and (eq OS "darwin") (eq .VERSION "dev")}}akproxy-dev{{else}}akproxy{{end}}'
   GIT_REVISION:
     sh: git rev-parse --verify HEAD 2>/dev/null || true
 
 tasks:
+  plugin-engine:
+    desc: Build the native desktop plugin runtime for this platform
+    cmds:
+      - cargo +1.100.0 build --release --locked --manifest-path engine/Cargo.toml
+      - mkdir -p build/bin
+      - cmd: cp engine/target/release/akplugins.dll build/bin/
+        platforms: [windows]
+      - cmd: cp engine/target/release/libakplugins.so build/bin/
+        platforms: [linux]
+
   bindings:
     cmds:
       - wails3 generate bindings -ts -i
@@ -23,25 +34,33 @@ tasks:
 
   build:
     deps: [frontend]
+    cmds:
+      - task: desktop
+
+  desktop:
+    desc: Build desktop and CLI with an already built renderer
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
       CGO_CFLAGS: '{{if eq OS "darwin"}}-mmacosx-version-min=12.0{{else}}{{.CGO_CFLAGS}}{{end}}'
       CGO_LDFLAGS: '{{if eq OS "darwin"}}-mmacosx-version-min=12.0{{else}}{{.CGO_LDFLAGS}}{{end}}'
     cmds:
-      - go build -tags '{{if eq .DEV "true"}}dev{{else}}production{{end}}' -ldflags '{{if ne .DEV "true"}}-s -w {{end}}-X main.version={{.VERSION}}{{if eq .VERSION "dev"}} -X main.buildRevision={{.GIT_REVISION}}{{end}} {{if eq OS "windows"}}-H windowsgui{{end}}' -o '{{.BIN}}' .
-      - go build -ldflags '-X akproxy/internal/cli.Version={{.VERSION}}' -o 'build/bin/akproxy-cli{{if eq OS "windows"}}.exe{{end}}' ./cmd/akproxy
-      - cmd: bash scripts/package-app.sh '{{.VERSION}}'
+      - '{{if ne .VERSION "dev"}}bash scripts/build-engine.sh{{end}}'
+      - go build -tags '{{if eq .DEV "true"}}dev{{else}}production{{end}}{{if and (ne .VERSION "dev") (ne OS "darwin")}},bundledengine{{end}}' -ldflags '{{if ne .DEV "true"}}-s -w {{end}}-X akproxy/internal/desktop.appDirName={{.DESKTOP_NAME}} -X main.version={{.VERSION}}{{if eq .VERSION "dev"}} -X main.buildRevision={{.GIT_REVISION}}{{end}} {{if eq OS "windows"}}-H windowsgui{{end}}' -o '{{.BIN}}' .
+      - go build -ldflags '-X akproxy/internal/desktop.appDirName={{.DESKTOP_NAME}} -X akproxy/internal/cli.Version={{.VERSION}}' -o 'build/bin/akproxy-cli{{if eq OS "windows"}}.exe{{end}}' ./cmd/akproxy
+      - cmd: '{{if ne .VERSION "dev"}}bash scripts/universal-macos.sh "{{.VERSION}}"{{end}}'
+        platforms: [darwin]
+      - cmd: bash scripts/package-app.sh '{{.VERSION}}' {{if ne .VERSION "dev"}}build/bin/universal{{end}}
         platforms: [darwin]
 
   package:
     deps: [build]
     cmds:
-      - cmd: bash scripts/package-dmg.sh build/bin/akproxy.dmg
+      - cmd: bash scripts/package-dmg.sh build/bin/akproxy.dmg {{.DESKTOP_NAME}}
         platforms: [darwin]
 
   run:
     cmds:
-      - '{{if eq OS "darwin"}}build/bin/akproxy.app/Contents/MacOS/akproxy{{else}}{{.BIN}}{{end}}'
+      - '{{if eq OS "darwin"}}build/bin/{{.DESKTOP_NAME}}.app/Contents/MacOS/{{.DESKTOP_NAME}}{{else}}{{.BIN}}{{end}}'
 
   dev:
     cmds:

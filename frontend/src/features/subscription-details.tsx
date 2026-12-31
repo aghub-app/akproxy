@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Trash } from "kubai-icons-react/duotone";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshButton } from "@/components/refresh-button";
@@ -76,11 +77,68 @@ export function SubscriptionDetails({
   const isReauth = needsReauth || detail.data?.needsReauthorization === true;
 
   return (
+    <SubscriptionDetailLayout
+      icon={<Icon size={24} />}
+      displayLabel={displayLabel}
+      isKeySub={isKeySub}
+      service={service.label}
+      plan={plan}
+      isReauth={isReauth}
+      authKind={translatedLabel(authKindLabels, authKind, t)}
+      updated={Number.isFinite(updated) ? (
+        <time dateTime={detail.data?.updatedAt}>
+          {new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(updated)}
+        </time>
+      ) : null}
+      usage={showUsage && usageEnabled && (
+        <UsageBars failed={usageFailed} loading={usageLoading} usage={usage} options={usageOptions} />
+      )}
+      actions={isReauth && onReauthorize ? (
+        <Button size="sm" disabled={loginActive} onClick={onReauthorize}>
+          {t("重新授权")}
+        </Button>
+      ) : (
+        <RefreshButton size="sm" variant="outline" refreshing={refreshing} failed={refreshFailed} onClick={onRefresh}>
+          {t("刷新")}
+        </RefreshButton>
+      )}
+      onDelete={onDelete}
+    >
+      <ModelList
+        kind="subscription"
+        models={detail.data?.modelDetails ?? []}
+        livestream={livestream}
+        loading={detail.isPending && !detail.data}
+        error={detail.isError ? detail.error : null}
+        retry={() => void detail.refetch()}
+      />
+    </SubscriptionDetailLayout>
+  );
+}
+
+export function SubscriptionDetailLayout({
+  icon, displayLabel, isKeySub, service, plan, authKind, isReauth, updated, usage, actions, onDelete, children,
+}: {
+  icon: ReactNode;
+  displayLabel: string;
+  isKeySub: boolean;
+  service: string;
+  plan?: string;
+  authKind?: string;
+  isReauth?: boolean;
+  updated?: ReactNode;
+  usage?: ReactNode;
+  actions: ReactNode;
+  onDelete: () => void;
+  children: ReactNode;
+}) {
+  const { t } = usePresentation();
+  return (
     <div className="body-copy detail-layout">
       <aside className="detail-aside">
         <DialogTitle className="flex items-center gap-2.5">
           <span className="inline-flex size-6 shrink-0 items-center justify-center" data-morph-modal-icon="" aria-hidden>
-            <Icon size={24} />
+            {icon}
           </span>
           <span
             data-morph-modal-title=""
@@ -95,55 +153,33 @@ export function SubscriptionDetails({
               <div className="min-w-0">
                 <dt className="caption soft">{t("服务")}</dt>
                 <dd className="mt-0.5 wrap-anywhere">
-                  {service.label}{plan ? ` · ${planLabel(plan, t)}` : ""}
+                  {service}{plan ? ` · ${planLabel(plan, t)}` : ""}
                 </dd>
               </div>
-              <div className="min-w-0">
-                <dt className="caption soft">{t("接入方式")}</dt>
-                <dd className="mt-0.5">{translatedLabel(authKindLabels, authKind, t)}</dd>
-              </div>
+              {authKind && (
+                <div className="min-w-0">
+                  <dt className="caption soft">{t("接入方式")}</dt>
+                  <dd className="mt-0.5">{authKind}</dd>
+                </div>
+              )}
               <div className="min-w-0">
                 <dt className="caption soft">{t("状态")}</dt>
                 <dd className={isReauth ? "mt-0.5 text-destructive-foreground" : "mt-0.5"}>
                   {isReauth ? t("需要重新授权") : t("正常")}
                 </dd>
               </div>
-              {Number.isFinite(updated) && (
+              {updated && (
                 <div className="min-w-0">
                   <dt className="caption soft">{t("最近更新")}</dt>
-                  <dd className="mt-0.5">
-                    <time dateTime={detail.data?.updatedAt}>
-                      {new Intl.DateTimeFormat(locale, {
-                        dateStyle: "short",
-                        timeStyle: "short",
-                      }).format(updated)}
-                    </time>
-                  </dd>
+                  <dd className="mt-0.5">{updated}</dd>
                 </div>
               )}
             </dl>
-            {showUsage && usageEnabled ? (
-              <div className="detail-usage">
-                <UsageBars
-                  failed={usageFailed}
-                  loading={usageLoading}
-                  usage={usage}
-                  options={usageOptions}
-                />
-              </div>
-            ) : null}
+            {usage && <div className="detail-usage">{usage}</div>}
           </div>
         </ScrollArea>
         <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
-          {isReauth && onReauthorize ? (
-            <Button size="sm" disabled={loginActive} onClick={onReauthorize}>
-              {t("重新授权")}
-            </Button>
-          ) : (
-            <RefreshButton size="sm" variant="outline" refreshing={refreshing} failed={refreshFailed} onClick={onRefresh}>
-              {t("刷新")}
-            </RefreshButton>
-          )}
+          {actions}
           <Button size="sm" variant="ghost" data-sound="none" className="text-destructive-foreground" onClick={onDelete}>
             <Trash size={14} trigger="auto" />
             {t("删除")}
@@ -151,14 +187,7 @@ export function SubscriptionDetails({
         </div>
       </aside>
 
-      <ModelList
-        kind="subscription"
-        models={detail.data?.modelDetails ?? []}
-        livestream={livestream}
-        loading={detail.isPending && !detail.data}
-        error={detail.isError ? detail.error : null}
-        retry={() => void detail.refetch()}
-      />
+      {children}
     </div>
   );
 }

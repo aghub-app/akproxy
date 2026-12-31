@@ -5,8 +5,10 @@ package main
 import (
 	_ "embed"
 	"log"
+	"os"
 
 	"akproxy/internal/desktop"
+	"akproxy/internal/plugins"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -24,6 +26,12 @@ func windowBackground(dark bool) application.RGBA {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--check-plugin-engine" {
+		if err := plugins.CheckEngine(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := runDesktop(); err != nil {
 		log.Fatal(err)
 	}
@@ -37,7 +45,7 @@ func runDesktop() error {
 	defer service.cleanupHost()
 
 	app := application.New(application.Options{
-		Name:         "akproxy",
+		Name:         desktop.AppName(),
 		Services:     []application.Service{appService(service)},
 		Assets:       application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		MarshalError: desktop.MarshalAppError,
@@ -53,7 +61,7 @@ func runDesktop() error {
 	app.Menu.Set(menu)
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:                  "main",
-		Title:                 "akproxy",
+		Title:                 desktop.AppName(),
 		Width:                 1120,
 		Height:                760,
 		DisableResize:         true,
@@ -111,7 +119,7 @@ func darkForTheme(theme string, systemDark bool) bool {
 // aboutToSettingsMenu routes About to the in-app tab.
 func aboutToSettingsMenu(app *application.App, english bool) (*application.Menu, *application.MenuItem) {
 	menu := application.NewMenu()
-	appMenu := menu.AddSubmenu("akproxy")
+	appMenu := menu.AddSubmenu(desktop.AppName())
 	label := "关于 akproxy"
 	if english {
 		label = "About akproxy"

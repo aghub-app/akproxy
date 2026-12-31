@@ -28,14 +28,14 @@ export function useRefreshModels(target: "source" | "subscription") {
 
 export function CardActions({ source, refresh, onDelete }: {
   source?: APISource;
-  refresh: ReturnType<typeof useRefreshModels>;
+  refresh?: ReturnType<typeof useRefreshModels>;
   onDelete: () => void;
 }) {
   const { t } = usePresentation();
   const label = source?.page === "custom" && !source.templateId ? t("重新探测模型") : t("刷新模型");
   return (
     <>
-      {source && (
+      {source && refresh && (
         <Tooltip>
           <TooltipTrigger
             render={

@@ -53,7 +53,7 @@ func smokeWrite(t *testing.T, path string, data []byte) {
 
 func buildSmokeBundles(t *testing.T, root, base string, versions []string) map[string][]byte {
 	t.Helper()
-	for _, name := range []string{"scripts/package-app.sh", "build/appicon.png", "build/darwin/Info.plist"} {
+	for _, name := range []string{"scripts/package-app.sh", "build/appicon.png", "build/darwin/Info.plist", "engine/target/libakplugins.dylib"} {
 		smokeWrite(t, filepath.Join(root, name), smokeRead(t, name))
 	}
 	// Use a separate bundle identifier so LaunchServices cannot address a
@@ -87,6 +87,12 @@ func buildSmokeBundles(t *testing.T, root, base string, versions []string) map[s
 		app := filepath.Join(root, v+".app")
 		zip := filepath.Join(root, v+".zip")
 		bundle := filepath.Join(bin, "akproxy.app")
+		if i == 0 {
+			if err := os.Remove(filepath.Join(bundle, "Contents/Frameworks/libakplugins.dylib")); err != nil {
+				t.Fatal(err)
+			}
+			smokeCommand(t, nil, "codesign", "--force", "--sign", "-", bundle)
+		}
 		smokeCommand(t, nil, "ditto", "-c", "-k", "--norsrc", "--keepParent", bundle, zip)
 		if err := os.Rename(bundle, app); err != nil {
 			t.Fatal(err)
@@ -179,6 +185,9 @@ func TestMacUpdateSmoke(t *testing.T) {
 					t.Fatalf("expected %s, short=%s build=%s CLI=%s", v, short, build, cli)
 				}
 				smokeCommand(t, env, "codesign", "--verify", "--deep", "--strict", app)
+				if index > 0 {
+					smokeCommand(t, env, exe, "--check-plugin-engine")
+				}
 				t.Logf("plist=%s (%s) CLI=%s codesign OK", short, build, cli)
 			}
 			checkBundle(tc.from)

@@ -5,7 +5,12 @@ set -euo pipefail
 
 source_dir="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$source_dir/.." && pwd)"
-app="$root/build/bin/akproxy.app"
+name="${2:-akproxy}"
+if [[ "$name" != akproxy && "$name" != akproxy-dev ]]; then
+  echo "Unknown app name" >&2
+  exit 2
+fi
+app="$root/build/bin/$name.app"
 background="$root/build/dmg-background.png"
 
 # Finder icon centers, in points. Keep in sync with scripts/render-dmg-background.py.
@@ -18,8 +23,8 @@ applications_x=524
 applications_y=430
 icon_size=128
 
-if [[ $# -gt 1 ]]; then
-  echo "usage: package-dmg.sh [output.dmg]" >&2
+if [[ $# -gt 2 ]]; then
+  echo "usage: package-dmg.sh [output.dmg] [akproxy|akproxy-dev]" >&2
   exit 2
 fi
 
@@ -32,8 +37,8 @@ if [[ ! -d "$app" ]]; then
   echo "missing $app (run wails3 task build first)" >&2
   exit 1
 fi
-if [[ ! -f "$app/Contents/MacOS/akproxy" ]]; then
-  echo "missing $app/Contents/MacOS/akproxy" >&2
+if [[ ! -f "$app/Contents/MacOS/$name" ]]; then
+  echo "missing $app/Contents/MacOS/$name" >&2
   exit 1
 fi
 if [[ ! -f "$background" ]]; then
@@ -62,7 +67,7 @@ hdiutil create -size "${mb}m" -fs APFS -volname akproxy -ov "$rw" >/dev/null
 hdiutil attach -readwrite -noverify -noautoopen "$rw" >/dev/null
 mounted=1
 
-ditto "$app" /Volumes/akproxy/akproxy.app
+ditto "$app" "/Volumes/akproxy/$name.app"
 ln -s /Applications /Volumes/akproxy/Applications
 mkdir -p /Volumes/akproxy/.background
 cp "$background" /Volumes/akproxy/.background/background.png
@@ -87,7 +92,7 @@ tell application "Finder"
     close
     open
     delay 1
-    set position of item "akproxy.app" of container window to {$app_x, $app_y}
+    set position of item "$name.app" of container window to {$app_x, $app_y}
     set position of item "Applications" of container window to {$applications_x, $applications_y}
     update without registering applications
     delay 1

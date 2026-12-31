@@ -15,13 +15,14 @@ import (
 )
 
 type platformState struct {
-	aboutMenu  *application.MenuItem
-	tray       *trayController
-	hostMu     sync.Mutex
-	hostLock   *desktop.ProfileLock
-	controlSrv *control.Server
-	discovery  desktop.RuntimeDiscovery
-	hostPaths  desktop.Paths
+	pluginLogin pluginLoginSlot
+	aboutMenu   *application.MenuItem
+	tray        *trayController
+	hostMu      sync.Mutex
+	hostLock    *desktop.ProfileLock
+	controlSrv  *control.Server
+	discovery   desktop.RuntimeDiscovery
+	hostPaths   desktop.Paths
 }
 
 func (a *App) acquireHostLock() error {

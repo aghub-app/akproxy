@@ -26,7 +26,7 @@ func DefaultPort() int {
 	if AppName() == "akproxy-dev" {
 		return 18317
 	}
-	return 8317
+	return defaultPort
 }
 
 // Paths are the app-owned config and account locations.

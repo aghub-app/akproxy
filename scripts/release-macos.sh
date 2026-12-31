@@ -78,29 +78,14 @@ if [[ "$signing_identities" != *"$AKPROXY_SIGNING_IDENTITY"* ]]; then
   exit 1
 fi
 
-# The normal build already produced the host architecture.
-other_arch=amd64
-if [[ "$(go env GOARCH)" == amd64 ]]; then other_arch=arm64; fi
-GOARCH="$other_arch" CGO_ENABLED=1 CGO_CFLAGS=-mmacosx-version-min=12.0 CGO_LDFLAGS=-mmacosx-version-min=12.0 \
-  go build -tags production -ldflags "-s -w -X main.version=$VERSION" -o build/bin/akproxy-other .
-GOARCH="$other_arch" CGO_ENABLED=1 CGO_CFLAGS=-mmacosx-version-min=12.0 CGO_LDFLAGS=-mmacosx-version-min=12.0 \
-  go build -ldflags "-X akproxy/internal/cli.Version=$VERSION" -o build/bin/akproxy-cli-other ./cmd/akproxy
-lipo -create build/bin/akproxy build/bin/akproxy-other -output build/bin/akproxy-universal
-lipo -create build/bin/akproxy-cli build/bin/akproxy-cli-other -output build/bin/akproxy-cli-universal
-cp build/bin/akproxy-universal build/bin/akproxy
-cp build/bin/akproxy-cli-universal build/bin/akproxy-cli
-bash scripts/package-app.sh "$VERSION"
-
 app=build/bin/akproxy.app
-# Notarization rejects nested executables that keep the ad-hoc signature, so
-# sign the bundled CLI before sealing the app.
-codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$AKPROXY_SIGNING_IDENTITY" "$app/Contents/MacOS/akproxy-cli"
-codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$AKPROXY_SIGNING_IDENTITY" "$app"
-codesign --verify --strict "$app"
+for item in "$app/Contents/Frameworks/libakplugins.dylib" "$app/Contents/MacOS/akproxy-cli" "$app"; do
+  codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$AKPROXY_SIGNING_IDENTITY" "$item"
+  codesign --verify --strict --all-architectures "$item"
+done
+codesign --verify --deep --strict --all-architectures "$app"
 ditto -c -k --keepParent "$app" build/bin/akproxy-notary.zip
 xcrun notarytool submit build/bin/akproxy-notary.zip "${notary_auth[@]}" --wait --timeout 30m
 xcrun stapler staple "$app"
 xcrun stapler validate "$app"
 spctl --assess --type execute "$app"
-# Omit __MACOSX resource-fork entries: Wails expects one root .app in the ZIP.
-ditto -c -k --norsrc --keepParent "$app" build/bin/akproxy-darwin-universal.zip

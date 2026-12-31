@@ -13,6 +13,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as desktop$0 from "./internal/desktop/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as plugins$0 from "./internal/plugins/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -75,6 +78,14 @@ export function ApplyUpdate(): $CancellablePromise<void> {
 }
 
 /**
+ * The callback and VM stay in Go. A closed modal can only cancel its own
+ * attempt, even if a newer login is already underway.
+ */
+export function BeginPluginLogin(token: string, name: string, id: string, method: number, key: string, inputs: { [_ in string]?: string } | null): $CancellablePromise<plugins$0.Authorization> {
+    return $Call.ByID(2965061606, token, name, id, method, key, inputs);
+}
+
+/**
  * BeginRemoteLogin starts a server-only sign-in without holding an HTTP request open.
  */
 export function BeginRemoteLogin(id: string, reauthorize: boolean): $CancellablePromise<string> {
@@ -99,12 +110,20 @@ export function CancelLogin(): $CancellablePromise<void> {
     return $Call.ByID(4242839088);
 }
 
+export function CancelPluginLogin(token: string): $CancellablePromise<void> {
+    return $Call.ByID(1496294309, token);
+}
+
 export function CancelRemoteLogin(id: string): $CancellablePromise<void> {
     return $Call.ByID(2327281934, id);
 }
 
 export function CheckUpdates(): $CancellablePromise<void> {
     return $Call.ByID(2263355335);
+}
+
+export function CompletePluginLogin(token: string, code: string): $CancellablePromise<void> {
+    return $Call.ByID(2913861170, token, code);
 }
 
 /**
@@ -121,11 +140,23 @@ export function DeleteAccount(id: string): $CancellablePromise<void> {
     return $Call.ByID(436436941, id);
 }
 
+export function DiscoverPluginModels(name: string, id: string): $CancellablePromise<string[] | null> {
+    return $Call.ByID(2116574127, name, id);
+}
+
 /**
  * DownloadPendingUpdate downloads the release selected in the update card.
  */
 export function DownloadPendingUpdate(): $CancellablePromise<void> {
     return $Call.ByID(639904889);
+}
+
+export function EnablePlugin(name: string, on: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3947152785, name, on);
+}
+
+export function ForgetPluginAccount(name: string, id: string): $CancellablePromise<void> {
+    return $Call.ByID(2549800834, name, id);
 }
 
 /**
@@ -142,11 +173,23 @@ export function HomeModels(): $CancellablePromise<string[] | null> {
     return $Call.ByID(3195542688);
 }
 
+export function InstallPlugin(grant: plugins$0.Approval): $CancellablePromise<void> {
+    return $Call.ByID(2529507963, grant);
+}
+
 /**
  * Login opens the system browser for one upstream.
  */
 export function Login(provider: string): $CancellablePromise<void> {
     return $Call.ByID(1387155178, provider);
+}
+
+export function PluginAccountUsage(name: string, id: string): $CancellablePromise<desktop$0.AccountUsage> {
+    return $Call.ByID(506518864, name, id);
+}
+
+export function PluginDirectory(refresh: boolean): $CancellablePromise<plugins$0.Listing[] | null> {
+    return $Call.ByID(2318805489, refresh);
 }
 
 /**
@@ -181,6 +224,10 @@ export function RemoteLoginStatus(id: string): $CancellablePromise<desktop$0.Rem
     return $Call.ByID(2646148602, id);
 }
 
+export function RemovePlugin(name: string): $CancellablePromise<void> {
+    return $Call.ByID(3884543962, name);
+}
+
 /**
  * ResizeTrayWindow adjusts the tray popover height to match its content.
  */
@@ -193,6 +240,14 @@ export function ResizeTrayWindow(height: number): $CancellablePromise<void> {
  */
 export function Restart(): $CancellablePromise<void> {
     return $Call.ByID(1363004932);
+}
+
+export function ReviewPlugin(name: string): $CancellablePromise<plugins$0.Approval> {
+    return $Call.ByID(3803516814, name);
+}
+
+export function SavePlugin(name: string, options: string, hosts: string[] | null, auto: boolean): $CancellablePromise<void> {
+    return $Call.ByID(719833475, name, options, hosts, auto);
 }
 
 /**

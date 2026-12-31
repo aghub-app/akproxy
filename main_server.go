@@ -243,7 +243,7 @@ func (a *App) prepareRuntime() error {
 	service, err := desktop.NewServerRuntime(func(event string, _ any) {
 		// The event socket is outside AssetOptions.Middleware. Invalidate only.
 		switch event {
-		case "server:status", "login:done":
+		case "server:status", "login:done", "plugins:status":
 			if app := application.Get(); app != nil {
 				app.Event.Emit(event)
 			}

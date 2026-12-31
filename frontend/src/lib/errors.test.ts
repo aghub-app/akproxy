@@ -56,6 +56,12 @@ test("formatAppError maps standard error codes to friendly zh-CN and en copy", (
   assert.equal(timeout.title, "Request timed out. Check your network or outbound proxy.");
 });
 
+test("plugin storage errors point to the cache and allow retry without reinstalling", () => {
+  const err = { code: "PLUGIN_ERROR", params: { reason: "plugin_storage" } };
+  assert.equal(formatAppError(err, "zh-CN").title, "无法访问插件文件，请检查插件目录、缓存目录及其权限后重试");
+  assert.equal(formatAppError(err, "en").title, "Cannot access plugin files. Check the plugin and cache folders and their permissions, then try again.");
+});
+
 test("formatAppError falls back cleanly for plain string errors", () => {
   const res = formatAppError(new Error("操作失败"), "en");
   assert.equal(res.code, "UNKNOWN");

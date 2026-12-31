@@ -1,6 +1,6 @@
 import { Search } from "kubai-icons-react/duotone";
 import { copyText } from "@/lib/runtime";
-import { useId, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 import { ReadStatus } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -45,6 +45,7 @@ type ModelListProps = {
   loading: boolean;
   error: unknown;
   errorTitle?: string;
+  action?: ReactNode;
   retry: () => void;
 } & (
   | { kind: "source"; modelCount: number }
@@ -113,6 +114,7 @@ export function ModelList(props: ModelListProps) {
               : count === 1 ? t("1 个模型") : t("{count} 个模型", { count })}
           </span>
         </div>
+        {props.action}
         {searchable && (
           <div className={source ? "relative ml-auto min-w-0 flex-1 max-w-64" : "relative ml-auto min-w-0 max-w-64 flex-1"}>
             <Search size={15} trigger="none" className="pointer-events-none absolute top-1/2 left-3 z-10 -translate-y-1/2 text-muted-foreground" />

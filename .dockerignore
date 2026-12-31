@@ -11,3 +11,6 @@
 **/.eta
 **/.git
 build/bin
+!engine/Cargo.toml
+!engine/Cargo.lock
+!engine/src/

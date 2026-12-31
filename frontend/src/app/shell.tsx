@@ -1,6 +1,6 @@
 import { isServer } from "@/lib/runtime";
 import { DirectoryContext, useDirectory, useDirectoryState } from "./directory";
-import { Cube, Play, Plug, RotateCw, Settings, Stop, UserRound } from "kubai-icons-react/duotone";
+import { Cube, Play, Plug, Puzzle, RotateCw, Settings, Stop, UserRound } from "kubai-icons-react/duotone";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FC, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
@@ -90,6 +90,7 @@ function TopNav() {
         <UserRound size={17} trigger="auto" />
       </TopNavLink>
       <TopNavLink to="/custom" label={t("API 来源")} active={page === "custom"}><Cube size={17} trigger="auto" /></TopNavLink>
+      {!isServer && <TopNavLink to="/plugins" label={t("插件")} active={page === "plugins"}><Puzzle size={17} trigger="auto" /></TopNavLink>}
       <TopNavLink to="/settings" label={t("设置")} active={page === "settings"}><Settings size={17} trigger="auto" /></TopNavLink>
     </nav>
   );
