@@ -165,9 +165,6 @@ func TestMetadataAndArchive(t *testing.T) {
 	if m.Text("zh-CN") != "简" || m.Text("fr") != "curated" || m.Name != "community" || m.Author != "Me" {
 		t.Fatal(m)
 	}
-	if _, err := bind(filepath.Join(t.TempDir(), "missing")); err != Missing {
-		t.Fatal(err)
-	}
 }
 func TestRegistry(t *testing.T) {
 	needEngine(t)

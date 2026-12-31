@@ -34,7 +34,8 @@ func main() {
 	updater.HandleHelperMode()
 	if version != "1.0.4" {
 		check(plugins.CheckEngine())
-		path := plugins.EnginePath()
+		path, err := plugins.EnginePath()
+		check(err)
 		if len(os.Args) == 1 {
 			// The real Wails helper relaunched us at the installed location.
 			exe, err := os.Executable()

@@ -152,9 +152,11 @@ jobs:
           wails3 task desktop VERSION=1.0.5-rc.1
           if [[ "$RUNNER_OS" == macOS ]]; then bash scripts/package-dmg.sh build/bin/akproxy.dmg; fi
           bash scripts/package-desktop.sh
-      - name: Exercise Wails helper upgrades and loaded library coexistence
+      - name: Exercise cache recovery, Wails helper upgrades and loaded library coexistence
         if: runner.os != 'macOS'
-        run: go test -count=1 -v -tags bundledengine -run '^TestEngineUpgrade$' .
+        run: |
+          go test -race -count=1 -v -tags bundledengine -run '^TestBundledEngineRetry$' ./internal/plugins
+          go test -count=1 -v -tags bundledengine -run '^TestEngineUpgrade$' .
       - name: Verify Scarf, community fixtures and CPA over loopback
         run: |
           case "$RUNNER_OS" in

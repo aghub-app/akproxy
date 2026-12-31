@@ -19,14 +19,17 @@ var engineDigest = sync.OnceValue(func() string {
 
 // Wails swaps just the executable. Never search for a sibling library or
 // rewrite an older DLL that may still be mapped by another process.
-func EnginePath() string {
+func EnginePath() (string, error) {
+	if len(payload.Image) == 0 {
+		return "", Missing
+	}
 	base, err := os.UserCacheDir()
-	if err != nil || !filepath.IsAbs(base) || len(payload.Image) == 0 {
-		return ""
+	if err != nil || !filepath.IsAbs(base) {
+		return "", Storage
 	}
 	path, err := cacheEngine(base, engineDigest(), scarf.PlatformLibFilename("akplugins"), payload.Image)
 	if err != nil {
-		return ""
+		return "", Storage
 	}
-	return path
+	return path, nil
 }

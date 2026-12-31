@@ -53,7 +53,10 @@ func bind(path string) (*bridge.Library, error) {
 		return nil, Missing
 	}
 	if _, err := os.Stat(path); err != nil {
-		return nil, Missing
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, Missing
+		}
+		return nil, Storage
 	}
 	lib, err := bridge.Open(scarf.WithPath(path), scarf.WithSHA256(engineDigest()))
 	if err != nil {
@@ -77,9 +80,30 @@ func CheckEngine() error {
 	return nil
 }
 
-var engine = sync.OnceValues(func() (*bridge.Library, error) { return bind(enginePath()) })
+var engineMu sync.Mutex
+var loadedEngine *bridge.Library
 var enginePath = EnginePath // overridden only by tests before first use
 var nextID atomic.Uint64
+
+// Keep one native image for the process lifetime. A failed cache preparation
+// must leave the next plugin operation free to try again.
+func engine() (*bridge.Library, error) {
+	engineMu.Lock()
+	defer engineMu.Unlock()
+	if loadedEngine != nil {
+		return loadedEngine, nil
+	}
+	path, err := enginePath()
+	if err != nil {
+		return nil, err
+	}
+	lib, err := bind(path)
+	if err != nil {
+		return nil, err
+	}
+	loadedEngine = lib
+	return lib, nil
+}
 
 type command struct {
 	ctx   context.Context

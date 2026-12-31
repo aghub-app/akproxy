@@ -21,7 +21,9 @@ go test -race -count=1 ./internal/plugins/...
 
 本地桌面开发先跑一次 `wails3 task plugin-engine`，然后按原流程构建。macOS 开发包会将本机库放进 Frameworks，Windows 和 Linux 放在 build/bin。开发库与发行构建分开。
 
-桌面正式版和 RC 自带引擎。macOS 从 `Contents/Frameworks/libakplugins.dylib` 加载。Windows amd64（MSVC）和 Linux amd64 在首次使用时将内嵌的 `akplugins.dll` 或 `libakplugins.so` 写入系统用户缓存下的 `akproxy-engines/<SHA-256>/`，忽略程序旁的旧库和环境变量覆盖。缓存需允许用户读写和加载动态库；修复权限或清理损坏缓存后重启可重试。只在应用退出后清理旧版本目录。热更新只换 JS 包，替换引擎要重启进程。测试变量只供测试使用。
+桌面正式版和 RC 自带引擎。macOS 从 `Contents/Frameworks/libakplugins.dylib` 加载。Windows amd64（MSVC）和 Linux amd64 在首次使用时将内嵌的 `akplugins.dll` 或 `libakplugins.so` 写入系统用户缓存下的 `akproxy-engines/<SHA-256>/`，忽略程序旁的旧库和环境变量覆盖。
+
+缓存需允许用户读写和加载动态库。若提示无法访问插件文件，请检查缓存目录权限和同名文件冲突。修复后可直接重试安装或启用，无需重启。只在应用退出后清理旧版本目录。热更新只换 JS 包，替换已加载的引擎要重启进程。测试变量只供测试使用。
 
 更改 Rust 接口后用固定版本重新生成绑定。
 

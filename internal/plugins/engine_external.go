@@ -10,10 +10,10 @@ import (
 
 func engineDigest() string { return "" }
 
-func EnginePath() string {
+func EnginePath() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return ""
+		return "", Missing
 	}
 	dir := filepath.Dir(exe)
 	name := "libakplugins.so"
@@ -26,5 +26,5 @@ func EnginePath() string {
 	case "windows":
 		name = "akplugins.dll"
 	}
-	return filepath.Join(dir, name)
+	return filepath.Join(dir, name), nil
 }
