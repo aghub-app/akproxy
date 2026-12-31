@@ -24,17 +24,20 @@ case "$(go env GOOS)" in
       codesign --verify --deep --strict --all-architectures "$dir/$app"
       cmp "$bin/$app/Contents/Frameworks/libakplugins.dylib" "$dir/$app/Contents/Frameworks/libakplugins.dylib"
       "$dir/$app/Contents/MacOS/akproxy" --check-plugin-engine
+      echo "${dir##*/}: verified app signature, matching dylib and JS execution"
     done
     exit 0
     ;;
   windows)
+    export AK_PACKAGE_WORK
+    AK_PACKAGE_WORK=$(cygpath -w "$work")
     # shellcheck disable=SC2016 # PowerShell expands its own variables.
     pwsh -NoProfile -Command '
       $ErrorActionPreference = "Stop"
       Compress-Archive -Force -Path build/bin/akproxy.exe -DestinationPath build/bin/akproxy-windows-amd64.zip
-      Compress-Archive -Force -Path build/bin/akproxy.exe,build/bin/akproxy-cli.exe -DestinationPath build/bin/akproxy-windows-amd64-full.zip'
-    unzip -q "$bin/akproxy-windows-amd64.zip" -d "$work/update"
-    unzip -q "$bin/akproxy-windows-amd64-full.zip" -d "$work/full"
+      Compress-Archive -Force -Path build/bin/akproxy.exe,build/bin/akproxy-cli.exe -DestinationPath build/bin/akproxy-windows-amd64-full.zip
+      Expand-Archive -Path build/bin/akproxy-windows-amd64.zip -DestinationPath "$env:AK_PACKAGE_WORK/update"
+      Expand-Archive -Path build/bin/akproxy-windows-amd64-full.zip -DestinationPath "$env:AK_PACKAGE_WORK/full"'
     lib=engine/target/x86_64-pc-windows-msvc/release/akplugins.dll
     ;;
   linux)
@@ -49,12 +52,18 @@ case "$(go env GOOS)" in
   *) exit 1 ;;
 esac
 
+check_copy() {
+  local expected
+  expected=$(sha256sum < "$1")
+  [[ $(sha256sum < "$2") == "$expected" ]]
+}
+
 ext=$(go env GOEXE)
 [[ $(ls -A "$work/update") == "akproxy$ext" ]]
-cmp "$bin/akproxy-cli$ext" "$work/full/akproxy-cli$ext"
+check_copy "$bin/akproxy-cli$ext" "$work/full/akproxy-cli$ext"
 digest=$(sha256sum "$lib" | cut -d' ' -f1)
 for dir in "$work/full" "$work/update"; do
-  cmp "$bin/akproxy$ext" "$dir/akproxy$ext"
+  check_copy "$bin/akproxy$ext" "$dir/akproxy$ext"
   # A stale library from a previous manual installation must be ignored.
   echo stale > "$dir/${lib##*/}"
   if [[ "$ext" == .exe ]]; then
@@ -65,8 +74,9 @@ for dir in "$work/full" "$work/update"; do
   fi
   cached="$dir/cache/akproxy-engines/$digest/${lib##*/}"
   SCARF_AKPLUGINS_LIB=missing "$dir/akproxy$ext" --check-plugin-engine
-  cmp "$lib" "$cached"
+  check_copy "$lib" "$cached"
   echo corrupt > "$cached"
   "$dir/akproxy$ext" --check-plugin-engine
-  cmp "$lib" "$cached"
+  check_copy "$lib" "$cached"
+  echo "${dir##*/}: verified JS execution and cache repair for $digest"
 done

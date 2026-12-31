@@ -14,7 +14,7 @@
 `wails3 task build VERSION=1.0.5-rc.1` 或正式版本号会按 `engine/Cargo.lock` 编译引擎，无需先构建开发库。预装 Rust 1.100.0；macOS 用 `rustup target add --toolchain 1.100.0 aarch64-apple-darwin x86_64-apple-darwin` 准备两个目标。三平台沿用 [Scarf 官方桥接测试](https://github.com/ekesti/scarf/blob/0df459596fca9360a19f6bde7568116eb3fbd398/.github/workflows/ci.yml) 的原生 Cargo 构建和 Go 加载验证。上游构建的是示例，实际交付的 cdylib 来自本仓库。
 
 - macOS 以 12.0 为目标合并两份 dylib。DMG 和更新 ZIP 共用一个应用。以同一 Developer ID 依次签引擎、CLI 和主包，再验证、公证、装订。
-- Windows 在 Git Bash 中使用 x86_64 MSVC 和静态 CRT（用 objdump 检查依赖），Linux 使用 x86_64 GNU 和系统 glibc。完整包和单文件更新包的桌面程序都内嵌本次构建的库，不要另外复制开发库。升级和缓存边界见 [引擎决策](adr/magpie-runtime.md)。
+- Windows 在 Git Bash 中使用 x86_64 MSVC 和静态 CRT，用 objdump 检查依赖、PowerShell 7 打包和解包。Linux 使用 x86_64 GNU 和系统 glibc。完整包和单文件更新包的桌面程序都内嵌本次构建的库，不要另外复制开发库。升级和缓存边界见 [引擎决策](adr/magpie-runtime.md)。
 - 验收时在空的用户缓存中直接运行解包后的桌面可执行文件并传入 `--check-plugin-engine`。该检查不启动窗口和代理，不读用户配置，实际加载引擎并执行固定 JS，失败返回非零。正式签名、公证和从已发布版本升级仍须在发行环境验收。
 
 ## akproxy 独立签名材料

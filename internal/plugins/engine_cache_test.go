@@ -27,15 +27,19 @@ func TestEngineCache(t *testing.T) {
 		return path
 	}
 	old := install("old")
-	var group sync.WaitGroup
-	for range 8 {
-		group.Go(func() { install("new") })
+	concurrentInstall := func() {
+		var group sync.WaitGroup
+		for range 8 {
+			group.Go(func() { install("new") })
+		}
+		group.Wait()
 	}
-	group.Wait()
+	concurrentInstall()
 	path := install("new")
 	if err := os.WriteFile(path, []byte("bad"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	concurrentInstall()
 	if install("new") != path {
 		t.Fatal("did not repair corrupt entry")
 	}
@@ -57,7 +61,7 @@ func TestEngineCache(t *testing.T) {
 }
 
 func TestEngineCacheRejectsLinks(t *testing.T) {
-	for _, where := range []string{"akproxy-engines", "akproxy-engines/hash", "akproxy-engines/hash/engine"} {
+	for _, where := range []string{"akproxy-engines", "akproxy-engines/hash", "akproxy-engines/hash/.lock", "akproxy-engines/hash/engine"} {
 		t.Run(where, func(t *testing.T) {
 			base := t.TempDir()
 			outside := t.TempDir()

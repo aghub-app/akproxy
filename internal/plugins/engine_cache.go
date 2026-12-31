@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -8,6 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
+
+	"github.com/gofrs/flock"
 )
 
 // The OS user cache is the trust boundary (LocalAppData ACL on Windows).
@@ -30,6 +34,20 @@ func cacheEngine(base, digest, name string, image []byte) (string, error) {
 			return "", Storage
 		}
 	}
+	// Windows can deny opens while another process replaces the same DLL.
+	// Serialize the check and repair, then leave valid images untouched.
+	lockPath := filepath.Join(dir, ".lock")
+	if info, err := os.Lstat(lockPath); err == nil && !info.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", Storage
+	}
+	lock := flock.New(lockPath)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if ok, err := lock.TryLockContext(ctx, 20*time.Millisecond); err != nil || !ok {
+		return "", Storage
+	}
+	defer lock.Close()
+
 	path := filepath.Join(dir, name)
 	info, err := os.Lstat(path)
 	if err == nil {
@@ -52,9 +70,7 @@ func cacheEngine(base, digest, name string, image []byte) (string, error) {
 	if closeErr := tmp.Close(); err != nil || closeErr != nil {
 		return "", Storage
 	}
-	// Other launches may win the race, including on Windows where a loaded
-	// DLL cannot be overwritten. Scarf also verifies the digest before dlopen.
-	if err := os.Rename(tmp.Name(), path); err != nil && !matchesEngine(path, digest) {
+	if err := os.Rename(tmp.Name(), path); err != nil {
 		return "", err
 	}
 	return path, nil
