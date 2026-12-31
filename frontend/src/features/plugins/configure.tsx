@@ -97,8 +97,8 @@ export function Configure({ item, close, removing, remove, cancelRemove }: {
       >
         <aside className="detail-aside">
           <DialogTitle className="plugin-identity flex shrink-0 items-center gap-3">
-            <PluginLogo item={item} />
-            <span className="min-w-0 wrap-anywhere">{item.name}</span>
+            <PluginLogo item={item} morph="dialog" />
+            <span data-morph-modal-title="" className="min-w-0 wrap-anywhere">{item.name}</span>
           </DialogTitle>
           <div className="plugin-management">
             <PluginInfo item={item} />

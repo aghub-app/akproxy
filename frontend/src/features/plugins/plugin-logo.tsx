@@ -197,15 +197,23 @@ export function PluginLogo({
   item,
   size = 22,
   tile = true,
+  morph,
 }: {
   item: Listing;
   size?: number;
   tile?: boolean;
+  morph?: "card" | "dialog";
 }) {
   const slug = pluginSlug(item.package);
   const icon = <Artwork item={item} size={size} slug={slug} />;
   return tile ? (
-    <span aria-hidden className="picker-icon-tile plugin-tile" data-kind={slug}>
+    <span
+      aria-hidden
+      className="picker-icon-tile plugin-tile"
+      data-kind={slug}
+      data-morph-icon={morph === "card" ? item.package : undefined}
+      data-morph-modal-icon={morph === "dialog" ? "" : undefined}
+    >
       {icon}
     </span>
   ) : (

@@ -357,16 +357,18 @@ body {
     position: relative;
     isolation: isolate;
   }
-  .top-nav-indicator {
+  .selection-indicator {
     position: absolute;
     inset: 0;
     z-index: 0;
     pointer-events: none;
     background: var(--taste-selected);
-    opacity: 0;
   }
-  .top-nav-indicator[data-animate="true"] {
-    transition: clip-path 200ms var(--taste-ease), opacity 140ms var(--taste-ease);
+  :not([data-indicator="ready"]) > .selection-indicator {
+    visibility: hidden;
+  }
+  .selection-indicator[data-animate="true"] {
+    transition: clip-path 200ms var(--taste-ease);
   }
   .top-nav .nav-item {
     position: relative;
@@ -934,7 +936,7 @@ body {
     .picker-service-item, .picker-icon-tile, .picker-item-arrow,
     .palette-row, .palette-icon-tile, .palette-footer-action,
     .model-tile, .doc-kv-row, .cli-cmd-cell, .cli-cmd-icon, .cli-cmd-copy,
-    .top-nav-indicator, .top-nav .nav-item { transition: none; }
+    .selection-indicator[data-animate], .top-nav .nav-item { transition: none; }
     .picker-service-item:hover .picker-item-arrow,
     .picker-item-arrow { transform: none; }
     .top-nav .nav-item:active { transform: none; }
@@ -1305,7 +1307,7 @@ body {
   }
 }
 
-/* Shared-element card-to-dialog morph (Subscriptions & API Sources) */
+/* Shared-element card-to-dialog morph (subscriptions, API sources and installed plugins) */
 :root[data-card-transition] {
   view-transition-name: none;
 }

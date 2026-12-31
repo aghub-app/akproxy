@@ -1,5 +1,71 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
+
+async function checkStoreTransition(page, button, direction) {
+  await page.evaluate(() => {
+    const start = document.startViewTransition.bind(document);
+    document.startViewTransition = update => {
+      delete document.startViewTransition;
+      const transition = start(update);
+      window.storeAnimations = transition.ready.then(() => document.getAnimations()
+        .filter(a => /^::view-transition-(old|new)\(page-content\)$/.test(a.effect?.pseudoElement))
+        .map(a => a.animationName).sort());
+      return transition;
+    };
+  });
+  await button.click();
+  assert.deepEqual(await page.evaluate(() => window.storeAnimations), [
+    `vt-${direction}-in`, `vt-${direction}-out`,
+  ]);
+  await page.waitForFunction(() => !document.documentElement.dataset.viewTransition);
+}
+
+async function checkInstalledMorph(page, dialog) {
+  // Observe the native snapshots at ready, even on a fast or loaded runner.
+  await page.evaluate(() => {
+    const start = document.startViewTransition.bind(document);
+    window.pluginMorphs = [];
+    document.startViewTransition = (update) => {
+      const transition = start(update);
+      const direction = document.documentElement.dataset.cardTransition;
+      void transition.ready.then(() => {
+        const groups = document.getAnimations().map(a => a.effect?.pseudoElement);
+        const shared = ["surface", "icon", "title"].filter(part =>
+          groups.includes(`::view-transition-group(card-morph-${part})`));
+        window.pluginMorphs.push([direction, shared]);
+      }, () => window.pluginMorphs.push([direction, "skipped"]));
+      return transition;
+    };
+  });
+  const settled = () => page.waitForFunction(() => !document.querySelector("[data-card-transition], [data-vt-card-active]"));
+  for (const name of ["Cursor", "模型重定向"]) {
+    const row = page.locator(".plugin-left").filter({ hasText: name });
+    await row.click();
+    await dialog.waitFor();
+    await settled();
+    assert.equal(await dialog.locator("[data-morph-modal-title]").innerText(), name);
+    assert.equal(await row.isVisible(), false);
+    assert.equal(await page.locator(".plugin-entry:visible").count(), 3);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await settled();
+    assert.equal(await row.isVisible(), true);
+    assert.deepEqual(await page.evaluate(() => window.pluginMorphs.splice(0)), [
+      ["open", ["surface", "icon", "title"]], ["close", ["surface", "icon", "title"]],
+    ]);
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.locator(".plugin-left").filter({ hasText: "Cursor" }).click();
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  assert.deepEqual(await page.evaluate(() => {
+    delete document.startViewTransition;
+    return window.pluginMorphs;
+  }), []);
+}
+
 export async function checkPlugins(page, locale, theme) {
   const b = page.context().browser().browserType().name();
   const en = locale === "en";
@@ -49,8 +115,36 @@ export async function checkPlugins(page, locale, theme) {
   assert.equal(await gateway.getAttribute("aria-checked"), "true");
   assert.equal(await find.inputValue(), "model-map");
   assert.equal(await page.locator(".plugin-store-card").count(), 1);
+  const indicator = page.locator(".plugin-category .selection-indicator");
+  const results = page.locator(".plugin-browser");
+  const clip = async () => indicator.evaluate(async el => {
+    await Promise.allSettled(el.getAnimations().map(a => a.finished));
+    return getComputedStyle(el).clipPath;
+  });
+  const gatewayClip = await clip();
+  assert.notEqual(gatewayClip, "none");
+  await indicator.evaluate(el => {
+    el.addEventListener("transitionrun", e => {
+      if (e.propertyName === "clip-path") el.dataset.moved = "yes";
+    }, { once: true });
+  });
   await provider.click();
   assert.equal(await page.getByRole("radio").count(), 2);
+  const providerClip = await clip();
+  assert.notEqual(providerClip, gatewayClip);
+  assert.equal(await indicator.getAttribute("data-moved"), "yes");
+  assert.equal(await results.evaluate(el => getComputedStyle(el).transform), "none");
+  // Arrow keys move focus immediately. Moving on to search must not restart the fade.
+  await provider.press("ArrowRight");
+  assert.equal(await gateway.getAttribute("aria-checked"), "true");
+  assert.equal(await indicator.evaluate(el => el.getAnimations().length), 0);
+  await find.focus();
+  assert.equal(await results.evaluate(el => el.getAnimations().length), 0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await provider.click();
+  assert.equal(await indicator.evaluate(el => el.getAnimations().length), 0);
+  assert.equal(await clip(), providerClip);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   assert.equal(await find.inputValue(), "");
   assert.equal(await page.locator(".plugin-store-card").count(), 3);
   await screenshot("store");
@@ -95,14 +189,17 @@ export async function checkPlugins(page, locale, theme) {
   await screenshot("review-ready");
   await button(title("取消", "Cancel")).click();
   await dialog.waitFor({ state: "hidden" });
+  const shelf = await results.elementHandle();
   await find.fill("no-such-package");
   await page.locator(".plugin-empty").waitFor();
   await find.fill("kiro");
+  assert.ok(await results.evaluate((el, previous) => el === previous, shelf));
+  await shelf.dispose();
   await gateway.click();
   assert.equal(await find.inputValue(), "model-map");
   await find.fill("");
   await storeCard("系统提示词").waitFor();
-  // Measure the grid independent of the category's animated translateY.
+  // Both columns remain stationary throughout the fade.
   const cells = await page.locator(".plugin-store-card").evaluateAll((cards) =>
     cards.map(el => ({ top: el.offsetTop, left: el.offsetLeft, right: el.offsetLeft + el.offsetWidth,
       overflow: el.scrollWidth - el.clientWidth })),
@@ -223,15 +320,16 @@ export async function checkPlugins(page, locale, theme) {
   await screenshot("mode");
   await cancel.click();
   await dialog.waitFor({ state: "hidden" });
-  await back.click();
+  await checkStoreTransition(page, back, "back");
   assert.equal(await find.inputValue(), "model-map");
   await find.fill("");
   assert.equal(await page.locator(".plugin-collection").count(), 2);
   assert.equal(await page.locator(".plugin-entry").count(), 4);
+  await checkInstalledMorph(page, dialog);
   for (const name of ["模型重定向", "系统提示词", "工具参数修复"]) {
     assert.equal(await page.getByRole("switch", { name: new RegExp(name) }).getAttribute("aria-checked"), "true");
   }
-  await store.click();
+  await checkStoreTransition(page, store, "enter");
   assert.equal(await find.inputValue(), "kiro");
   await gateway.click();
   assert.equal(await storeCard("模型重定向").count(), 0);

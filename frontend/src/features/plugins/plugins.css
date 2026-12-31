@@ -295,8 +295,32 @@
   background: var(--taste-edge);
   margin-inline: 12px -9px;
 }
+.plugin-category {
+  --indicator-radius: var(--radius-md);
+}
+.plugin-category .selection-indicator {
+  background: var(--background);
+}
+.dark .plugin-category .selection-indicator {
+  background: var(--input);
+}
+.plugin-category[data-indicator="ready"] [data-checked] {
+  background: transparent;
+  box-shadow: none;
+}
+.plugin-category [role="radio"] {
+  transition: color 140ms var(--taste-ease);
+}
 .plugin-browser {
   container-type: inline-size;
+  transition: opacity 140ms var(--taste-ease);
+}
+@starting-style {
+  :root:not([data-view-transition]) .plugin-header:not(:has(.plugin-category :focus-visible)) ~ .plugin-browser {
+    opacity: 0;
+  }
+}
+.plugin-browser:has(> :not(.plugin-empty)) {
   padding-block: 1px 30px;
 }
 .plugin-store {
@@ -315,8 +339,13 @@
   cursor: pointer;
   transition: background-color 140ms;
 }
-.plugin-store-card:is(:hover, :focus-visible) {
+.plugin-store-card:focus-visible {
   background: var(--taste-selected);
+}
+@media (hover: hover) and (pointer: fine) {
+  .plugin-store-card:hover {
+    background: var(--taste-selected);
+  }
 }
 .plugin-store-card .plugin-tile {
   grid-row: 1 / 3;
@@ -370,10 +399,20 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .plugin-browser {
-    animation: plugin-arrive 180ms var(--taste-ease);
+  .plugin-review > :not([role="status"]) {
+    animation: vt-fade-in 150ms var(--taste-ease) both;
   }
-  @keyframes plugin-arrive {
-    from { opacity: 0; transform: translateY(3px); }
+  .plugin-store-card .plugin-install {
+    transition: transform 140ms var(--taste-ease), background-color 120ms var(--taste-ease), color 120ms var(--taste-ease);
   }
+  .plugin-store-card:active:not(:focus-visible) .plugin-install {
+    transform: scale(0.97);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plugin-browser { transition-duration: 80ms; }
+  .plugin-category [role="radio"] { transition: none; }
+}
+.plugin-category:has(:focus-visible) :is(.selection-indicator, [role="radio"]) {
+  transition: none;
 }
