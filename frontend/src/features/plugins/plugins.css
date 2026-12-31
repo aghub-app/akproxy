@@ -235,6 +235,22 @@
 .plugin-dialog:has(> .detail-layout:not(.plugin-settings)) {
   max-width: 56rem;
 }
+.plugin-dialog:has(> .plugin-review) {
+  height: min(360px, 100dvh - 32px);
+}
+.plugin-review {
+  flex: 1;
+}
+.plugin-review[data-verified="false"] {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 36px;
+}
+.plugin-review[data-verified="false"] > * {
+  flex-shrink: 0;
+  margin-block: auto;
+  align-items: center;
+}
 .plugin-dialog [data-slot="dialog-header"],
 .plugin-dialog [data-slot="dialog-footer"] {
   flex-shrink: 0;

@@ -22,8 +22,10 @@ func limitsClient(ctx context.Context) *http.Client {
 	return Paths{}.OutboundClient(limitsTimeout)
 }
 
-// UsageWindow is one vendor rate-limit window. Used is the percent already consumed, 0–100.
+// UsageWindow is one vendor rate-limit window. Used is the percent already consumed. Display-only wallets have no percentage.
 type UsageWindow struct {
+	Display         string  `json:"display,omitempty"`
+	DisplayOnly     bool    `json:"displayOnly,omitempty"`
 	Kind            string  `json:"kind"`
 	Used            float64 `json:"used"`
 	ResetsAt        string  `json:"resetsAt"`

@@ -120,13 +120,20 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
             ? t("{count} 小时滚动窗口", { count: window.durationSeconds / 3600 })
             : t("{count} 分钟滚动窗口", { count: Math.round(window.durationSeconds / 60) })
           : translatedLabel(windowLabel, window.kind, t);
+        if (window.displayOnly) return (
+          <div key={window.kind} className="flex flex-wrap items-baseline justify-between gap-2">
+            <span className="field-label">{label}</span>
+            <span className="wrap-anywhere tabular-nums">{window.display}</span>
+            {window.resetsAt && <span className="text-xs text-muted-foreground">{resetLabel(window.resetsAt, options.usageResetMode, locale)}</span>}
+          </div>
+        );
         return (
           <div className="flex flex-col gap-2" key={window.kind}>
             <div className="flex items-baseline justify-between gap-2">
               <span className="field-label shrink-0">{label}</span>
               {pace.label ? <span className={`text-right text-xs ${pace.tone === "danger" ? "text-destructive-foreground" : "text-muted-foreground"}`}>{pace.label}</span> : null}
             </div>
-            <Progress aria-label={t("{label}额度", { label })} value={options.usagePercentMode === "used" ? window.used : 100 - window.used}>
+            <Progress aria-label={t("{label}额度", { label })} value={Math.max(0, Math.min(100, options.usagePercentMode === "used" ? window.used : 100 - window.used))}>
               <ProgressTrack className="relative">
                 <ProgressIndicator className={pace.tone === "danger" ? "bg-destructive" : pace.tone === "warning" ? "bg-warning" : "bg-info"} />
                 {pace.tick != null && pace.tone !== "normal" ? (
@@ -135,7 +142,7 @@ export const UsageBars: FC<{ usage?: AccountUsage; loading: boolean; failed: boo
               </ProgressTrack>
             </Progress>
             <div className="flex items-baseline justify-between gap-2 text-xs tabular-nums">
-              <span>{Math.round(options.usagePercentMode === "used" ? window.used : 100 - window.used)}% {options.usagePercentMode === "used" ? t("已用") : t("剩余")}</span>
+              <span>{window.display || <>{Math.round(options.usagePercentMode === "used" ? window.used : Math.max(0, 100 - window.used))}% {options.usagePercentMode === "used" ? t("已用") : t("剩余")}</>}</span>
               {window.resetsAt ? <span className="text-right text-muted-foreground">{resetLabel(window.resetsAt, options.usageResetMode, locale)}</span> : null}
             </div>
           </div>

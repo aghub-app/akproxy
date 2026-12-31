@@ -24,6 +24,8 @@ const (
 	Missing            Code = "plugin_engine_missing"
 	ABI                Code = "plugin_engine_abi"
 	Invalid            Code = "plugin_invalid"
+	Network            Code = "plugin_network"
+	BadInput           Code = "plugin_bad_input"
 	Denied             Code = "plugin_denied"
 	Failed             Code = "plugin_failed"
 	Storage            Code = "plugin_storage"
@@ -69,13 +71,16 @@ func bind(path string) (*bridge.Library, error) {
 // plugin, without opening any user state or executing a third-party package.
 func CheckEngine() error {
 	ctx := context.Background()
-	vm, err := openVM(ctx, `() => String(6 * 7)`)
-	if err != nil {
-		return err
-	}
-	defer vm.close()
-	if result, err := vm.send(ctx, 1, ""); err != nil || result != "42" {
-		return Failed
+	for _, op := range []int32{providerVM, gatewayVM} {
+		vm, err := createVM(ctx, op, `() => String(6 * 7)`)
+		if err != nil {
+			return err
+		}
+		result, err := vm.send(ctx, 1, "")
+		vm.close()
+		if err != nil || result != "42" {
+			return Failed
+		}
 	}
 	return nil
 }
@@ -120,7 +125,13 @@ type vm struct {
 	done chan struct{}
 }
 
-func openVM(ctx context.Context, src string) (*vm, error) {
+// Creation operations on the shared Scarf turn interface.
+const (
+	providerVM int32 = 0
+	gatewayVM  int32 = 5
+)
+
+func createVM(ctx context.Context, op int32, src string) (*vm, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -130,7 +141,7 @@ func openVM(ctx context.Context, src string) (*vm, error) {
 	}
 	v := &vm{make(chan command), make(chan struct{})}
 	go v.run(lib, nextID.Add(1))
-	if _, err = v.send(ctx, 0, src); err != nil {
+	if _, err = v.send(ctx, op, src); err != nil {
 		v.close()
 		return nil, err
 	}

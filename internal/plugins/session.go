@@ -5,11 +5,9 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
-	"slices"
 	"strings"
 	"time"
 )
@@ -21,17 +19,19 @@ type object = map[string]any
 type session struct {
 	*vm
 	client  *http.Client
-	hosts   []string
 	streams map[int]io.ReadCloser
 	changed json.RawMessage
 }
 
-func start(ctx context.Context, script string, client *http.Client, hosts []string) (*session, error) {
-	v, err := openVM(ctx, host+"(async()=>{\n"+script+"\n})")
+func start(ctx context.Context, script string, client *http.Client) (*session, error) {
+	v, err := createVM(ctx, providerVM, host+"(async()=>{\n"+script+"\n})")
 	if err != nil {
 		return nil, err
 	}
-	return &session{vm: v, client: client, hosts: hosts, streams: map[int]io.ReadCloser{}}, nil
+	if client == nil {
+		client = http.DefaultClient
+	}
+	return &session{vm: v, client: client, streams: map[int]io.ReadCloser{}}, nil
 }
 func (s *session) close() {
 	for _, v := range s.streams {
@@ -41,19 +41,16 @@ func (s *session) close() {
 }
 
 type task struct {
-	Op, URL, Method, Body string
-	Headers               map[string]string
-	Stream, ID            int
+	Op, URL, Method, Redirect string
+	Body                      []byte
+	Headers                   map[string]string
+	Stream, ID                int
 }
 
 func (s *session) handle(ctx context.Context, t task) (object, error) {
 	switch t.Op {
 	case "fetch":
-		u, err := url.Parse(t.URL)
-		if err != nil || s.client == nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || !slices.Contains(s.hosts, u.Host) || net.ParseIP(u.Hostname()) != nil || !strings.Contains(u.Hostname(), ".") || strings.HasSuffix(u.Hostname(), ".localhost") || len(s.streams) >= 8 {
-			return nil, Denied
-		}
-		req, err := http.NewRequestWithContext(ctx, t.Method, t.URL, strings.NewReader(t.Body))
+		req, err := http.NewRequestWithContext(ctx, t.Method, t.URL, bytes.NewReader(t.Body))
 		if err != nil {
 			return nil, Denied
 		}
@@ -65,18 +62,46 @@ func (s *session) handle(ctx context.Context, t task) (object, error) {
 			req.Header.Set(k, v)
 		}
 		client := *s.client
-		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client.CheckRedirect = redirectPolicy(t.Redirect)
 		client.Jar = nil
 		resp, err := client.Do(req)
 		if err != nil {
-			return nil, Failed
+			if errors.Is(err, Denied) {
+				return nil, Denied
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return nil, Timeout
+			}
+			return nil, Network
 		}
-		s.streams[t.ID] = resp.Body
+		defer func() {
+			if resp.Body != nil {
+				resp.Body.Close()
+			}
+		}()
 		headers := map[string]string{}
 		for k := range resp.Header {
 			headers[k] = resp.Header.Get(k)
 		}
-		return object{"stream": t.ID, "status": resp.StatusCode, "headers": headers}, nil
+		reply := object{"stream": t.ID, "status": resp.StatusCode, "headers": headers, "url": t.URL}
+		if resp.Request != nil {
+			reply["url"] = resp.Request.URL.String()
+		}
+		if resp.Body == http.NoBody || req.Method == "HEAD" || resp.StatusCode == 204 || resp.StatusCode == 205 || resp.StatusCode == 304 {
+			reply["empty"] = true
+		} else if resp.ContentLength > 0 && resp.ContentLength <= 32<<10 && !strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+			// Small responses, including status-only probes, release their connection
+			// even when the plugin never reads the body. Keep unknown/SSE bodies pull-based.
+			b, err := io.ReadAll(io.LimitReader(resp.Body, resp.ContentLength+1))
+			if err != nil || int64(len(b)) != resp.ContentLength {
+				return nil, Network
+			}
+			reply["data"] = b
+		} else {
+			s.streams[t.ID] = resp.Body
+			resp.Body = nil
+		}
+		return reply, nil
 	case "read", "close":
 		reader := s.streams[t.Stream]
 		if reader == nil {
@@ -88,8 +113,13 @@ func (s *session) handle(ctx context.Context, t task) (object, error) {
 			if n > 0 {
 				return object{"data": buf[:n]}, nil
 			}
+			if err == nil {
+				return object{"data": []byte{}}, nil
+			}
 			if err != io.EOF {
-				return nil, Failed
+				reader.Close()
+				delete(s.streams, t.Stream)
+				return nil, Network
 			}
 		}
 		reader.Close()
@@ -119,17 +149,27 @@ func (s *session) call(ctx context.Context, args object, out any) error {
 			continue
 		}
 		var r struct {
-			Failed         bool
+			Failed         Code
 			Task           *task
 			Value, Changed json.RawMessage
 		}
-		if json.Unmarshal([]byte(raw), &r) != nil || r.Failed {
+		if json.Unmarshal([]byte(raw), &r) != nil {
+			return Failed
+		}
+		switch r.Failed {
+		case "":
+		case Network, Denied, Timeout, BadInput:
+			return r.Failed
+		default:
 			return Failed
 		}
 		if r.Task != nil {
+			if s.client == nil {
+				return Failed
+			}
 			reply, err := s.handle(ctx, *r.Task)
 			if err != nil {
-				reply = object{"error": true}
+				reply = object{"error": code(err)}
 			}
 			reply["reply"] = r.Task.ID
 			in = encode(reply)

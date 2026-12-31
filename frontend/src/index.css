@@ -333,7 +333,7 @@ body {
 
 /* Keep desktop detail sheets centered as their contents change. */
 @media (min-width: 640px) {
-  [data-slot="dialog-viewport"]:has(> [data-slot="dialog-popup"] > :is(.detail-layout, .detail-compact)) {
+  [data-slot="dialog-viewport"]:has(> [data-slot="dialog-popup"] > :is(.detail-layout, .detail-compact, .plugin-review)) {
     grid-template-rows: 1fr minmax(0, auto) 1fr;
   }
   [data-slot="dialog-popup"]:has(> .detail-compact) {

@@ -8,8 +8,8 @@ use std::{
 use tachyon::engine::api::core::{CallableRef, JsString, Value};
 use xmas_runtime::{
     driver::Driver,
+    entry,
     host::{CancelHandle, Host},
-    modules,
 };
 
 static STOPS: LazyLock<Mutex<HashMap<u64, CancelHandle>>> = LazyLock::new(Default::default);
@@ -21,27 +21,16 @@ struct Instance {
     driver: Driver,
 }
 
-fn create(id: u64, source: &str) -> Result<Instance, String> {
+fn create(id: u64, source: &str, gateway: bool) -> Result<Instance, String> {
     let host = Host::capture();
     let cancel = host.clock.cancel_handle();
-    let mut d = Driver::with_heap(host, 128 << 20)?;
-    // No entry::realm, filesystem resolver, package installer or process module.
-    modules::exception::install(&mut d)?;
-    modules::timers::install(&mut d)?;
-    modules::event::install(&mut d)?;
-    modules::async_hooks::install(&mut d)?;
-    modules::abort::install(&mut d)?;
-    modules::url::install(&mut d)?;
-    modules::buffer::install(&mut d)?;
-    modules::util::install(&mut d)?;
-    modules::intl::install(&mut d)?;
-    modules::crypto::install(&mut d)?;
-    modules::stream_web::install(&mut d)?;
-    modules::fetch::install(&mut d)?;
-    // The Web constructors use the fetch prelude. Its transport is a global
-    // lookup, including from __fetch_tls. Remove it before any package runs.
-    d.eval("for (const k of ['__fetch','__fetch_read','__fetch_abort','__fetch_free','__log']) Object.defineProperty(globalThis,k,{value:undefined,configurable:false,writable:false}); globalThis.fetch=undefined;")?;
-    STOPS.lock().unwrap().insert(id, cancel);
+    // A gateway only needs Tachyon and its job queue. Only provider
+    // sessions install Xmas's native modules and package resolver.
+    let mut d = if gateway {
+        Driver::with_heap(host, 128 << 20)?
+    } else {
+        entry::realm(host, "")?
+    };
     let Value::Object(obj) = d.timed(Duration::from_secs(15), |d| d.eval(source))? else {
         return Err("entry".into());
     };
@@ -50,6 +39,7 @@ fn create(id: u64, source: &str) -> Result<Instance, String> {
         .as_callable(&obj)
         .map_err(|e| e.to_string())?
         .ok_or("entry")?;
+    STOPS.lock().unwrap().insert(id, cancel);
     Ok(Instance {
         id,
         invoke,
@@ -91,13 +81,28 @@ pub mod akplugins {
         super::LOCAL.with(|cell| {
             let mut vm = cell.try_borrow_mut().map_err(|_| "reentry")?;
             match op {
-                0 if vm.is_none() => {
-                    *vm = Some(super::create(id, input)?);
+                0 | 5 if vm.is_none() => {
+                    *vm = Some(super::create(id, input, op == 5)?);
                     Ok(String::new())
                 }
                 2 => {
                     super::STOPS.lock().unwrap().remove(&id);
                     *vm = None;
+                    Ok(String::new())
+                }
+                // A browser may follow a redirect after the plugin has already
+                // resolved its login promise. Let its listener finish on this
+                // same thread, without keeping a broken listener forever.
+                4 => {
+                    let d = &mut vm.as_mut().filter(|v| v.id == id).ok_or("thread")?.driver;
+                    if d.host.bridge.has_work() {
+                        let grace = std::time::Duration::from_secs(15);
+                        d.timed(grace, |d| {
+                            xmas_runtime::host::block_on(async {
+                                let _ = tokio::time::timeout(grace, d.run_until_idle()).await;
+                            });
+                        });
+                    }
                     Ok(String::new())
                 }
                 1 => vm

@@ -46,13 +46,20 @@ export function usePluginOptions(item: Listing) {
   const [mode, setMode] = useState<string>(() =>
     String(start.mode ?? (slug === "fix-tool-args" ? "repair" : "observe")),
   );
-  const [raw, setRaw] = useState<string>(() => (item.options ? JSON.stringify(start, null, 2) : ""));
+  const field = slug === "model-map" ? "mapping" : slug === "system-prompt" ? "system_prompt" :
+    slug === "codex-image-history" || slug === "fix-tool-args" ? "mode" : null;
+  const rest = (source: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(source).filter(([key]) => key !== field));
+  const extra = !!field && Object.keys(rest({ ...example, ...start })).length > 0;
+  const [raw, setRaw] = useState<string>(() => (Object.keys(rest(start)).length ? JSON.stringify(rest(start), null, 2) : ""));
+  const [extraEdited, setExtraEdited] = useState(false);
   const [edited, setEdited] = useState(false);
   const { mapping, invalid } = readMapping(pairs);
   const hasJSON = Object.keys(example).length > 0 || Object.keys(start).length > 0;
   let heading: string | null = null;
   let error: string | null = null;
   let options = item.options;
+  let extraInvalid = false;
 
   // Leave the original payload untouched when only the platform settings change.
   if (slug === "model-map") {
@@ -71,8 +78,18 @@ export function usePluginOptions(item: Listing) {
     if (options.trim() && !objectValue(options)) error = t("请输入有效的 JSON 对象");
   }
 
+  if (extra && field) {
+    const other = raw.trim() ? objectValue(raw) : {};
+    if (!other || Object.hasOwn(other, field)) {
+      extraInvalid = true;
+      error = t("请只填写其余参数，使用有效的 JSON 对象");
+    } else if (edited || extraEdited) {
+      const form = objectValue(options) ?? {};
+      options = JSON.stringify(Object.hasOwn(form, field) ? { ...other, [field]: form[field] } : other);
+    }
+  }
   return {
-    heading, options, error, slug, pairs, invalid, prompt, mode, raw, example,
+    extra, extraInvalid, extraExample: rest(example), heading, options, error, slug, pairs, invalid, prompt, mode, raw, example,
     addPair: () => setPairs([...pairs, { from: "", to: "", id: (pairs.at(-1)?.id ?? 0) + 1 }]),
     updatePairs(next: Pair[]) {
       setEdited(true);
@@ -87,7 +104,8 @@ export function usePluginOptions(item: Listing) {
       setMode(value);
     },
     updateRaw(value: string) {
-      setEdited(true);
+      if (extra) setExtraEdited(true);
+      else setEdited(true);
       setRaw(value);
     },
   };
@@ -96,6 +114,23 @@ export function usePluginOptions(item: Listing) {
 type PluginOptionsState = ReturnType<typeof usePluginOptions>;
 
 export function OptionsEditor({ state, submitted }: { state: PluginOptionsState; submitted: boolean }) {
+  const { t } = usePresentation();
+  return (
+    <>
+      <PrimaryEditor state={state} submitted={submitted} />
+      {state.extra && (
+        <details className="mt-4">
+          <summary className="cursor-pointer text-sm">{t("其他参数")}</summary>
+          <Textarea className="font-mono mt-2" rows={5} aria-label={t("其他参数")}
+            aria-invalid={submitted && state.extraInvalid} spellCheck={false} value={state.raw}
+            placeholder={JSON.stringify(state.extraExample, null, 2)} onChange={(e) => state.updateRaw(e.target.value)} />
+        </details>
+      )}
+    </>
+  );
+}
+
+function PrimaryEditor({ state, submitted }: { state: PluginOptionsState; submitted: boolean }) {
   const { t } = usePresentation();
   const { slug, pairs, updatePairs, prompt, updatePrompt, mode, updateMode, raw, updateRaw } = state;
   const lastInput = useRef<HTMLInputElement>(null);

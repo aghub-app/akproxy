@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Trash } from "kubai-icons-react/duotone";
-import { ChevronDown } from "kubai-icons-react/line";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
@@ -9,12 +8,9 @@ import { addSilentToast } from "@/components/ui/toast";
 import { pluginAPI, useReloadPlugins, type Listing } from "@/lib/plugins";
 import { usePresentation } from "@/presentation";
 import { PluginError, PluginLogo, useSummary } from "./common";
-import { ConfirmChange, HostEditor, HostList, splitHosts } from "./manage";
+import { ConfirmChange } from "./manage";
 import { OptionsEditor, usePluginOptions } from "./options";
 import "./configure.css";
-
-// Match the desktop grant rules in internal/plugins/directory.go.
-const dnsHost = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 function PluginInfo({ item }: { item: Listing }) {
   const { t } = usePresentation();
@@ -53,25 +49,14 @@ export function Configure({ item, close, removing, remove, cancelRemove }: {
   const { t } = usePresentation();
   const reload = useReloadPlugins();
   const form = useRef<HTMLDivElement>(null);
-  const advanced = useRef<HTMLDivElement>(null);
   const [auto, setAuto] = useState(item.auto);
-  const [access, setAccess] = useState<"closed" | "read" | "edit">("closed");
-  const [hostsText, setHostsText] = useState<string>();
   const [submitted, setSubmitted] = useState(false);
   const state = usePluginOptions(item);
-  const provider = item.kind !== "middleware";
   const wide = state.heading !== null;
-  const hosts = hostsText === undefined ? (item.hosts ?? []) : splitHosts(hostsText);
-  const invalidHost = hosts.some((h) => h.length > 253 || !dnsHost.test(h) || h.endsWith(".localhost"));
-  const hostError = !provider ? null : hosts.length > 64
-    ? t("最多允许 64 个域名。")
-    : invalidHost
-      ? t("请填写有效域名，不要包含协议或路径。")
-      : null;
   const save = useMutation({
     meta: { suppressErrorToast: true },
     mutationFn: async () => {
-      await pluginAPI.SavePlugin(item.package, state.options.trim(), hosts, auto);
+      await pluginAPI.SavePlugin(item.package, state.options.trim(), auto);
       await reload();
     },
     onSuccess: () => {
@@ -80,24 +65,22 @@ export function Configure({ item, close, removing, remove, cancelRemove }: {
     },
   });
 
-  const showHostError = submitted && !!hostError;
   useLayoutEffect(() => {
     if (save.isError && !wide) {
       form.current?.querySelector(".plugin-management > [role=alert]:last-child")?.scrollIntoView({ block: "nearest" });
-    } else if (access !== "closed") {
-      advanced.current?.scrollIntoView({ block: "nearest" });
     }
-  }, [access, showHostError, removing, save.isError, wide]);
+  }, [removing, save.isError, wide]);
 
   if (removing) return <ConfirmChange item={item} mode="remove" close={close} cancel={cancelRemove} />;
 
   function submit() {
     setSubmitted(true);
-    if (hostError) setAccess("edit");
-    if (hostError || state.error) {
-      // Wait for a collapsed host editor to open and invalid fields to render.
+    if (state.error) {
       requestAnimationFrame(() => {
-        form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+        const field = form.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+        const details = field?.closest("details");
+        if (details) details.open = true;
+        field?.focus();
       });
       return;
     }
@@ -125,39 +108,6 @@ export function Configure({ item, close, removing, remove, cancelRemove }: {
                 {t("自动更新")}
                 <Switch aria-label={t("自动更新")} checked={auto} disabled={!item.enabled} onCheckedChange={setAuto} />
               </label>
-            )}
-            {provider && (
-              <div ref={advanced}>
-                <button
-                  className="caption soft flex items-center gap-1 hover:text-foreground"
-                  aria-expanded={access !== "closed"}
-                  onClick={() => setAccess(access === "closed" ? "read" : "closed")}
-                >
-                  {t("高级")}
-                  <ChevronDown size={13} className={access !== "closed" ? "rotate-180" : undefined} />
-                </button>
-                {access !== "closed" && (
-                  <div className="mt-3">
-                    {access === "read" ? (
-                      <div className="plugin-access-preview">
-                        <span className="caption soft">{t("允许访问的域名")}</span>
-                        <div className="plugin-identifier"><HostList hosts={hosts} /></div>
-                        <Button variant="ghost" size="xs" className="-my-1 -me-1" onClick={() => setAccess("edit")}>
-                          {t("编辑")}
-                        </Button>
-                      </div>
-                    ) : (
-                      <HostEditor
-                        settings
-                        value={hostsText ?? hosts.join("\n")}
-                        invalid={showHostError}
-                        change={setHostsText}
-                      />
-                    )}
-                    {showHostError && <PluginError error={hostError} />}
-                  </div>
-                )}
-              </div>
             )}
             {!wide && save.isError && <PluginError error={save.error} />}
           </div>

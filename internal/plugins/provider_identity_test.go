@@ -87,8 +87,9 @@ func TestDiscoveryScope(t *testing.T) {
 	check(t, s.InstallLocal(ctx, path, g))
 	expect("one")
 	discover()
-	check(t, s.InstallLocal(ctx, path, Grant{Trusted: true, Hosts: []string{"example.org"}}))
-	expect("one")
+	// An identical reinstall must preserve the discovered models.
+	check(t, s.InstallLocal(ctx, path, g))
+	expect("two")
 }
 
 func TestLateDiscoveryAfterLogin(t *testing.T) {
@@ -114,7 +115,7 @@ func TestLateDiscoveryAfterLogin(t *testing.T) {
                 auth:{provider:"late",methods:[{type:"api"}]},
                 provider:{models:async()=>{await fetch("https://example.org/models");return {old:{}}}}
             })`), 0600))
-			check(t, s.InstallLocal(ctx, path, Grant{Trusted: true, Hosts: []string{"example.org"}}))
+			check(t, s.InstallLocal(ctx, path, Grant{Trusted: true}))
 			p := requireProvider(t, s, "late")
 			_, _, err = p.Login(ctx, 0, "same", nil)
 			check(t, err)
@@ -212,7 +213,7 @@ func TestLoginMetadataAndChatHeaders(t *testing.T) {
             }
         })`, "OWNER", name)
 		check(t, os.WriteFile(file, []byte(src), 0600))
-		check(t, s.InstallLocal(ctx, file, Grant{Trusted: true, Hosts: []string{"example.org"}}))
+		check(t, s.InstallLocal(ctx, file, Grant{Trusted: true}))
 		key := "fake-" + name
 		typed := "auxiliary"
 		if i == 1 {
@@ -272,7 +273,7 @@ func TestCommunityZenSession(t *testing.T) {
 	})}
 	s, err := New(ctx, t.TempDir(), client, nil)
 	check(t, err)
-	check(t, s.InstallLocal(ctx, filepath.Join(root, "zen-free"), Grant{Trusted: true, Hosts: []string{"example.org"}}))
+	check(t, s.InstallLocal(ctx, filepath.Join(root, "zen-free"), Grant{Trusted: true}))
 	check(t, s.Configure(ctx, "@magpie-community/opencode-zen-free-auth", object{"baseURL": "https://example.org/v1"}))
 	p := requireProvider(t, s, "opencode-zen-free")
 	_, _, err = p.Login(ctx, 0, "", nil)
@@ -313,7 +314,7 @@ func TestModelRouteRestore(t *testing.T) {
 	})}
 	s, err := New(ctx, dir, client, nil)
 	check(t, err)
-	check(t, s.InstallLocal(ctx, path, Grant{Trusted: true, Hosts: []string{"example.org"}}))
+	check(t, s.InstallLocal(ctx, path, Grant{Trusted: true}))
 	p := func() Provider { return requireProvider(t, s, "demo") }
 	login := func(key string) {
 		t.Helper()

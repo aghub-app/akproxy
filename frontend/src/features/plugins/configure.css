@@ -59,18 +59,6 @@
 .plugin-settings.detail-compact dt {
   flex-shrink: 0;
 }
-.plugin-access-preview {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 8px;
-}
-.detail-layout .plugin-access-preview .plugin-identifier {
-  grid-area: 2 / 1 / auto / -1;
-}
-.detail-compact .plugin-access-preview {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-}
 .plugin-settings .plugin-option {
   gap: 10px;
 }

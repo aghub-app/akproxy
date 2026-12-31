@@ -252,7 +252,7 @@ func (s *Service) AutoUpdate(ctx context.Context) map[string]Code {
 		}
 		r, newer, err := s.Check(ctx, e.Meta.Package)
 		if newer {
-			err = s.download(ctx, r, Grant{true, e.Hosts}, false, &e)
+			err = s.download(ctx, r, Grant{Trusted: true}, false, &e)
 		}
 		out[e.Meta.Package] = code(err)
 	}

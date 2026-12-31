@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -33,7 +34,6 @@ type entry struct {
 	Meta                       Metadata
 	Source                     string
 	Files                      files
-	Hosts                      []string
 	Options                    json.RawMessage
 	Off, Removed, Auto, Pinned bool
 	Credentials                map[string]json.RawMessage
@@ -49,10 +49,11 @@ type state struct {
 }
 type instance struct {
 	entry
-	provider, gateway string
-	hooks             []string
-	info              []ProviderInfo
-	err               Code
+	provider string
+	gateway  *gatewayProgram
+	hooks    []string
+	info     []ProviderInfo
+	err      Code
 }
 type Snapshot struct {
 	salt      []byte
@@ -72,6 +73,8 @@ type Service struct {
 	dist             distCache
 	catalogMu        sync.Mutex
 	catalog, details map[string]Metadata
+	preview          Approval
+	previewFiles     files
 }
 
 func New(ctx context.Context, dir string, client *http.Client, emit func(Event)) (*Service, error) {
@@ -137,44 +140,56 @@ func (s *Service) compile(parent context.Context, e entry) (*instance, error) {
 		return nil, Invalid
 	}
 	v := &instance{entry: e}
-	probe := func(src string, gw bool, out any) error {
-		r, err := start(ctx, src, nil, nil)
-		if err != nil {
-			return err
-		}
-		defer r.close()
-		return r.call(ctx, object{"op": "init", "gateway": gw, "companion": !gw && v.gateway != "", "options": e.Options}, out)
-	}
 	if gw := first(p.Magpie.Middleware, p.Magpie.Gateway); gw != "" {
-		v.gateway, err = e.Files.bundle(gw)
+		src, err := e.Files.bundleGateway(gw)
 		if err != nil {
 			return nil, err
 		}
-		if err = probe(v.gateway, true, &v.hooks); err != nil {
+		v.gateway = &gatewayProgram{source: gatewayHost + "(async register=>{\n" + src + "\n})"}
+		probe, err := v.gateway.acquire(ctx, e.Options, nil, &v.hooks)
+		if err != nil {
 			return nil, err
 		}
+		v.gateway.release(probe)
 		if !p.hasCompanion() {
 			return v, nil
 		}
 	}
+	root, err := e.Files.materialize(s.dir)
+	if err != nil {
+		return nil, err
+	}
+	probe := func(src string, out any) error {
+		r, err := start(ctx, src, s.client)
+		if err != nil {
+			return err
+		}
+		defer r.close()
+		return r.call(ctx, object{"op": "init", "companion": v.gateway != nil, "options": e.Options}, out)
+	}
 	last := error(Invalid)
 	for _, file := range p.entries() {
-		src, err := e.Files.bundle(file)
+		src, err := e.Files.module(root, file)
 		if err != nil {
 			continue
 		}
 		var info []ProviderInfo
-		if err = probe(src, false, &info); err != nil {
+		if err = probe(src, &info); err != nil {
 			last = err
 			continue
 		}
 		if len(info) == 0 {
-			if v.gateway != "" {
+			if v.gateway != nil {
 				return v, nil
 			}
 			continue
 		}
-		for _, a := range info {
+		var limit float64
+		_ = json.Unmarshal(p.Magpie.MaxConcurrency, &limit)
+		for i, a := range info {
+			if a.MaxConcurrency == 0 && limit > 0 && limit == math.Trunc(limit) {
+				info[i].MaxConcurrency = int(min(limit, 1000))
+			}
 			if !token.MatchString(a.ID) {
 				return nil, Invalid
 			}
@@ -199,7 +214,7 @@ func (s *Service) publish() {
 			st.Error = v.err
 			st.Loaded = v.err == ""
 			st.Hooks = v.hooks
-			if v.gateway != "" {
+			if v.gateway != nil {
 				snap.gateways = append(snap.gateways, v)
 			}
 			if len(v.info) > 0 {
@@ -237,9 +252,15 @@ func (s *Service) publish() {
 				}
 				if old := s.current.Load(); old != nil {
 					prev := old.providers[id]
+					if prev.Package == p.Package && prev.login == p.login && prev.MaxConcurrency == p.MaxConcurrency {
+						p.slots = prev.slots
+					}
 					if prev.v == v && prev.login == p.login && bytes.Equal(prev.credential, p.credential) {
 						p.renewal = prev.renewal
 					}
+				}
+				if p.slots == nil && p.MaxConcurrency > 0 {
+					p.slots = make(chan struct{}, p.MaxConcurrency)
 				}
 				if p.renewal == nil {
 					p.renewal = &renewal{gate: make(chan struct{}, 1)}
@@ -319,10 +340,7 @@ func (s *Service) change(ctx context.Context, name, action string, edit func(*st
 	return nil
 }
 
-type Grant struct {
-	Trusted bool
-	Hosts   []string
-}
+type Grant struct{ Trusted bool }
 
 // InspectLocal reads only the package snapshot and never opens the VM.
 func (s *Service) InspectLocal(dir string) (Metadata, error) {
@@ -374,9 +392,6 @@ func (s *Service) install(ctx context.Context, f files, src string, g Grant, pin
 			if e.Source != "" && !e.Removed {
 				return Conflict
 			}
-			if meta.Kind != "provider" && len(g.Hosts) > 0 && meta.Kind != "dual" {
-				return Denied
-			}
 			e.Off, e.Auto = false, false
 		}
 		sameCode := maps.Equal(e.Files, f)
@@ -386,20 +401,19 @@ func (s *Service) install(ctx context.Context, f files, src string, g Grant, pin
 		if e.Off && !e.Removed && !sameCode {
 			return Conflict
 		}
-		if previous != nil && (e.Off || e.Pinned || !e.Auto || e.Meta.Version != previous.Meta.Version || !slices.Equal(e.Hosts, previous.Hosts)) {
+		if previous != nil && (e.Off || e.Pinned || !e.Auto || e.Meta.Version != previous.Meta.Version) {
 			return Conflict
 		}
 		if e.Source != "" && e.Source != src {
 			return Conflict
 		}
-		if !sameCode || !slices.Equal(e.Hosts, g.Hosts) {
+		if !sameCode {
 			e.Models = nil
 		}
 		e.RemovedDigest = nil
 		e.Meta = meta
 		e.Files = f
 		e.Source = src
-		e.Hosts = slices.Clone(g.Hosts)
 		e.Removed = false
 		e.Pinned = pin
 		return nil

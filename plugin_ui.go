@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,9 +67,9 @@ func (a *App) InstallPlugin(grant plugins.Approval) error {
 	return err
 }
 
-func (a *App) SavePlugin(name, options string, hosts []string, auto bool) error {
+func (a *App) SavePlugin(name, options string, auto bool) error {
 	_, err := pluginCall(a, func(ctx context.Context, s *plugins.Service) (struct{}, error) {
-		return struct{}{}, s.SaveSettings(ctx, name, options, hosts, auto)
+		return struct{}{}, s.SaveSettings(ctx, name, options, auto)
 	})
 	return err
 }
@@ -106,6 +108,16 @@ func (a *App) DiscoverPluginModels(name, id string) ([]string, error) {
 	})
 }
 
+func (a *App) PluginLoginFields(name, id string, method int, inputs map[string]string) (string, error) {
+	return pluginCall(a, func(ctx context.Context, s *plugins.Service) (string, error) {
+		p, ok := s.Snapshot().Provider(id)
+		if !ok || p.Package != name {
+			return "", plugins.Unavailable
+		}
+		return p.LoginFields(ctx, method, inputs)
+	})
+}
+
 func (a *App) PluginAccountUsage(name, id string) (desktop.AccountUsage, error) {
 	return pluginCall(a, func(ctx context.Context, s *plugins.Service) (desktop.AccountUsage, error) {
 		var out desktop.AccountUsage
@@ -120,8 +132,9 @@ func (a *App) PluginAccountUsage(name, id string) (desktop.AccountUsage, error) 
 		var u struct {
 			Plan    string
 			Windows []struct {
-				Name, ResetsAt string
-				Used           *float64
+				Name, ResetsAt, Display, BalanceText, Unit string
+				Balance                                    *float64
+				Used                                       *float64
 			}
 		}
 		if json.Unmarshal(raw, &u) != nil {
@@ -129,8 +142,18 @@ func (a *App) PluginAccountUsage(name, id string) (desktop.AccountUsage, error) 
 		}
 		out.ID, out.Plan = id, u.Plan
 		for _, w := range u.Windows {
+			window := desktop.UsageWindow{Kind: w.Name, ResetsAt: w.ResetsAt, Display: w.Display, DisplayOnly: w.Used == nil}
 			if w.Used != nil {
-				out.Windows = append(out.Windows, desktop.UsageWindow{Kind: w.Name, Used: max(0, min(*w.Used, 100)), ResetsAt: w.ResetsAt})
+				window.Used = *w.Used
+			}
+			if window.Display == "" {
+				window.Display = w.BalanceText
+			}
+			if window.Display == "" && w.Balance != nil {
+				window.Display = strings.TrimSpace(strconv.FormatFloat(*w.Balance, 'f', -1, 64) + " " + w.Unit)
+			}
+			if !window.DisplayOnly || window.Display != "" {
+				out.Windows = append(out.Windows, window)
 			}
 		}
 		if len(out.Windows) == 0 {
@@ -198,7 +221,7 @@ func (a *App) BeginPluginLogin(token, name, id string, method int, key string, i
 	}
 	if auth.URL != "" {
 		u, e := url.Parse(auth.URL)
-		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		if e != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil {
 			cancel()
 			return zero, pluginError(plugins.Denied)
 		}

@@ -51,7 +51,7 @@ func TestPluginUIAuthorization(t *testing.T) {
  auth:{provider:"sample",methods:[
  {type:"oauth",authorize:async()=>({url:"https://example.org/auth",method:"code",callback:async(code)=>({type:"success",access:code})})},
  {type:"oauth",authorize:async()=>({url:"file:///bad",method:"code",callback:async()=>({type:"success",access:"no"})})}],
- usage:async()=>({plan:"Demo",windows:[{name:"monthly",used:21}]})}
+ usage:async()=>({plan:"Demo",windows:[{name:"monthly",used:21},{name:"wallet",balance:3.5,unit:"USD"},{name:"over",used:125.5},{name:"empty"}]})}
  })}`), 0600))
 	must(svc.InstallLocal(t.Context(), path, plugins.Grant{Trusted: true}))
 	start := func(id string, index int) (plugins.Authorization, error) {
@@ -85,7 +85,8 @@ func TestPluginUIAuthorization(t *testing.T) {
 	}
 	usage, err := app.PluginAccountUsage("demo", "sample")
 	must(err)
-	if len(usage.Windows) != 1 || usage.Windows[0].Used != 21 {
+	if len(usage.Windows) != 3 || usage.Windows[0].Used != 21 || usage.Windows[0].DisplayOnly ||
+		!usage.Windows[1].DisplayOnly || usage.Windows[1].Display != "3.5 USD" || usage.Windows[2].Used != 125.5 {
 		t.Fatal(usage)
 	}
 	items, err := app.PluginDirectory(false)

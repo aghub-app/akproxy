@@ -1,22 +1,24 @@
-// One instance per request and plugin. The only asynchronous host operations
-// below are explicit messages. Reading the next chunk requires another pull.
+// Run the package in the standard Xmas realm. Route HTTP fetch through
+// the application's transport, with streaming driven by consumer reads.
 (load => {
-  let output, next = 0, gateway, ctx, provider, credential, changed, login, reader
+  let output, next = 0, provider, credential, changed, login, reader
+  const failures = new WeakMap()
   const queue = [], pending = new Map(), providers = new Map()
-  globalThis.__process = {env:{}, argv:[], platform:"unsupported", versions:{}, cwd:()=>"/package", on:()=>{}, once:()=>{}}
-  const noop = () => {}
-  globalThis.console = { log: noop, info: noop, warn: noop, debug: noop, error: noop }
+  const nativeFetch = globalThis.fetch
   const ask = task => new Promise((resolve, reject) => {
     const id = ++next
     pending.set(id, {resolve, reject})
     queue.push({id, ...task})
   })
   globalThis.fetch = async (input, init) => {
+    if (!/^https?:/i.test(input?.url ?? String(input))) return nativeFetch(input, init)
     const r = new Request(input, init)
     if (r.signal?.aborted) throw Error()
     const reply = await ask({op:"fetch", url:r.url, method:r.method,
-      headers:Object.fromEntries(r.headers), body:await r.text()})
-    const body = [204,205,304].includes(reply.status) ? null : new ReadableStream({
+      redirect:init?.redirect ?? input?.redirect ?? r.redirect ?? "follow",
+      headers:Object.fromEntries(r.headers), body:Buffer.from(await r.arrayBuffer()).toString("base64")})
+    const body = reply.empty ? null : reply.data !== undefined ?
+      new Uint8Array(Buffer.from(reply.data, "base64")) : new ReadableStream({
       async pull(c) {
         const chunk = await ask({op:"read", stream:reply.stream})
         if (chunk.done) c.close()
@@ -24,7 +26,9 @@
       },
       cancel() { return ask({op:"close",stream:reply.stream}) }
     }, {highWaterMark:0})
-    return new Response(body, {status:reply.status,headers:reply.headers})
+    const response = new Response(body, {status:reply.status,headers:reply.headers})
+    Object.defineProperties(response,{url:{value:reply.url},redirected:{value:reply.url!==r.url}})
+    return response
   }
   const getAuth = async () => credential
   function save(info) {
@@ -61,13 +65,6 @@
   async function initialize(a) {
     await load()
     const mod = globalThis.__package
-    if (a.gateway) {
-      gateway = mod.default ?? mod
-      const hooks = ["onRequest","onAccount","onProvider","onEvent","onResponse"].filter(k=>typeof gateway[k]==="function")
-      if (!hooks.length) throw Error()
-      ctx = {...a.info, options:a.options ?? {}, state:{}}
-      return hooks
-    }
     const cfg = {provider:{}}
     const fns = mod.default?.server ? [mod.default.server] :
       [...new Set(Object.values(mod).map(f=>f?.server ?? f).filter(f=>typeof f==="function"))]
@@ -82,35 +79,19 @@
     provider = providers.get(a.provider)
     credential = a.credential
     return Array.from(providers.values(),p=>({id:p.id,name:p.config.name ?? p.id,
-      models:Object.keys(p.config.models ?? {}),methods:(p.auth.methods??[]).map(({type,label,prompts,authorize,keyless})=>({
+      npm:p.config.npm,
+      maxConcurrency:Number.isInteger(p.auth.maxConcurrency)&&p.auth.maxConcurrency>0?Math.min(p.auth.maxConcurrency,1000):0,
+      staticAPIs:Object.fromEntries(Object.entries(p.config.models??{}).map(([key,m])=>[key,{id:m?.id,npm:m?.provider?.npm}])),
+      models:Object.keys(p.config.models ?? {}),methods:(p.auth.methods??[]).map(({type,label,prompts,authorize,keyless,ask})=>({
         type,label,prompts,
+        dynamic:typeof ask==="function" || prompts?.some(q=>q.when||typeof q.condition==="function")===true,
         // Legacy API methods can collect the credential in their own prompts.
         // Without authorize, inputs are metadata and the host still needs a key.
         keyless:type==="api" && typeof authorize==="function" &&
-          (keyless ?? (Array.isArray(prompts) && prompts.some(q=>["password","input","text"].includes(q?.type))))
+          (keyless === true || prompts?.some(q=>q?.type==="password") === true)
       })),
       refreshLead:Number.isFinite(p.auth.refreshLead)&&p.auth.refreshLead>=0?Math.min(86400000,Math.floor(p.auth.refreshLead)):300000,
       usage:typeof p.auth.usage==="function", refresh:typeof p.auth.refresh==="function"}))
-  }
-  async function hook(a) {
-    const k=a.hook
-    if (k==="onAccount") ctx.account=a.data ?? undefined
-    if (k==="onAccount" && !a.data) return {}
-    if (k==="onProvider") ctx.provider=a.provider
-    if (k==="onEvent" || k==="onResponse") ctx.status=a.status
-    if (!gateway[k] || (k==="onEvent" && gateway.events && (!a.event || !gateway.events.includes(a.event)))) return {}
-    let reject
-    ctx.reject=(status,message)=>{
-      if(k==="onRequest") reject ??= {status:typeof status==="number" && status>=400 && status<=599 ? Math.trunc(status) : 403,
-        message:typeof message==="string"?message:"turned away by a gateway middleware"}
-    }
-    const value=await gateway[k](a.data,ctx)
-    if (reject) return {reject}
-    if (value===undefined) return {}
-    if (value===null && k==="onEvent") return {drop:true}
-    if (!value || typeof value!=="object") throw Error()
-    if (k==="onAccount") return {skip:value.skip===true}
-    return {data:value}
   }
   // Public model keys belong to routing and hooks. Only fetch uses api.id.
   function modelInfo(info, key, api) {
@@ -143,19 +124,47 @@
     try { await fn(input, out) } catch {}
     for (const [name,value] of Object.entries(out.headers)) headers.set(name,String(value))
   }
+  // Evaluate in declaration order, so an answer from a hidden branch
+  // cannot affect a later question or the authorization request.
+  async function questions(method, values, submit) {
+    const fields=[], inputs=Object.create(null)
+    function invalid() {
+      const error=Error("invalid sign-in answer")
+      failures.set(error,"plugin_bad_input")
+      throw error
+    }
+    const ask=typeof method.ask==="function"
+    for (let i=0; ; i++) {
+      const q=ask ? await method.ask(inputs) : method.prompts?.[i]
+      if (!q) break
+      if (!ask && q.when) {
+        const v=inputs[q.when.key]
+        if (v===undefined || ((q.when.op==="eq") !== (v===q.when.value))) continue
+      }
+      if (!ask && typeof q.condition==="function" && !q.condition(inputs)) continue
+      if (ask && Object.hasOwn(inputs,q.key)) invalid()
+      fields.push(q)
+      const v=values?.[q.key] ?? (q.type==="select"?q.options?.[0]?.value:undefined)
+      if (submit && ((q.required && !v) || (typeof q.validate==="function" && await q.validate(v??"")))) invalid()
+      if (v!==undefined) inputs[q.key]=v
+      else if (ask) break
+    }
+    return {fields,inputs}
+  }
   async function run(a) {
     if (a.op==="init") return initialize(a)
-    if (a.op==="hook") return hook(a)
     const {id,auth,config,hook:ph}=provider
     const info={...config,id,name:config.name??id,options:config.options??{},models:config.models??{}}
     const signal=new AbortController().signal
     switch(a.op) {
+      case "fields": return (await questions(auth.methods[a.method],a.inputs,false)).fields
       case "login": {
         const m=auth.methods[a.method]
+        if (m.prompts?.length || m.ask) a.inputs=(await questions(m,a.inputs,true)).inputs
         const r=m.type==="api" && !m.authorize ? {type:"success"} :
-          await m.authorize(m.type==="oauth"&&!m.prompts?.length?undefined:a.inputs??{},{signal})
+          await m.authorize(m.type==="oauth"&&!m.prompts?.length&&!m.ask?undefined:a.inputs??{},{signal})
         if (r.callback) {
-          login=async code=>finishLogin(await r.callback(code),m,a.inputs,a.key)
+          login=async code=>finishLogin(await r.callback(code,{signal}),m,a.inputs,a.key)
           return {url:r.url,method:r.method,instructions:r.instructions}
         }
         finishLogin(r,m,a.inputs,a.key)
@@ -184,20 +193,35 @@
       case "usage": return auth.usage(getAuth,info,{signal,asked:true})
       case "execute": {
         const resolved=withModels(info,a.apis)
-        const modelID=a.info?.modelKey ?? a.data.model
+        const modelID=a.info.modelKey
         const model=Object.hasOwn(resolved.models,modelID) ? resolved.models[modelID] : modelInfo(info,modelID)
         const {id:wireID,url}=model.api
         const o=await auth.loader?.(getAuth,resolved)??{}
-        const base=o.baseURL || url
+        const base=o.baseURL || url || ({
+          "@ai-sdk/anthropic":"https://api.anthropic.com/v1",
+          "@ai-sdk/openai":"https://api.openai.com/v1",
+          "@ai-sdk/google":"https://generativelanguage.googleapis.com/v1beta",
+          "@ai-sdk/github-copilot":"https://api.githubcopilot.com",
+          "@ai-sdk/xai":"https://api.x.ai/v1","@ai-sdk/mistral":"https://api.mistral.ai/v1",
+          "@ai-sdk/groq":"https://api.groq.com/openai/v1","@ai-sdk/deepseek":"https://api.deepseek.com/v1"
+        })[model.api.npm]
         if (!base) throw Error()
         const headers=new Headers({...info.options.headers,...o.headers,"content-type":"application/json"})
         const key=o.apiKey??credential?.key
-        if(key&&!headers.has("authorization")) headers.set("authorization","Bearer "+key)
+        let path="/chat/completions", authHeader="authorization"
+        if(a.protocol==="messages"){
+          path="/messages"
+          authHeader="x-api-key"
+          if(!headers.has("anthropic-version")) headers.set("anthropic-version","2023-06-01")
+        } else if(a.protocol==="responses") path="/responses"
+        else if(a.protocol==="gemini"){
+          path="/models/"+encodeURIComponent(wireID)+(a.stream?":streamGenerateContent?alt=sse":":generateContent")
+          authHeader="x-goog-api-key"
+        }
+        if(key&&!headers.has(authHeader)) headers.set(authHeader,authHeader==="authorization"?"Bearer "+key:key)
         await chatHeaders(a,resolved,model,o,headers)
-        a.data.model=wireID
-        if (a.info?.reasoningEffort) a.data.reasoning_effort=a.info.reasoningEffort
-        const r=await (o.fetch??fetch)(base.replace(/\/+$/,"")+"/chat/completions",
-          {method:"POST",headers,body:JSON.stringify(a.data),signal})
+        const r=await (o.fetch??fetch)(base.replace(/\/+$/,"")+path,
+          {method:"POST",headers,body:a.body,signal})
         if (!r.ok) return {status:r.status}
         reader=r.body.getReader()
         return {status:r.status}
@@ -220,11 +244,15 @@
     if (a.reply) {
       const p=pending.get(a.reply)
       pending.delete(a.reply)
-      if(a.error) p.reject(Error("fetch failed"))
+      if(a.error) {
+        const err = Error("fetch failed")
+        failures.set(err,a.error)
+        p.reject(err)
+      }
       else p.resolve(a)
     } else {
       changed=undefined
-      run(a).then(value=>{output=JSON.stringify({value,changed})}).catch(()=>{output='{"failed":true}'})
+      run(a).then(value=>{output=JSON.stringify({value,changed})}).catch(err=>{output=JSON.stringify({failed:failures.get(err)??"plugin_failed"})})
     }
   }
 })

@@ -137,7 +137,9 @@ const codeFormatters: Record<KnownErrorCode, CodeFormatter> = {
       case "plugin_download_failed": return t("无法下载插件，请检查网络或代理后重试");
       case "plugin_verification_failed": return t("插件包校验失败，已停止安装");
       case "plugin_unavailable":return t("服务暂不可用，请检查插件状态后重试");
-      case "plugin_denied":return t("请检查插件来源和允许访问的域名");
+      case "plugin_denied": return t("插件操作被拒绝，请检查来源或访问目标");
+      case "plugin_bad_input": return t("登录信息未通过插件校验，请检查输入");
+      case "plugin_network": return t("插件无法连接上游，请检查网络或代理");
       case "plugin_timeout":return t("插件请求超时，请重试");
       case "plugin_conflict":return t("插件状态已变化，请重新打开后再试");
       default:return t("插件操作失败，请检查网络或配置后重试");

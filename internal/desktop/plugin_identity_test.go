@@ -115,7 +115,7 @@ func TestPluginAccountRoutes(t *testing.T) {
                 o.headers["x-identity"]=[i.provider.info.id,i.model.id,i.caller.name,i.sessionID].join("/")
         }
     })`)
-	pluginCheck(t, s.InstallLocal(ctx, path, plugins.Grant{Trusted: true, Hosts: []string{"route.example.org"}}))
+	pluginCheck(t, s.InstallLocal(ctx, path, plugins.Grant{Trusted: true}))
 	current := func() plugins.Provider {
 		t.Helper()
 		p, ok := s.Snapshot().Provider("demo")

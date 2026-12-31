@@ -146,7 +146,7 @@ export function PluginsPage() {
         >
           {selection &&
             (selection.mode === "review" ? (
-              <Review item={selection.item} fromGateway={gateway} back={close} done={onInstalled} />
+              <Review item={selection.item} back={close} done={onInstalled} />
             ) : selection.mode === "disable" ? (
               <ConfirmChange item={selection.item} mode="disable" close={close} />
             ) : (

@@ -100,7 +100,7 @@ func TestPluginStreaming(t *testing.T) {
             refresh:async()=>({access:"fresh",expires:Date.now()+3600000}),
             loader:async get=>({apiKey:(await get()).access})}
     })`)
-	pluginCheck(t, s.InstallLocal(ctx, path, plugins.Grant{Trusted: true, Hosts: []string{"stream.example.org"}}))
+	pluginCheck(t, s.InstallLocal(ctx, path, plugins.Grant{Trusted: true}))
 	provider, _ := s.Snapshot().Provider("stream")
 	_, _, err = provider.Login(ctx, 0, "", nil)
 	pluginCheck(t, err)
