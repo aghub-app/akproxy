@@ -32,7 +32,8 @@ func pluginEngine(t *testing.T) string {
 		t.Skip("set AK_TEST_ENGINE and AK_TEST_PACKAGES")
 	}
 	// Install into the disposable go test binary directory, as in a distribution.
-	dst := plugins.EnginePath()
+	dst, err := plugins.EnginePath()
+	pluginCheck(t, err)
 	if _, err := os.Stat(dst); os.IsNotExist(err) {
 		b, err := os.ReadFile(src)
 		pluginCheck(t, err)

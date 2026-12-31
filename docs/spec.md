@@ -104,6 +104,7 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 - 设置页提供「关于」标签：头部信息区含应用图标、名称、版本、平台架构及右侧单一更新操作按钮（常态为「检查更新」，待下载时为「下载 vX.Y.Z」，下载中为「正在更新」，就绪时为「重启以更新到 vX.Y.Z」）。另含「自动更新」开关、更新通道与链接；链接在用户的默认浏览器中打开。
 - 关于页仅在 `dev` 版本旁显示该二进制的短提交 hash；缺失时显示不可用，不从运行时仓库推断。正式版本不显示 hash。
 - 主窗口右下角浮窗不阻断操作。待下载和就绪态展示含完整版本号的标题（不另叠 RC 标签）、版本跨度（就绪态附「重启时代理会暂时停止」）、左下角指向对应 GitHub Release 页的「更新日志」外链（不内嵌 Markdown 滚动框）与右下角操作按钮（「下载 / 忽略」或「重启更新 / 稍后」）；收起不丢弃暂存包。手动检查无更新只给短提示，后台检查失败静默跳过。主动检查、下载、校验、准备安装或重启失败均可在浮窗重试，并在存在结构化错误码（如 `GITHUB_RATE_LIMIT`）时展示具体原因及快捷恢复入口（可渐进展开原始错误详情）；检查更新在本机已登录 `gh` CLI 时自动附带仅限 GitHub API 主机的授权并在 REST API 限流时自动降级至网页/Atom 源且保持严格 SHA-256 校验。重试下载须重新获取校验信息，手动下载的确认只对原版本有效。用户确认重启后安装，本次重启不自动恢复代理，后续普通启动恢复默认自启。
+- 桌面正式版与 RC 的完整安装及应用内升级均交付对应架构的插件引擎，随应用重启切换，无需另行下载。Windows/Linux 应用内更新保留原随附 CLI。
 - 更新不得改变配置和账号。两通道的 SHA-256 校验信息缺失或不匹配时禁止安装。
 - 正式版及 RC 标签构建生成草稿 Release，RC 标记为预发布，维护者手动发布后才向客户端提供更新；公开 Release 时同步构建并推送 `linux/amd64` 与 `linux/arm64` Docker 镜像至 GHCR（`ghcr.io/aghub-app/akproxy`），正式版更新 `latest`，RC 仅更新 `rc`。
 - macOS 使用 akproxy 独立的证书、私钥和公证凭据。产品及架构见 `docs/prd/app-updates.md`、`docs/prd/about.md`、`docs/adr/wails-updater.md`、`docs/adr/update-prefs.md`。
@@ -111,7 +112,7 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 
 ### 工程约束
 
-- 每次分支推送及以 `main` 为目标的 PR 都在 macOS、Windows 和 Linux 原生环境中检查、测试并编译桌面程序与 CLI，同时校验渲染器、官网、Server、容器镜像和生成绑定。常规检查不签名、不发布，标签推送仍由独立的发版流程处理。见 [发布与更新验收](releasing.md)。
+- 每次分支推送及以 `main` 为目标的 PR 都在 macOS、Windows 和 Linux 原生环境中检查、测试并编译桌面程序与 CLI，同时校验渲染器、官网、Server、容器镜像和生成绑定。常规检查不使用发布签名、不发布，标签推送仍由独立的发版流程处理。见 [发布与更新验收](releasing.md)。
 - 桌面壳使用 Wails v3，迁移范围与兼容要求见 `docs/prd/wails-v3.md` 和 `docs/adr/wails-v3.md`。
 - Repository agent entrypoint is root `AGENTS.md` (`CLAUDE.md` is a symlink to it).
 - Feature development workflow skill lives at `.agents/skills/feature-dev/` (also linked from `.claude/skills/`).
@@ -132,7 +133,7 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 - 添加订阅的同名候选项须可区分。插件登录按所选方式收集声明的输入，敏感值遮挡显示，切换方式不沿用之前的答案。插件弹窗内容过长时仍能访问全部字段和底部操作。访问范围单行省略时可查看完整列表。供应商账号详情的模型浏览布局不依赖额度能力。
 - 停用或卸载保留登录，订阅可原地恢复或单独移除。远程管理页不提供插件管理和登录接口。
 
-- 插件范围见 [Magpie 后端](prd/magpie-plugins.md)。安装、启用意图、实际可用性彼此独立。目录查询不执行插件。没有已启用插件时不加载引擎。缺库或不兼容不阻止代理服务启动。
+- 插件范围见 [Magpie 后端](prd/magpie-plugins.md)。安装、启用意图、实际可用性彼此独立。目录查询不执行插件。没有已启用插件时不加载引擎。缺库或不兼容不阻止代理服务启动。引擎缓存准备失败时提示存储问题，不显示私有路径，修复后无需重启即可重试。
 - 插件不改变已有订阅、来源或手写配置。停用或移除后新请求不再使用该插件，已取得的请求快照可完成。停用时跳过自动更新并保留选择。失败的升级不替换可用版本。
 - 客户端鉴权先于网关请求钩子。网关按保存顺序改写，状态只在本次请求的同一插件间共享，流式响应按事件传递。插件不可获得管理权限、环境凭据、客户端密钥或其他来源的登录数据。状态事件只携带非敏感标识与结果。
 - 动态模型与登录、插件代码和选项绑定。换登录成功时同步失效，失败时保持原状，令牌续期保留模型。旧发现结果不得覆盖后续登录。调用方标识只用作改写提示，不授予权限。提供商的登录元数据和出站头钩子只对本次选定的提供商生效。

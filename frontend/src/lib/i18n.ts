@@ -99,7 +99,7 @@ export const english = {
   "精简重复消息，截短过长的工具输出。": "Remove duplicate messages and shorten long tool outputs.",
   "遇到空回复时，让客户端发起重试。": "Let clients retry empty replies.",
   "搜索订阅服务，如 Cursor、v0": "Search services, e.g. Cursor or v0",
-  "无法保存插件，请检查目录权限": "Cannot save plugin. Check folder permissions.",
+  "无法访问插件文件，请检查插件目录、缓存目录及其权限后重试": "Cannot access plugin files. Check the plugin and cache folders and their permissions, then try again.",
   "更多订阅服务": "More subscription services",
   "服务暂不可用": "Service unavailable",
   "服务暂不可用，请检查插件状态后重试": "Service unavailable. Check the plugin status and try again.",

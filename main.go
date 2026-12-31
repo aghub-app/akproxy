@@ -5,8 +5,10 @@ package main
 import (
 	_ "embed"
 	"log"
+	"os"
 
 	"akproxy/internal/desktop"
+	"akproxy/internal/plugins"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -24,6 +26,12 @@ func windowBackground(dark bool) application.RGBA {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--check-plugin-engine" {
+		if err := plugins.CheckEngine(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	service := NewApp()
 	app := application.New(application.Options{
 		Name:         desktop.AppName(),

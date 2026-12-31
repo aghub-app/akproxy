@@ -5,9 +5,17 @@
 [`CI`](../.github/workflows/ci.yml) 在任意分支推送、目标为 `main` 的 PR 和手动触发时运行。相同工作流和 ref 的新运行会取消旧运行，`main` 上正在执行的任务除外。推送标签只触发 [`release`](../.github/workflows/macos-dmg.yml)。常规 CI 只读仓库，不使用发布凭据。
 
 - 前端和官网分别按各自锁文件安装并构建。前端运行 Node 单元测试、Taste、类型检查和 Vite 构建。Go 作业复用该次构建的 `frontend/dist`，Windows 另在原生检出目录运行 Taste，检查离线画布与样式的换行和字体。
-- macOS、Windows 和 Linux 分别运行 `go vet ./...`、`go test -race -count=1 ./...`，并编译桌面程序和 CLI。单个平台失败时其余平台继续。原生测试和编译不覆盖安装包升级或图形界面验收。
-- 插件检查在同一组原生平台编译锁定的 Rust 动态库，执行 Go 绑定契约、固定版本的社区样本和本地 CPA 测试。构建和手动分发方法见 [插件后端](plugins.md)。
+- macOS、Windows 和 Linux 分别运行 `go vet ./...`、`go test -race -count=1 ./...`，并编译桌面程序和 CLI。单个平台失败时其余平台继续。图形界面仍需单独验收。
+- 插件检查在同一组原生平台编译锁定的 Rust 动态库，执行 Go 绑定契约、固定版本的社区样本和本地 CPA 测试。同时解包安装包与更新包，运行内置引擎检查。Windows 和 Linux 另测缓存目录冲突修复后的同进程并发加载，并用 Wails 3.2.0 无窗口测试程序从无库版本升级至 RC，再保持旧库加载并升级至正式版。构建和加载方法见 [插件后端](plugins.md)。
 - Linux 另跑 Server 竞态测试、无 CGO 的 `server,gtk3` 构建和 Docker 镜像构建。使用仓库固定版本的 Wails 运行 `wails3 task bindings`，新增、修改或删除的绑定都必须随代码提交。Go 模块文件也须保持原样。本地复现 Go 命令时设置 `GOFLAGS=-mod=readonly`，避免将设计工具子模块当作 Go 依赖。
+
+## 桌面插件引擎
+
+`wails3 task build VERSION=1.0.5-rc.1` 或正式版本号会按 `engine/Cargo.lock` 编译引擎，无需先构建开发库。预装 Rust 1.100.0；macOS 用 `rustup target add --toolchain 1.100.0 aarch64-apple-darwin x86_64-apple-darwin` 准备两个目标。三平台沿用 [Scarf 官方桥接测试](https://github.com/ekesti/scarf/blob/0df459596fca9360a19f6bde7568116eb3fbd398/.github/workflows/ci.yml) 的原生 Cargo 构建和 Go 加载验证。上游构建的是示例，实际交付的 cdylib 来自本仓库。
+
+- macOS 以 12.0 为目标合并两份 dylib。DMG 和更新 ZIP 共用一个应用。以同一 Developer ID 依次签引擎、CLI 和主包，再验证、公证、装订。
+- Windows 在 Git Bash 中使用 x86_64 MSVC 和静态 CRT，用 objdump 检查依赖、PowerShell 7 打包和解包。Linux 使用 x86_64 GNU 和系统 glibc。完整包和单文件更新包的桌面程序都内嵌本次构建的库，不要另外复制开发库。升级和缓存边界见 [引擎决策](adr/magpie-runtime.md)。
+- 验收时在空的用户缓存中直接运行解包后的桌面可执行文件并传入 `--check-plugin-engine`。该检查不启动窗口和代理，不读用户配置，实际加载引擎并执行固定 JS，失败返回非零。正式签名、公证和从已发布版本升级仍须在发行环境验收。
 
 ## akproxy 独立签名材料
 
@@ -35,7 +43,7 @@
 
 `security find-identity -v -p codesigning` 可查看证书指纹；必须和新 `.cer` 的指纹核对，不能只凭相同的 Developer ID 名称选择。p12 可用 `base64 -i /绝对路径/akproxy-developer-id.p12 | tr -d '\n' | gh secret set AKPROXY_CERTIFICATE_BASE64 --repo aghub-app/akproxy` 直接送入指定仓库，不打印内容。其他 secret 使用 `gh secret set NAME --repo aghub-app/akproxy` 的交互输入，不把密码放进命令行历史。
 
-`release` 将这组材料及 Apple 官方 Developer ID 中间证书导入一次性钥匙串，并临时加入用户钥匙串搜索列表以构建证书链。通用包编译前检查指定指纹是否为有效签名身份；结束时恢复原搜索列表，删除临时钥匙串、p12 和中间证书。缺少材料、签名或公证失败都会阻止草稿 Release。
+`release` 将这组材料及 Apple 官方 Developer ID 中间证书导入一次性钥匙串，并临时加入用户钥匙串搜索列表以构建证书链。签名前检查指定指纹是否为有效签名身份；结束时恢复原搜索列表，删除临时钥匙串、p12 和中间证书。缺少材料、签名或公证失败都会阻止草稿 Release。
 
 仅传 `codesign --keychain` 不会把该钥匙串加入证书链搜索列表。相关流程见 [GitHub 签名指南](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)；公开中间证书来源为 [Apple PKI](https://www.apple.com/certificateauthority/)，不修改系统信任设置。
 
@@ -55,7 +63,7 @@
 5. 检查签名、公证、资产和校验文件，下载并做真实升级验收，再手动发布。两个通道都忽略草稿和不高于当前版本的 Release。仅预览通道接收 RC，正式版发布后可从同版本 RC 升级。
 6. 点击「Publish release」公开 Release 后，`docker-release` 工作流（`.github/workflows/docker-release.yml`）自动构建并推送 `linux/amd64` + `linux/arm64` 多架构镜像至 `ghcr.io/aghub-app/akproxy`：正式版写入 `X.Y.Z`、`vX.Y.Z`、`X.Y` 与 `latest`；RC 预览版仅写入 `X.Y.Z-rc.N`、`vX.Y.Z-rc.N` 与 `rc`（不移动 `latest`）。使用仓库默认 `GITHUB_TOKEN`（`packages: write`），无需额外 Secret。
 
-macOS 应用应复制到可写安装目录，不要直接从只读 DMG 运行更新。Windows/Linux 的安装与重启仍需单独验收，Windows 未接入 Authenticode。开发版 `dev` 不执行更新。
+macOS 应用应复制到可写安装目录，不要直接从只读 DMG 运行更新。Wails 使用目标旁的 `.bak` 及 Windows 的 `.old.*` 后缀做替换和清理，避免用这些保留名称存放个人文件。Windows/Linux 的安装与重启仍需单独验收，Windows 未接入 Authenticode。开发版 `dev` 不执行更新。
 
 ## 公证失败排查
 
@@ -63,7 +71,7 @@ macOS 应用应复制到可写安装目录，不要直接从只读 DMG 运行更
 
 接受记录可在 [Apple Developer 账户](https://developer.apple.com/account) 的协议页核对，那里会显示该协议的签发日期与接受日期。**接受后团队标记不会立即清除**：2026-10-14 的《Apple Developer Program 许可协议》修订要求重新接受，账号持有人 2026-10-18 接受当天，`notarytool` 与 App Store Connect API 仍返回该 403。同一版本 0.3.0 在 2026-09-28（修订之前）公证成功，可用这个日期对照判断是协议更新而不是材料损坏。等待期间不要改动凭据，只需重复探测或重跑工作流。
 
-`scripts/release-macos.sh` 在导入钥匙串和编译之前用 `notarytool history` 探测这组公证凭据，命中该 403 时立即退出并给出上述提示，避免等完整构建后才失败。其他探测失败只警告并继续，仍以真正的提交结果为准。
+`scripts/release-macos.sh` 在导入钥匙串之前用 `notarytool history` 探测这组公证凭据，命中该 403 时立即退出并给出上述提示，避免等完整构建后才失败。其他探测失败只警告并继续，仍以真正的提交结果为准。
 
 该 403 是**团队级**的：App 专用密码与 App Store Connect API Key 会得到完全相同的答复，换认证方式不能绕过（2026-10-18 实测）。出现该错误时不要换凭据，先确认账号持有人的协议状态：App Store Connect 的「商务」→「协议、税务和银行业务」里对应行的当前状态，以及自己的角色（「用户和访问」中显示 Account Holder 还是 Admin/Developer）。只有 Account Holder 能接受团队协议。
 
@@ -87,11 +95,12 @@ pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend run build
 go test -mod=readonly -race -count=1 -v -run '^TestUpdate(Matrix|Retry|Switch|SwitchToPreview)$' .
 node frontend/tests/desktop.mjs --updates
+bash scripts/build-engine.sh
 AKPROXY_UPDATE_SMOKE=1 go test -mod=readonly -timeout=12m -count=1 -v -run '^TestMacUpdateSmoke$' .
 ```
 
 - 快速矩阵用回环 HTTP 代理及 GitHub 模拟服务覆盖双通道、三种偏好、四种平台/架构。检查请求、SHA256SUMS、单入口 ZIP 或 tar.gz、暂存内容、提示及重启资格。仅在最终进程替换处拦截。故障与通道切换另测。渲染层用 Playwright 的 Chromium 和 WebKit 检查「稍后」、关于页重启及切换通道，需要先安装对应浏览器。
-- 实包测试将四个版本编译、打包到临时目录，以构建时 Go overlay 隐藏主窗口，隔离初始进程、helper 和重启进程的 HOME，记录真实 `BuildInfo()` 并在就绪后调用 `ApplyUpdate()`。使用独立 bundle ID、临时端口、ad-hoc 签名及本机架构。验证原位替换、PID、应用与 CLI 版本、签名、代理端口、后续普通启动和配置字节。未设置环境变量时常规测试跳过实包替换。
+- 实包测试将四个版本编译、打包到临时目录，以构建时 Go overlay 隐藏主窗口，隔离初始进程、helper 和重启进程的 HOME，记录真实 `BuildInfo()` 并在就绪后调用 `ApplyUpdate()`。使用独立 bundle ID、临时端口、ad-hoc 签名及本机架构。首版无库，后续版本在原位替换后执行引擎检查，并验证 PID、应用与 CLI 版本、签名、代理端口、后续普通启动和配置字节。未设置环境变量时常规测试跳过实包替换。
 
 ### 手动窗口验收
 
@@ -103,7 +112,7 @@ node scripts/update-fixture.mjs /绝对路径/更新包目录 0.0.2
 
 目录里放 `akproxy-darwin-universal.zip`，ZIP 必须只有一个顶层 `akproxy.app`。测试时不要求通用架构，但包内版本应与 fixture 一致。传入 `0.0.2-rc.1` 可验证预览通道，正式通道应查不到此包。加上 `18765 bad-checksum` 可模拟校验失败。
 
-先用 `wails3 task build` 生成前端；分别编译两份测试版本，构建时注入 `-X main.version=0.0.1 -X main.updateAPIBase=http://127.0.0.1:18765`（新版改为 `0.0.2`），macOS CGO 参数沿用 Taskfile；调用 `bash scripts/package-app.sh 版本号` 打包。旧版复制到临时可写目录，新版用 `ditto -c -k --norsrc --keepParent build/bin/akproxy.app 更新包目录/akproxy-darwin-universal.zip` 打包。不要拿正式安装目录做测试。
+用 `wails3 task build` 生成前端，按上文准备通用引擎，再分别编译两份测试版本，构建时注入 `-X main.version=0.0.1 -X main.updateAPIBase=http://127.0.0.1:18765`（新版改为 `0.0.2`），macOS CGO 参数沿用 Taskfile；调用 `bash scripts/package-app.sh 版本号` 打包。旧版复制到临时可写目录，新版用 `ditto -c -k --norsrc --keepParent build/bin/akproxy.app 更新包目录/akproxy-darwin-universal.zip` 打包。不要拿正式安装目录做测试。
 
 验收：启动旧版后自动下载期间无提示，手动检查发现新版时在右下角看到进度。就绪后点「稍后」，确认旧版仍可使用，再从关于页点击重启更新后确认 PID 改变、安装路径不变、设置页版本为新版、代理停止、监听端口关闭。对比重启前后配置和账号文件哈希。若启动代理触发上游令牌刷新，应在刷新完成后取基线，或单独在代理停止状态验证文件保持不变。
 

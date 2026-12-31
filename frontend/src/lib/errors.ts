@@ -131,7 +131,7 @@ const codeFormatters: Record<KnownErrorCode, CodeFormatter> = {
     switch(params.reason) {
       case "plugin_engine_missing": return t("缺少插件运行库，请安装包含运行库的桌面版");
       case "plugin_engine_abi": return t("插件运行库版本不匹配，请重新安装应用");
-      case "plugin_storage":return t("无法保存插件，请检查目录权限");
+      case "plugin_storage": return t("无法访问插件文件，请检查插件目录、缓存目录及其权限后重试");
       case "plugin_invalid":return t("插件格式或配置无效");
       case "plugin_not_published": return t("插件尚未发布此版本，请稍后刷新目录");
       case "plugin_download_failed": return t("无法下载插件，请检查网络或代理后重试");

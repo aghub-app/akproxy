@@ -53,36 +53,57 @@ func bind(path string) (*bridge.Library, error) {
 		return nil, Missing
 	}
 	if _, err := os.Stat(path); err != nil {
-		return nil, Missing
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, Missing
+		}
+		return nil, Storage
 	}
-	lib, err := bridge.Open(scarf.WithPath(path))
+	lib, err := bridge.Open(scarf.WithPath(path), scarf.WithSHA256(engineDigest()))
 	if err != nil {
 		return nil, ABI
 	}
 	return lib, nil
 }
-func EnginePath() string {
-	exe, err := os.Executable()
+
+// CheckEngine exercises the same lazy loader, ABI and JS turn as an installed
+// plugin, without opening any user state or executing a third-party package.
+func CheckEngine() error {
+	ctx := context.Background()
+	vm, err := openVM(ctx, `() => String(6 * 7)`)
 	if err != nil {
-		return ""
+		return err
 	}
-	dir := filepath.Dir(exe)
-	name := "libakplugins.so"
-	switch runtime.GOOS {
-	case "darwin":
-		name = "libakplugins.dylib"
-		if filepath.Base(dir) == "MacOS" {
-			dir = filepath.Join(filepath.Dir(dir), "Frameworks")
-		}
-	case "windows":
-		name = "akplugins.dll"
+	defer vm.close()
+	if result, err := vm.send(ctx, 1, ""); err != nil || result != "42" {
+		return Failed
 	}
-	return filepath.Join(dir, name)
+	return nil
 }
 
-var engine = sync.OnceValues(func() (*bridge.Library, error) { return bind(enginePath()) })
+var engineMu sync.Mutex
+var loadedEngine *bridge.Library
 var enginePath = EnginePath // overridden only by tests before first use
 var nextID atomic.Uint64
+
+// Keep one native image for the process lifetime. A failed cache preparation
+// must leave the next plugin operation free to try again.
+func engine() (*bridge.Library, error) {
+	engineMu.Lock()
+	defer engineMu.Unlock()
+	if loadedEngine != nil {
+		return loadedEngine, nil
+	}
+	path, err := enginePath()
+	if err != nil {
+		return nil, err
+	}
+	lib, err := bind(path)
+	if err != nil {
+		return nil, err
+	}
+	loadedEngine = lib
+	return lib, nil
+}
 
 type command struct {
 	ctx   context.Context

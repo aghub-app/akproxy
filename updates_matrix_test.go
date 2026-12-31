@@ -479,3 +479,32 @@ func TestUpdateSwitchToPreview(t *testing.T) {
 		})
 	}
 }
+
+// v1.0.4 uses the same Wails 3.2.0 extractor. Even a correctly checksummed
+// two-file archive must fail before the helper can replace the executable.
+func TestUpdateRejectsSiblingEngine(t *testing.T) {
+	for _, target := range updateTargets {
+		if target.platform == "darwin" {
+			continue
+		}
+		t.Run(target.platform, func(t *testing.T) {
+			const next = "1.0.5"
+			r := matrixRun(t, "1.0.4", "stable", "auto", []string{next}, target, nil)
+			lib := "libakplugins.so"
+			if target.platform == "windows" {
+				lib = "akplugins.dll"
+			}
+			r.feed.archives[next] = makeArchive(t, target, next, lib)
+			r.tick()
+			if r.u.failure.Stage != updater.StageInstall || !strings.Contains(r.u.failure.Message, "exactly one top-level entry") || r.u.DownloadedPath() != "" {
+				t.Fatalf("unexpected extraction result: %+v", r.u.failure)
+			}
+			t.Log(r.u.failure.Message)
+			r.feed.archives[next] = makeArchive(t, target, next)
+			if err := r.DownloadPendingUpdate(); err != nil {
+				t.Fatal(err)
+			}
+			r.assertReady(t, next)
+		})
+	}
+}

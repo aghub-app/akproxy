@@ -28,7 +28,8 @@ func TestPluginUIAuthorization(t *testing.T) {
 	}
 	b, err := os.ReadFile(lib)
 	must(err)
-	target := plugins.EnginePath()
+	target, err := plugins.EnginePath()
+	must(err)
 	if _, err = os.Stat(target); os.IsNotExist(err) {
 		file, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
 		must(err)

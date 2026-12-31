@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 
 func TestMain(m *testing.M) {
 	if path := os.Getenv("AK_TEST_ENGINE"); path != "" {
-		enginePath = func() string { return path }
+		enginePath = func() (string, error) { return path, nil }
 	}
 	os.Exit(m.Run())
 }
@@ -85,13 +86,26 @@ func TestPackageBoundary(t *testing.T) {
 	}
 }
 
+func TestEngineBindingErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), scarf.PlatformLibFilename("akplugins"))
+	if _, err := bind(path); err != Missing {
+		t.Fatalf("absent library: got %v, want %v", err, Missing)
+	}
+	check(t, os.WriteFile(path, []byte("not a shared library"), 0600))
+	if _, err := bind(path); err != ABI {
+		t.Fatalf("incompatible library: got %v, want %v", err, ABI)
+	}
+}
+
 func TestWrongABI(t *testing.T) {
 	needEngine(t)
 	if _, err := engine(); err != nil {
 		t.Fatal(err)
 	}
 	// Reuse exactly the already resident image, asking for a different contract.
-	l, err := scarf.Open(scarf.LoadOptions{Path: enginePath()}, bridge.DefaultModuleName, bridge.ExpectedProtocolVersion, bridge.ExpectedSchemaHash^1)
+	path, err := enginePath()
+	check(t, err)
+	l, err := scarf.Open(scarf.LoadOptions{Path: path}, bridge.DefaultModuleName, bridge.ExpectedProtocolVersion, bridge.ExpectedSchemaHash^1)
 	if err == nil {
 		l.Close()
 		t.Fatal("schema mismatch accepted")

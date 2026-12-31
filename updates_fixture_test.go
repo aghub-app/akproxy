@@ -158,7 +158,7 @@ var updateTargets = []updateTarget{
 	{"linux", "amd64", "akproxy-linux-amd64.tar.gz", "akproxy"},
 }
 
-func makeArchive(t *testing.T, target updateTarget, version string) []byte {
+func makeArchive(t *testing.T, target updateTarget, version string, siblings ...string) []byte {
 	t.Helper()
 	check := func(err error) {
 		if err != nil {
@@ -172,6 +172,9 @@ func makeArchive(t *testing.T, target updateTarget, version string) []byte {
 		check(tw.WriteHeader(&tar.Header{Name: target.entry, Mode: 0755, Size: int64(len(version))}))
 		_, err := tw.Write([]byte(version))
 		check(err)
+		for _, name := range siblings {
+			check(tw.WriteHeader(&tar.Header{Name: name, Mode: 0644}))
+		}
 		check(tw.Close())
 		check(gz.Close())
 	} else {
@@ -182,6 +185,10 @@ func makeArchive(t *testing.T, target updateTarget, version string) []byte {
 		check(err)
 		_, err = entry.Write([]byte(version))
 		check(err)
+		for _, name := range siblings {
+			_, err := zw.Create(name)
+			check(err)
+		}
 		check(zw.Close())
 	}
 	return buf.Bytes()

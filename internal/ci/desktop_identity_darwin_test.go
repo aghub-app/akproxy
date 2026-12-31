@@ -36,6 +36,31 @@ func TestMacAppIdentities(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	// A developer's thin library must never satisfy a release build.
+	dev := filepath.Join(dir, "engine/target/release/libakplugins.dylib")
+	lib := filepath.Join(dir, "engine/target/libakplugins.dylib")
+	if err := os.MkdirAll(filepath.Dir(dev), 0755); err != nil {
+		t.Fatal(err)
+	}
+	compile := func(out string, archs ...string) {
+		args := []string{"-dynamiclib", "-mmacosx-version-min=12.0", "-o", out, "-x", "c", "/dev/null"}
+		for _, arch := range archs {
+			args = append(args, "-arch", arch)
+		}
+		if out, err := exec.Command("/usr/bin/clang", args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	compile(dev)
+	for _, bad := range []string{"missing", "thin"} {
+		if bad == "thin" {
+			compile(lib)
+		}
+		if err := exec.Command("bash", filepath.Join(dir, "scripts/package-app.sh"), "1.0.3").Run(); err == nil {
+			t.Fatalf("accepted %s release engine", bad)
+		}
+	}
+	compile(lib, "arm64", "x86_64")
 	for _, version := range []string{"1.0.3", "dev"} {
 		if out, err := exec.Command("bash", filepath.Join(dir, "scripts/package-app.sh"), version).CombinedOutput(); err != nil {
 			t.Fatalf("package %s: %v: %s", version, err, out)
@@ -45,6 +70,15 @@ func TestMacAppIdentities(t *testing.T) {
 		app := filepath.Join(dir, "build/bin", name+".app")
 		if _, err := os.Stat(filepath.Join(app, "Contents/MacOS", name)); err != nil {
 			t.Fatal(err)
+		}
+		engine := filepath.Join(app, "Contents/Frameworks/libakplugins.dylib")
+		if err := exec.Command("codesign", "--verify", "--strict", engine).Run(); err != nil {
+			t.Fatal(err)
+		}
+		if name == "akproxy" {
+			if out, err := exec.Command("lipo", "-archs", engine).Output(); err != nil || len(strings.Fields(string(out))) != 2 {
+				t.Fatalf("expected universal engine, got %s (%v)", out, err)
+			}
 		}
 		plist := filepath.Join(app, "Contents/Info.plist")
 		for key, want := range map[string]string{"CFBundleIdentifier": id, "CFBundleName": name, "CFBundleExecutable": name} {
