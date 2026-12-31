@@ -1,0 +1,195 @@
+.plugin-dialog:has(> .plugin-settings.detail-layout) {
+  max-width: 54rem;
+}
+.plugin-settings {
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.plugin-settings .detail-aside {
+  gap: 12px;
+  width: 100%;
+}
+.plugin-management {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-height: 0;
+}
+.plugin-management > * {
+  flex-shrink: 0;
+}
+.plugin-settings .plugin-identity,
+.plugin-editor .card-title {
+  font-weight: 550;
+}
+.plugin-settings .plugin-identity {
+  padding-inline-end: 22px;
+}
+.plugin-management [data-slot="dialog-description"] {
+  color: var(--taste-soft);
+  line-height: 21px;
+  text-wrap: wrap;
+}
+.plugin-identity .plugin-tile {
+  width: 36px;
+  height: 36px;
+}
+.plugin-identifier {
+  font: 400 12px/18px var(--taste-mono);
+}
+.plugin-settings.detail-layout .detail-meta-grid {
+  grid-template-columns: minmax(0, 1fr) 76px;
+}
+.plugin-settings .detail-meta-grid {
+  row-gap: 16px;
+}
+.detail-compact .plugin-management {
+  gap: 14px;
+}
+.plugin-settings.detail-compact .detail-meta-grid {
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 8px;
+}
+.plugin-settings.detail-compact .detail-meta-grid > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.plugin-settings.detail-compact dt {
+  flex-shrink: 0;
+}
+.plugin-access-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+}
+.detail-layout .plugin-access-preview .plugin-identifier {
+  grid-area: 2 / 1 / auto / -1;
+}
+.detail-compact .plugin-access-preview {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.plugin-settings .plugin-option {
+  gap: 10px;
+}
+.plugin-settings .detail-aside .plugin-option {
+  gap: 6px;
+}
+.plugin-settings [data-slot="textarea"] {
+  line-height: 21px;
+  padding: 10px 12px;
+  max-height: none;
+}
+.plugin-settings .font-mono textarea {
+  font-size: 13px;
+}
+.plugin-editor {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.plugin-editor > :not(.plugin-fields) {
+  flex-shrink: 0;
+}
+.plugin-editor > [role="alert"] {
+  max-height: 40%;
+  overflow: auto;
+}
+.plugin-fields {
+  margin-top: 12px;
+}
+.mapping-head, .mapping-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr) 28px;
+  gap: 8px;
+  align-items: center;
+}
+.mapping-head {
+  margin-bottom: -3px;
+}
+.mapping-head span:last-child {
+  grid-column: 3;
+}
+.mapping-row > svg, .mapping-row button, .add-mapping {
+  color: var(--taste-soft);
+}
+.mapping-row button {
+  padding: 0;
+  width: 28px;
+  height: 28px;
+}
+.mapping-row button:hover {
+  color: var(--destructive-foreground);
+  background: var(--taste-selected);
+}
+.add-mapping {
+  padding-block: 4px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.add-mapping:hover {
+  color: var(--taste-ink);
+}
+
+@media (min-width: 640px) {
+  .plugin-settings.detail-compact {
+    flex: 1;
+  }
+  .plugin-settings.detail-compact .detail-aside {
+    height: 100%;
+  }
+  .plugin-settings {
+    overflow: hidden;
+  }
+  .plugin-settings.detail-layout .plugin-identity {
+    padding-inline-end: 0;
+  }
+  .plugin-settings .plugin-editor {
+    min-height: 0;
+  }
+  .plugin-management,
+  .plugin-fields {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    /* Keep space for focus rings inside each scroll region. */
+    margin-inline: -4px;
+    padding-inline: 4px;
+  }
+  .plugin-settings.detail-layout .detail-aside {
+    width: 16rem;
+  }
+  .plugin-fields {
+    margin-top: 8px;
+    margin-bottom: -4px;
+    padding-block: 4px;
+    scroll-padding: 4px;
+  }
+  .plugin-fields:has(textarea) {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+  }
+  .plugin-fields > .plugin-option:has(textarea),
+  .plugin-fields [data-slot="textarea-control"] {
+    flex: 1;
+    min-height: 0;
+  }
+  .plugin-settings [data-slot="textarea"] {
+    resize: none;
+  }
+}
+@media (640px <= width <= 890px) {
+  .detail-layout .plugin-management {
+    gap: 16px;
+  }
+  .plugin-settings.detail-layout {
+    gap: 26px;
+  }
+  .plugin-settings.detail-layout .detail-aside {
+    width: 14.5rem;
+  }
+}

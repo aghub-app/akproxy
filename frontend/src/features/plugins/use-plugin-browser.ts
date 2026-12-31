@@ -1,9 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import { usePlugins } from "@/lib/plugins";
 import { usePresentation } from "@/presentation";
 import { browseEntries, categoryOf, type Category, type Entry } from "./catalog";
 
 type View = Category | "installed";
+
+function parseView(value: string | null): View | undefined {
+  return value === "installed" || value === "provider" || value === "middleware" ? value : undefined;
+}
 
 function matchCategory(entries: Entry[], query: string) {
   const name = query.trim().toLowerCase();
@@ -13,11 +18,14 @@ function matchCategory(entries: Entry[], query: string) {
 
 export function usePluginBrowser() {
   const { t } = usePresentation();
+  const [params, setParams] = useSearchParams();
+  const requested = parseView(params.get("view"));
   const [view, setView] = useState<View>();
   const [queries, setQueries] = useState({ installed: "", provider: "", middleware: "" });
   const [lookup, setLookup] = useState(false);
   const [previouslyInstalled, setPreviouslyInstalled] = useState(new Set<string>());
-  const store = view === "provider" || view === "middleware";
+  const effectiveView = view ?? requested;
+  const store = effectiveView === "provider" || effectiveView === "middleware";
   const { entries, local, catalog } = usePlugins(store);
   const items = browseEntries(entries, t);
   const installed = items.filter((e) => e.item.installed);
@@ -28,8 +36,20 @@ export function usePluginBrowser() {
   // Choose only on entry. Installing the first package or removing the last
   // must not move the user to another page under a dialog.
   useEffect(() => {
-    if (!view && local.isSuccess) setView(installed.length ? "installed" : "provider");
-  }, [view, local.isSuccess, installed.length]);
+    if (!local.isSuccess) return;
+    if (requested) {
+      if (requested !== "installed") {
+        setPreviouslyInstalled(new Set(installed.map(({ item }) => item.package)));
+      }
+      setLookup(false);
+      setView(requested);
+      const next = new URLSearchParams(params);
+      next.delete("view");
+      setParams(next, { replace: true });
+      return;
+    }
+    if (!view) setView(installed.length ? "installed" : "provider");
+  }, [view, requested, local.isSuccess, installed.length]);
 
   useLayoutEffect(() => {
     const viewport = header.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');

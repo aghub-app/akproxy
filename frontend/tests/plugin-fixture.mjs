@@ -104,6 +104,16 @@ if (mode === "plugin-layout") {
   p.descriptionEN = "Connect a personal or enterprise account.";
   p.hosts = Array.from({length: 15}, (_, i) => "api" + i + ".example.test");
   p.example = JSON.stringify({ rules: p.hosts });
+  const mapping = packages.find(pkg => pkg.package.endsWith("/middleware-model-map"));
+  mapping.installed = mapping.enabled = mapping.loaded = true;
+  mapping.options = JSON.stringify({
+    mapping: Object.fromEntries(Array.from({length: 25}, (_, i) => ["fast-" + i, "model-" + i])),
+  });
+  packages.push({
+    ...mapping, name: "Empty Reply", package: "@magpie-community/middleware-empty-reply",
+    description: "检测并拦截空回复。", descriptionEN: "Detect and block empty replies.",
+    options: "", example: "{}",
+  });
   const s = p.services[0];
   s.id = "copilot";
   s.name = p.name;
@@ -162,6 +172,10 @@ export async function EnablePlugin(name, value) {
   for (const item of p.services) item.active = value;
 }
 export async function SavePlugin(name, options, hosts, auto) {
+  if (window.failPluginSave) {
+    window.failPluginSave = false;
+    throw {code: "PLUGIN_ERROR", params: {reason: "plugin_invalid"}};
+  }
   Object.assign(get(name), { options, hosts, auto });
 }
 export async function RemovePlugin(name) {

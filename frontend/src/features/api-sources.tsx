@@ -172,7 +172,7 @@ export const APISourcesPanel: FC = () => {
           return (
             <DialogPopup
               morph={details.canMorph}
-              className="h-144 max-w-4xl overflow-hidden"
+              className="max-w-4xl"
               closeProps={{ "aria-label": t("关闭") }}
             >
               {source ? (

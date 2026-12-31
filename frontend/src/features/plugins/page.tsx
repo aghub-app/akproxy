@@ -12,7 +12,8 @@ import type { Listing } from "@/lib/plugins";
 import { InstalledList, PluginStore } from "./browser";
 import { SearchBox } from "./common";
 import { usePluginBrowser } from "./use-plugin-browser";
-import { Review, ConfirmChange, Configure } from "./manage";
+import { Review, ConfirmChange } from "./manage";
+import { Configure } from "./configure";
 
 type Selection = { item: Listing; mode: "review" | "configure" | "disable" | "remove" };
 
@@ -38,6 +39,10 @@ export function PluginsPage() {
     setSelection(next);
   }
   const close = () => select(null);
+  const dismiss = () => {
+    if (selection?.mode === "remove") select({ ...selection, mode: "configure" });
+    else close();
+  };
   const open = (item: Listing) => select({ item, mode: item.installed ? "configure" : "review" });
   function onInstalled(item: Listing) {
     close();
@@ -131,21 +136,27 @@ export function PluginsPage() {
       <Dialog
         open={!!selection}
         onOpenChange={(v) => {
-          if (!v) close();
+          if (!v) dismiss();
         }}
       >
-        <DialogPopup className="plugin-dialog max-w-md" closeProps={{ "aria-label": t("关闭") }}>
+        <DialogPopup
+          className="plugin-dialog max-w-md"
+          initialFocus={selection?.mode === "configure" ? false : undefined}
+          closeProps={{ "aria-label": t("关闭") }}
+        >
           {selection &&
             (selection.mode === "review" ? (
               <Review item={selection.item} fromGateway={gateway} back={close} done={onInstalled} />
-            ) : selection.mode === "configure" ? (
+            ) : selection.mode === "disable" ? (
+              <ConfirmChange item={selection.item} mode="disable" close={close} />
+            ) : (
               <Configure
                 item={selection.item}
                 close={close}
+                removing={selection.mode === "remove"}
                 remove={() => select({ ...selection, mode: "remove" })}
+                cancelRemove={dismiss}
               />
-            ) : (
-              <ConfirmChange item={selection.item} mode={selection.mode} close={close} />
             ))}
         </DialogPopup>
       </Dialog>

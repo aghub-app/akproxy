@@ -5,13 +5,11 @@ import { ArrowLeft } from "kubai-icons-react/line";
 import { Button } from "@/components/ui/button";
 import { DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "@/components/ui/tooltip";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ReadStatus } from "@/components/page";
 import { usePresentation } from "@/presentation";
 import { pluginAPI, useReloadPlugins, type Listing } from "@/lib/plugins";
 import { PluginError, PluginLogo, useSummary } from "./common";
-import { OptionsEditor } from "./options";
 
 function PluginDetails({ item, title, children }: { item: Listing; title: string; children: ReactNode }) {
   const desc = useSummary(item);
@@ -30,7 +28,7 @@ function PluginDetails({ item, title, children }: { item: Listing; title: string
     </>
   );
 }
-function HostList({ hosts }: { hosts: string[] }) {
+export function HostList({ hosts }: { hosts: string[] }) {
   const { t } = usePresentation();
   const ref = useRef<HTMLElement>(null);
   const [overflow, setOverflow] = useState(false);
@@ -83,14 +81,22 @@ function Source({ item, version, hosts }: { item: Listing; version: string; host
   );
 }
 
-function HostEditor({ hosts, change }: { hosts: string[]; change: (v: string) => void }) {
+export function HostEditor({ value, change, settings, invalid }: {
+  value: string;
+  change: (v: string) => void;
+  settings?: boolean;
+  invalid?: boolean;
+}) {
   const { t } = usePresentation();
   return (
-    <label className="plugin-option field-label">
-      {t("允许访问")}
+    <label className={settings ? "plugin-option" : "plugin-option field-label"}>
+      {settings ? <span className="caption soft">{t("允许访问的域名")}</span> : t("允许访问")}
       <Textarea
-        rows={Math.min(4, Math.max(2, hosts.length))}
-        defaultValue={hosts.join("\n")}
+        rows={settings ? 3 : Math.min(4, Math.max(2, value.split("\n").length))}
+        autoFocus={settings}
+        aria-label={settings ? t("允许访问的域名") : undefined}
+        aria-invalid={invalid || undefined}
+        value={value}
         className="font-mono"
         spellCheck={false}
         placeholder="api.example.com"
@@ -100,7 +106,7 @@ function HostEditor({ hosts, change }: { hosts: string[]; change: (v: string) =>
     </label>
   );
 }
-const splitHosts = (value: string) =>
+export const splitHosts = (value: string) =>
   Array.from(
     new Set(
       value
@@ -126,7 +132,8 @@ export function Review({
 }) {
   const { t } = usePresentation();
   const reload = useReloadPlugins();
-  const [hosts, setHosts] = useState<string[]>();
+  const [hostsText, setHostsText] = useState("");
+  const hosts = hostsText.trim() ? splitHosts(hostsText) : undefined;
   const review = useQuery({
     queryKey: ["plugin-review", item.package],
     queryFn: () => pluginAPI.ReviewPlugin(item.package),
@@ -180,7 +187,7 @@ export function Review({
                 {!fromGateway && grant.kind !== "middleware" && !grant.hosts?.length && (
                   <details className="mt-4">
                     <summary className="field-label cursor-pointer">{t("高级配置")}</summary>
-                    <HostEditor hosts={[]} change={(value) => setHosts(splitHosts(value))} />
+                    <HostEditor value={hostsText} change={setHostsText} />
                   </details>
                 )}
                 <div className="plugin-advice">
@@ -214,89 +221,17 @@ export function Review({
   );
 }
 
-export function Configure({ item, remove, close }: { item: Listing; remove: () => void; close: () => void }) {
-  const { t } = usePresentation();
-  const reload = useReloadPlugins();
-  const [auto, setAuto] = useState(item.auto);
-  const [hosts, setHosts] = useState<string[]>();
-  const [options, setOptions] = useState<string | null>(item.options);
-  const save = useMutation({
-    meta: inline,
-    mutationFn: async () => {
-      if (options === null) throw new Error(t("请填完整每一行映射，原模型不能重复"));
-      if (options.trim()) {
-        let value: unknown;
-        try {
-          value = JSON.parse(options);
-        } catch {
-          value = null;
-        }
-        if (!value || typeof value !== "object" || Array.isArray(value))
-          throw new Error(t("请输入有效的 JSON 对象"));
-      }
-      await pluginAPI.SavePlugin(
-        item.package,
-        options.trim(),
-        hosts ?? item.hosts,
-        auto,
-      );
-      await reload();
-    },
-    onSuccess: close,
-  });
-  return (
-    <>
-      <PluginDetails item={item} title={item.name}>
-        <Source
-          item={item}
-          version={item.version}
-          hosts={item.kind === "middleware" ? undefined : hosts ?? item.hosts ?? []}
-        />
-        {item.error && <PluginError error={{ code: "PLUGIN_ERROR", params: { reason: item.error } }} />}
-        <OptionsEditor item={item} onChange={setOptions}>
-          {item.kind !== "middleware" && (
-            <HostEditor hosts={item.hosts ?? []} change={(value) => setHosts(splitHosts(value))} />
-          )}
-        </OptionsEditor>
-        {!item.local && (
-          <>
-            <div className="plugin-option field-label flex-row items-center justify-between">
-              <span>{t("自动更新")}</span>
-              <Switch
-                aria-label={t("自动更新")}
-                disabled={!item.enabled}
-                checked={auto}
-                onCheckedChange={setAuto}
-              />
-            </div>
-            {auto && !item.auto && (
-              <p className="caption soft mt-2">{t("开启后将信任此包后续发布的版本。")}</p>
-            )}
-          </>
-        )}
-        {save.isError && <PluginError error={save.error} />}
-      </PluginDetails>
-      <DialogFooter className="sm:justify-between">
-        <Button variant="destructive" disabled={save.isPending} onClick={remove}>
-          {t("卸载")}
-        </Button>
-        <Button loading={save.isPending} onClick={() => save.mutate()}>
-          {t("保存")}
-        </Button>
-      </DialogFooter>
-    </>
-  );
-}
-
 export function ConfirmChange({
   item,
   mode,
   close,
+  cancel = close,
   done,
 }: {
   item: Listing;
   mode: "disable" | "remove" | "enable";
   close: () => void;
+  cancel?: () => void;
   done?: (v: Listing) => void;
 }) {
   const { t } = usePresentation();
@@ -332,7 +267,7 @@ export function ConfirmChange({
         </div>
       )}
       <DialogFooter>
-        <Button variant="outline" disabled={action.isPending} onClick={close}>
+        <Button variant="outline" disabled={action.isPending} onClick={cancel}>
           {t("取消")}
         </Button>
         <Button

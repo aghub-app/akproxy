@@ -3,7 +3,7 @@ import { ArrowLeft } from "kubai-icons-react/line";
 import { openExternalURL } from "@/lib/runtime";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState, useEffect } from "react";
-import {useSearchParams} from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import {ServicePicker} from "../plugins/picker";
 import {ProviderFlow} from "../plugins/account";
 import {providerChoices,usePlugins,type Choice} from "@/lib/plugins";
@@ -31,15 +31,14 @@ import type { LoginSession } from "./use-login-session";
 export function AddSubscription({ session }: { session: LoginSession }) {
   const { t, locale } = usePresentation();
   const client = useQueryClient();
-  const [choice,pick]=useState<Choice|null>(null);
-  const [query,setQuery]=useState("");
-  const [more,setMore]=useState(false);
-  const [params]=useSearchParams();
-  const [target,setTarget]=useState(()=>params.get("add")==="1"?params.get("plugin"):null);
-  const {entries}=usePlugins();
-  useEffect(()=>{
+  const navigate = useNavigate();
+  const [choice, pick] = useState<Choice | null>(null);
+  const [query, setQuery] = useState("");
+  const [params] = useSearchParams();
+  const [target, setTarget] = useState(() => params.get("add") === "1" ? params.get("plugin") : null);
+  const { entries } = usePlugins();
+  useEffect(() => {
     if (!session.addOpen) {
-      setMore(false);
       setQuery("");
       pick(null);
       return;
@@ -95,7 +94,6 @@ export function AddSubscription({ session }: { session: LoginSession }) {
     if (!addCatalogKey.isPending) {
       setTarget(null);
       pick(null);
-      setMore(false);
       setQuery("");
       session.closeAddDialog();
       setApiKey("");
@@ -127,13 +125,24 @@ export function AddSubscription({ session }: { session: LoginSession }) {
         closeProps={{ "aria-label": t("关闭") }}
       >
         {choice?<ProviderFlow choice={choice} back={()=>pick(null)} close={closeAddDialog}/>:selectedService === null ? (
-          <ServicePicker active={addOpen} loginActive={loginActive} pick={pick} query={query} setQuery={setQuery} more={more} setMore={setMore} select={({id,sites})=>{
-            setSelectedServiceId(id);
-            setLoginSite(sites[0]??"");
-            setApiKey("");
-            setKeyError("");
-            if(sites.length===1)void runLogin(sites[0],id);
-          }}/>
+          <ServicePicker
+            active={addOpen}
+            loginActive={loginActive}
+            pick={pick}
+            query={query}
+            setQuery={setQuery}
+            openStore={() => {
+              closeAddDialog();
+              void navigate("/plugins?view=provider");
+            }}
+            select={({ id, sites }) => {
+              setSelectedServiceId(id);
+              setLoginSite(sites[0] ?? "");
+              setApiKey("");
+              setKeyError("");
+              if (sites.length === 1) void runLogin(sites[0], id);
+            }}
+          />
         ) : selectedKeyGuide ? (
           <form onSubmit={handleKeySubmit}>
             <DialogHeader>

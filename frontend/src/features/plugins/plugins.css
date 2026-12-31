@@ -153,13 +153,12 @@
   color: inherit;
 }
 .plugin-option {
-  margin-top: 18px;
   display: flex;
   flex-direction: column;
   gap: 9px;
 }
-.plugin-option:has([role="switch"]) {
-  flex-direction: row;
+.plugin-option:not(:first-child) {
+  margin-top: 18px;
 }
 .plugin-blank {
   padding: 28px 0;
@@ -193,9 +192,6 @@
 }
 .plugin-source code {
   font-size: 12px;
-}
-.plugin-option.flex-row {
-  flex-direction: row;
 }
 .plugin-find {
   font-size: 14px;
@@ -236,10 +232,8 @@
 .plugin-left:focus-visible .plugin-hint {
   opacity: 1;
 }
-.plugin-dialog:has(> .detail-layout) {
-  height: 36rem;
+.plugin-dialog:has(> .detail-layout:not(.plugin-settings)) {
   max-width: 56rem;
-  overflow: hidden;
 }
 .plugin-dialog [data-slot="dialog-header"],
 .plugin-dialog [data-slot="dialog-footer"] {
