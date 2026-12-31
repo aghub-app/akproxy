@@ -8,7 +8,7 @@
 
 ```sh
 export GOFLAGS=-mod=readonly
-cargo build --locked --release --manifest-path engine/Cargo.toml
+cargo +1.100.0 build --locked --release --manifest-path engine/Cargo.toml
 case "$(go env GOOS)" in
   darwin) lib=libakplugins.dylib ;;
   windows) lib=akplugins.dll ;;
@@ -19,9 +19,9 @@ export SCARF_TEST_LIB="$AK_TEST_ENGINE"
 go test -race -count=1 ./internal/plugins/...
 ```
 
-本地桌面开发先跑一次 `wails3 task plugin-engine`，然后按原流程构建。macOS 开发包会将本机库放进 Frameworks，Windows 和 Linux 放在 build/bin。正式发布仍需单独集成各平台运行库和签名，不要将单架构开发库打入通用包。
+本地桌面开发先跑一次 `wails3 task plugin-engine`，然后按原流程构建。macOS 开发包会将本机库放进 Frameworks，Windows 和 Linux 放在 build/bin。开发库与发行构建分开。
 
-应用只从可执行文件旁加载对应平台、架构的库。macOS .app 放 Contents/Frameworks/libakplugins.dylib，在签主包前用同一个 Developer ID 签嵌套库，再走原公证流程。Windows 使用 MSVC 工具链，DLL 放在受保护的应用目录。不要把库放到插件目录、用户数据卷或当前工作目录。热更新只换 JS 包，替换引擎要重启进程。测试变量只供测试使用。
+桌面正式版和 RC 自带引擎。macOS 从 `Contents/Frameworks/libakplugins.dylib` 加载。Windows amd64（MSVC）和 Linux amd64 在首次使用时将内嵌的 `akplugins.dll` 或 `libakplugins.so` 写入系统用户缓存下的 `akproxy-engines/<SHA-256>/`，忽略程序旁的旧库和环境变量覆盖。缓存需允许用户读写和加载动态库；修复权限或清理损坏缓存后重启可重试。只在应用退出后清理旧版本目录。热更新只换 JS 包，替换引擎要重启进程。测试变量只供测试使用。
 
 更改 Rust 接口后用固定版本重新生成绑定。
 
@@ -97,7 +97,7 @@ docker build -t akproxy-local .
 docker build --target plugins -t akproxy-local:plugins .
 ```
 
-引擎目前是可选组件。手动分发需配套交付，桌面常规更新不会单独安装或升级它。通用 macOS 包应对两个目标分别编译，再用 lipo 合并两个 dylib，放入 Frameworks 后逐层签名、公证。CI 原生矩阵验证编译与加载，不代签名。
+桌面构建和升级验收见 [发布与更新验收](releasing.md)。Server 仍使用可执行文件旁的可选库。
 
 ## 登录与请求上下文
 

@@ -7,22 +7,40 @@ if [[ "${1:-dev}" == dev ]]; then
   name=akproxy-dev
 fi
 app="build/bin/$name.app"
-test -f build/bin/akproxy
-test -f build/bin/akproxy-cli
+src=${2:-build/bin}
+test -f "$src/akproxy"
+test -f "$src/akproxy-cli"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 wails3 generate icons -input build/appicon.png -macfilename build/bin/iconfile.icns -windowsfilename build/bin/icon.ico
-cp build/bin/akproxy "$app/Contents/MacOS/$name"
-cp build/bin/akproxy-cli "$app/Contents/MacOS/akproxy-cli"
+cp "$src/akproxy" "$app/Contents/MacOS/$name"
+cp "$src/akproxy-cli" "$app/Contents/MacOS/akproxy-cli"
 cp build/bin/iconfile.icns "$app/Contents/Resources/iconfile.icns"
 cp build/darwin/Info.plist "$app/Contents/Info.plist"
-# Use only the matching local build for development. A universal release
-# requires a separate signed universal engine.
-if [[ "${1:-dev}" == dev && -f engine/target/release/libakplugins.dylib ]]; then
-  mkdir -p "$app/Contents/Frameworks"
-  cp engine/target/release/libakplugins.dylib "$app/Contents/Frameworks/"
-  codesign --force --sign - "$app/Contents/Frameworks/libakplugins.dylib"
+lib=engine/target/libakplugins.dylib
+dest="$app/Contents/Frameworks/libakplugins.dylib"
+rm -f "$dest"
+if [[ "$name" == akproxy-dev ]]; then
+  lib=engine/target/release/libakplugins.dylib
+  if [[ -f "$lib" ]]; then [[ " $(lipo -archs "$lib") " == *" $(uname -m) "* ]]; fi
 else
-  rm -f "$app/Contents/Frameworks/libakplugins.dylib"
+  test -s "$lib" || { echo "Missing universal $lib" >&2; exit 1; }
+  case "$(lipo -archs "$lib")" in
+    "arm64 x86_64"|"x86_64 arm64") ;;
+    *) echo "Expected arm64 + x86_64 in $lib" >&2; exit 1 ;;
+  esac
+  for arch in arm64 x86_64; do
+    otool -arch "$arch" -l "$lib" | awk '
+      $1 == "minos" { found = 1; if ($2 + 0 > 12) exit 1 }
+      END { if (!found) exit 1 }'
+    # Skip the Mach-O header and the dylib install name.
+    otool -arch "$arch" -L "$lib" | awk '
+      NR > 2 && $1 !~ /^\/(usr\/lib|System\/Library)\// { print "Unexpected dependency:", $1; exit 1 }'
+  done
+fi
+if [[ -f "$lib" ]]; then
+  mkdir -p "$app/Contents/Frameworks"
+  cp "$lib" "$dest"
+  codesign --force --sign - "$dest"
 fi
 if [[ "${1:-dev}" == dev ]]; then
   plist="$app/Contents/Info.plist"

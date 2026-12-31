@@ -104,6 +104,7 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 - 设置页提供「关于」标签：头部信息区含应用图标、名称、版本、平台架构及右侧单一更新操作按钮（常态为「检查更新」，待下载时为「下载 vX.Y.Z」，下载中为「正在更新」，就绪时为「重启以更新到 vX.Y.Z」）。另含「自动更新」开关、更新通道与链接；链接在用户的默认浏览器中打开。
 - 关于页仅在 `dev` 版本旁显示该二进制的短提交 hash；缺失时显示不可用，不从运行时仓库推断。正式版本不显示 hash。
 - 主窗口右下角浮窗不阻断操作。待下载和就绪态展示含完整版本号的标题（不另叠 RC 标签）、版本跨度（就绪态附「重启时代理会暂时停止」）、左下角指向对应 GitHub Release 页的「更新日志」外链（不内嵌 Markdown 滚动框）与右下角操作按钮（「下载 / 忽略」或「重启更新 / 稍后」）；收起不丢弃暂存包。手动检查无更新只给短提示，后台检查失败静默跳过。主动检查、下载、校验、准备安装或重启失败均可在浮窗重试，并在存在结构化错误码（如 `GITHUB_RATE_LIMIT`）时展示具体原因及快捷恢复入口（可渐进展开原始错误详情）；检查更新在本机已登录 `gh` CLI 时自动附带仅限 GitHub API 主机的授权并在 REST API 限流时自动降级至网页/Atom 源且保持严格 SHA-256 校验。重试下载须重新获取校验信息，手动下载的确认只对原版本有效。用户确认重启后安装，本次重启不自动恢复代理，后续普通启动恢复默认自启。
+- 桌面正式版与 RC 的完整安装及应用内升级均交付对应架构的插件引擎，随应用重启切换，无需另行下载。Windows/Linux 应用内更新保留原随附 CLI。
 - 更新不得改变配置和账号。两通道的 SHA-256 校验信息缺失或不匹配时禁止安装。
 - 正式版及 RC 标签构建生成草稿 Release，RC 标记为预发布，维护者手动发布后才向客户端提供更新；公开 Release 时同步构建并推送 `linux/amd64` 与 `linux/arm64` Docker 镜像至 GHCR（`ghcr.io/aghub-app/akproxy`），正式版更新 `latest`，RC 仅更新 `rc`。
 - macOS 使用 akproxy 独立的证书、私钥和公证凭据。产品及架构见 `docs/prd/app-updates.md`、`docs/prd/about.md`、`docs/adr/wails-updater.md`、`docs/adr/update-prefs.md`。
@@ -111,7 +112,7 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 
 ### 工程约束
 
-- 每次分支推送及以 `main` 为目标的 PR 都在 macOS、Windows 和 Linux 原生环境中检查、测试并编译桌面程序与 CLI，同时校验渲染器、官网、Server、容器镜像和生成绑定。常规检查不签名、不发布，标签推送仍由独立的发版流程处理。见 [发布与更新验收](releasing.md)。
+- 每次分支推送及以 `main` 为目标的 PR 都在 macOS、Windows 和 Linux 原生环境中检查、测试并编译桌面程序与 CLI，同时校验渲染器、官网、Server、容器镜像和生成绑定。常规检查不使用发布签名、不发布，标签推送仍由独立的发版流程处理。见 [发布与更新验收](releasing.md)。
 - 桌面壳使用 Wails v3，迁移范围与兼容要求见 `docs/prd/wails-v3.md` 和 `docs/adr/wails-v3.md`。
 - Repository agent entrypoint is root `AGENTS.md` (`CLAUDE.md` is a symlink to it).
 - Feature development workflow skill lives at `.agents/skills/feature-dev/` (also linked from `.claude/skills/`).

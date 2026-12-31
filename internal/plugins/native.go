@@ -55,29 +55,26 @@ func bind(path string) (*bridge.Library, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, Missing
 	}
-	lib, err := bridge.Open(scarf.WithPath(path))
+	lib, err := bridge.Open(scarf.WithPath(path), scarf.WithSHA256(engineDigest()))
 	if err != nil {
 		return nil, ABI
 	}
 	return lib, nil
 }
-func EnginePath() string {
-	exe, err := os.Executable()
+
+// CheckEngine exercises the same lazy loader, ABI and JS turn as an installed
+// plugin, without opening any user state or executing a third-party package.
+func CheckEngine() error {
+	ctx := context.Background()
+	vm, err := openVM(ctx, `() => String(6 * 7)`)
 	if err != nil {
-		return ""
+		return err
 	}
-	dir := filepath.Dir(exe)
-	name := "libakplugins.so"
-	switch runtime.GOOS {
-	case "darwin":
-		name = "libakplugins.dylib"
-		if filepath.Base(dir) == "MacOS" {
-			dir = filepath.Join(filepath.Dir(dir), "Frameworks")
-		}
-	case "windows":
-		name = "akplugins.dll"
+	defer vm.close()
+	if result, err := vm.send(ctx, 1, ""); err != nil || result != "42" {
+		return Failed
 	}
-	return filepath.Join(dir, name)
+	return nil
 }
 
 var engine = sync.OnceValues(func() (*bridge.Library, error) { return bind(enginePath()) })
