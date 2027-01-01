@@ -89,7 +89,7 @@ func (r *Runtime) login(route loginRoute, target *reauthTarget) error {
 	select {
 	case result = <-done:
 	case <-ctx.Done():
-		unblockCallbackLogin(route)
+		unblockCallbackLogin(route, nil)
 		release()
 		return NewAppError(ErrCodeLoginCancelled, "登录已取消", "", nil)
 	}
@@ -175,18 +175,49 @@ func (r *Runtime) CancelLogin() {
 	}
 }
 
-func unblockCallbackLogin(route loginRoute) {
+func unblockCallbackLogin(route loginRoute, authDone <-chan struct{}) {
 	if route.CallbackPort == 0 {
 		return
 	}
 	url := fmt.Sprintf("http://127.0.0.1:%d%s?error=login_cancelled", route.CallbackPort, route.CallbackPath)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
-	if err != nil {
-		return
-	}
-	resp, err := (&http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{}}).Do(req)
-	if err == nil {
-		_ = resp.Body.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	// Codex may still be binding its callback port when cancellation arrives.
+	// finishRemote retains the login slot throughout this bounded wait.
+	for {
+		select {
+		case <-authDone:
+			return
+		default:
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if authDone != nil {
+				select {
+				case <-authDone:
+				case <-ctx.Done():
+				}
+			}
+			return
+		}
+		if authDone == nil {
+			return
+		}
+		select {
+		case <-authDone:
+			return
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }
 

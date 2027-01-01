@@ -105,7 +105,11 @@ func (r *Runtime) StartLogin(service, site, key, reauthID string) (LoginStart, e
 		if id == "" {
 			id = service
 			if registry.logins[id].service == nil {
-				id = svc.sites[0]
+				if route, ok := registry.providers[id]; ok {
+					id = route.LoginID
+				} else {
+					id = svc.sites[0]
+				}
 			}
 		}
 		if registry.logins[id].service != svc {

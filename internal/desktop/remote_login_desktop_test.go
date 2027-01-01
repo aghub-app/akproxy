@@ -17,17 +17,22 @@ type desktopGrantFixture struct{ grant remoteLoginFunc }
 func (f desktopGrantFixture) remoteLogin() remoteLoginFunc { return f.grant }
 
 func TestDesktopCLIDeviceLogin(t *testing.T) {
-	for _, site := range []string{"kimi", "kimi-ai", "grok"} {
-		t.Run(site, func(t *testing.T) {
+	for _, tc := range []struct{ service, site, want string }{
+		{"kimi", "kimi", "kimi"},
+		{"kimi", "kimi-ai", "kimi-ai"},
+		{"kimi.ai", "", "kimi-ai"},
+		{"grok", "grok", "grok"},
+	} {
+		t.Run(tc.service+"/"+tc.site, func(t *testing.T) {
 			r := fixtureRuntime(t)
 			t.Cleanup(r.CancelLogin)
 			registry := r.subscriptions()
-			route := registry.logins[site]
+			route := registry.logins[tc.want]
 			if route.service.remote == nil || route.service.remote.remoteLogin() == nil {
 				t.Fatal("missing desktop CLI device grant")
 			}
 			_, worker := route.service.remote.(workerDevice)
-			if worker != (site == "grok") {
+			if worker != (tc.want == "grok") {
 				t.Fatal("wrong device grant")
 			}
 			// Neither path may invoke a real SDK login, even on regression.
@@ -36,7 +41,7 @@ func TestDesktopCLIDeviceLogin(t *testing.T) {
 				native <- true
 				return nil, errors.New("native fixture")
 			}}
-			registry.logins[site] = route
+			registry.logins[tc.want] = route
 			shown := make(chan string, 1)
 			route.service.remote = desktopGrantFixture{func(ctx context.Context, _ *config.Config, provider string, s *remoteSession) (*coreauth.Auth, error) {
 				if worker {
@@ -48,7 +53,7 @@ func TestDesktopCLIDeviceLogin(t *testing.T) {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}}
-			start, err := r.StartLogin(route.service.id, site, "", "")
+			start, err := r.StartLogin(tc.service, tc.site, "", "")
 			if err != nil || start.Session == "" || awaitResult(t, shown) != route.Provider {
 				t.Fatal("start device login", err)
 			}

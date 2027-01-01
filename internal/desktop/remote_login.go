@@ -98,12 +98,19 @@ func (r *Runtime) BeginRemoteLogin(id string, reauthorize bool) (string, error) 
 	r.loginCancel = func() { r.finishRemote(s, "cancelled") }
 	// The desktop build uses its native browser callback listener. Device
 	// adapters and remote grants publish progress on this session.
+	var authDone chan struct{}
 	if route.service.remote == nil && route.service.device == nil {
-		s.unblock = func() { unblockCallbackLogin(route) }
+		if route.Provider == "codex" {
+			authDone = make(chan struct{})
+		}
+		s.unblock = func() { unblockCallbackLogin(route, authDone) }
 	}
 	r.loginMu.Unlock()
 	go func() {
 		_, err := r.authenticate(ctx, route, target, s)
+		if authDone != nil {
+			close(authDone)
+		}
 		phase := "complete"
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
