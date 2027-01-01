@@ -4,7 +4,6 @@ package desktop
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -19,6 +18,12 @@ func TestRuntimeDiscoveryWindowsOwnerOnlyDACL(t *testing.T) {
 		t.Fatalf("GetTokenUser() error = %v", err)
 	}
 	ownerSID := tu.User.Sid.String()
+	// Let Windows canonicalize both descriptors. A well-known account may
+	// be rendered as an SDDL alias (e.g. LA) instead of its numeric SID.
+	want, err := windows.SecurityDescriptorFromString(fmt.Sprintf("O:%sD:P(A;;FA;;;%s)", ownerSID, ownerSID))
+	if err != nil {
+		t.Fatalf("parse expected owner-only descriptor: %v", err)
+	}
 
 	// Snapshot parent directory DACL before writing runtime.json to prove we never mutate parent ACLs.
 	parentBeforeSD, err := windows.GetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
@@ -64,9 +69,8 @@ func TestRuntimeDiscoveryWindowsOwnerOnlyDACL(t *testing.T) {
 			}
 			t.Fatalf("%s: expected strictly 1 ACE in runtime.json DACL, got %d (SDDL=%s)", label, count, sd.String())
 		}
-		wantDACL := fmt.Sprintf("D:P(A;;FA;;;%s)", ownerSID)
-		if !strings.Contains(sd.String(), wantDACL) {
-			t.Fatalf("%s: unexpected runtime.json SDDL = %q, want substring %q", label, sd.String(), wantDACL)
+		if got := sd.String(); got == "" || got != want.String() {
+			t.Fatalf("%s: runtime.json SDDL = %q, want %q", label, got, want.String())
 		}
 	}
 

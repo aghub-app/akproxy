@@ -427,6 +427,7 @@ func runServe(reqCtx context.Context, ctx *cliContext, opts serveOpts) error {
 		PublicURL:          publicURL,
 		SkipEnsure:         true,
 		DisableAgentDetect: true,
+		DrainTimeout:       drainDur,
 	})
 	if err != nil {
 		return wrapWithOutcome(err, startupOutcome)
