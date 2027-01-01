@@ -219,4 +219,11 @@ func TestControlClientsShareServerState(t *testing.T) {
 			t.Fatal("unknown field silently generated a key")
 		}
 	}
+	app.host.Close()
+	if err := remote.Call(t.Context(), "keys/add", control.Key{}, nil); err == nil || desktop.ClassifyError(err).Code != desktop.ErrCodeAppNotReady {
+		t.Fatal("authenticated write admitted after host shutdown", err)
+	}
+	if after, err := app.desktop.ClientKeys(false); err != nil || len(after) != 1 || after[0].ID != keys[0].ID {
+		t.Fatal("rejected request changed client keys", err)
+	}
 }

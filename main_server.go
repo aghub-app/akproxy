@@ -107,7 +107,7 @@ func serverOptionsForApp(service *App) (application.Options, error) {
 			next = basicAuth(token)(next)
 		}
 		api := control.RemoteAPI(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			service.controller().ServeHTTP(w, r)
+			service.host.Guard(service.controller()).ServeHTTP(w, r)
 		}))
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/api/v1" || strings.HasPrefix(r.URL.Path, control.Prefix) {

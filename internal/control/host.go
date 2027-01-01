@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"akproxy/internal/desktop"
@@ -37,6 +38,11 @@ type Host struct {
 	file   string
 	owner  discovery
 	server *http.Server
+
+	closeOnce sync.Once
+	mu        sync.Mutex
+	closing   bool
+	active    sync.WaitGroup
 }
 
 func Acquire(root, mode string) (*Host, error) {
@@ -87,7 +93,7 @@ func (h *Host) Serve(handler http.Handler) error {
 		return err
 	}
 	h.server = &http.Server{
-		Handler: handler,
+		Handler: h.Guard(handler),
 		BaseContext: func(net.Listener) context.Context {
 			return context.WithValue(context.Background(), localTransport{}, true)
 		},
@@ -112,7 +118,34 @@ func (h *Host) mine() bool {
 	return err == nil && d == h.owner
 }
 
+// Guard keeps both IPC and authenticated HTTP handlers inside the host lock.
+func (h *Host) Guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h == nil {
+			reject(w, http.StatusServiceUnavailable, desktop.ErrCodeAppNotReady)
+			return
+		}
+		h.mu.Lock()
+		if h.closing {
+			h.mu.Unlock()
+			reject(w, http.StatusServiceUnavailable, desktop.ErrCodeAppNotReady)
+			return
+		}
+		h.active.Add(1)
+		h.mu.Unlock()
+		defer h.active.Done()
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (h *Host) Close() {
+	h.closeOnce.Do(h.shutdown)
+}
+
+func (h *Host) shutdown() {
+	h.mu.Lock()
+	h.closing = true
+	h.mu.Unlock()
 	if h.server != nil {
 		if h.mine() {
 			os.Remove(h.file)
@@ -123,7 +156,12 @@ func (h *Host) Close() {
 			h.server.Close()
 		}
 	}
+	// Closing a connection does not stop a handler already committing state.
+	h.active.Wait()
 }
 
 // Release only after the proxy and all writers have shut down.
-func (h *Host) Release() { _ = h.lock.Unlock() }
+func (h *Host) Release() {
+	h.Close()
+	_ = h.lock.Unlock()
+}
