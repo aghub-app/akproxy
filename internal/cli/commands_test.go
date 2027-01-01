@@ -97,6 +97,20 @@ func TestNoHostNeverCreatesState(t *testing.T) {
 	}
 }
 
+func TestDynamicCompletionWithoutHost(t *testing.T) {
+	root := isolatedCLI(t)
+	for _, request := range []string{"__complete", "__completeNoDesc"} {
+		var out, diag bytes.Buffer
+		err := Execute(&out, &diag, []string{request, "sta"})
+		if err != nil || !strings.Contains(out.String(), "status") || !strings.Contains(out.String(), "\n:") {
+			t.Errorf("%s failed to complete status without a host", request)
+		}
+	}
+	if _, err := os.Lstat(root); !os.IsNotExist(err) {
+		t.Fatal("completion created local state")
+	}
+}
+
 func TestFailedHostProbeNeverWrites(t *testing.T) {
 	for _, tc := range []struct{ name, code string }{
 		{"timeout", "SERVICE_NOT_RUNNING"},
@@ -279,7 +293,10 @@ func TestLaunchersUseRemoteModelsAndScrubSecrets(t *testing.T) {
 			if l.Argv[0] != name || !slices.Equal(l.Argv[len(l.Argv)-len(tail):], tail) {
 				t.Errorf("did not preserve args for %s", name)
 			}
-			env := mergeEnv([]string{"AKPROXY_WEB_TOKEN=x", "secret_var=y", "PATH=z"}, l)
+			env := mergeEnv([]string{"AKPROXY_WEB_TOKEN=x", "secret_var=y", "PATH=z", "akproxy_cli_key=stale-client"}, l)
+			if slices.Contains(env, "akproxy_cli_key=stale-client") || slices.Contains(env, CodexKeyEnv+"="+key) != (name == "codex" || name == "pi") {
+				t.Errorf("unexpected client key inheritance for %s", name)
+			}
 			combined := strings.Join(env, " ")
 			if strings.Contains(combined, "AKPROXY_WEB_TOKEN") || strings.Contains(combined, "secret_var=") || !strings.Contains(combined, "PATH=z") {
 				t.Error("child environment leaked")

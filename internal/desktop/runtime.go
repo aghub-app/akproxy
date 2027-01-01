@@ -342,6 +342,9 @@ func (r *Runtime) SwitchToAvailablePort() (int, error) {
 
 func findAvailablePort(host string, currentPort int) (int, error) {
 	bindHost := host
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") && net.ParseIP(host[1:len(host)-1]) != nil {
+		bindHost = host[1 : len(host)-1]
+	}
 	if bindHost == "" || bindHost == "0.0.0.0" {
 		bindHost = "127.0.0.1"
 	}

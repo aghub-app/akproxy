@@ -77,11 +77,8 @@ func NormalizeCustomBaseURL(raw string) (NormalizedCustomURL, error) {
 	if scheme != "http" && scheme != "https" {
 		return NormalizedCustomURL{}, NewAppError(ErrCodeInvalidBaseURL, "Base URL 仅支持 http 或 https", "", map[string]string{"reason": "scheme"})
 	}
-	if parsed.User != nil {
-		return NormalizedCustomURL{}, NewAppError(ErrCodeInvalidBaseURL, "Base URL 不能包含凭据", "", map[string]string{"reason": "format"})
-	}
-	if strings.TrimSpace(parsed.Host) == "" {
-		return NormalizedCustomURL{}, NewAppError(ErrCodeInvalidBaseURL, "Base URL 缺少主机名", "", map[string]string{"reason": "host"})
+	if !validHTTPAuthority(parsed) {
+		return NormalizedCustomURL{}, NewAppError(ErrCodeInvalidBaseURL, "Base URL 主机、端口或凭据无效", "", map[string]string{"reason": "format"})
 	}
 
 	parsed.Scheme = scheme

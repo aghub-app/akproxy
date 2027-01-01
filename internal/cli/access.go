@@ -209,10 +209,10 @@ func (c *commandLine) launch(name string, args []string) error {
 	return nil
 }
 
-func localAgents() map[string]string {
+func (c *commandLine) localAgents() map[string]string {
 	paths := map[string]string{}
 	for _, name := range agents {
-		if file, ok := desktop.FindBinary(name); ok {
+		if file, ok := desktop.FindBinaryExcludingEnv(name, c.tokenEnv); ok {
 			paths[name] = file
 		}
 	}
@@ -222,7 +222,7 @@ func localAgents() map[string]string {
 func (c *commandLine) agent() *cobra.Command {
 	var reveal bool
 	var model string
-	list := func([]string) error { return c.print(localAgents()) }
+	list := func([]string) error { return c.print(c.localAgents()) }
 	cmd := command("agent", "Detect local coding agents", cobra.NoArgs, list)
 	cmd.Aliases = []string{"agents"}
 	inspect := command("inspect <agent>", "Preview a local launch", cobra.ExactArgs(1), func(a []string) error {
@@ -240,7 +240,7 @@ func (c *commandLine) agent() *cobra.Command {
 			}
 			model = defaultModelFor(a[0], saved, data.Models)
 		}
-		exe, _ := desktop.FindBinary(a[0])
+		exe, _ := desktop.FindBinaryExcludingEnv(a[0], c.tokenEnv)
 		return c.print(map[string]any{"agent": a[0], "path": exe, "model": model, "connection": data})
 	})
 	inspect.Flags().BoolVar(&reveal, "reveal", false, "Include the client key")
@@ -260,7 +260,7 @@ func (c *commandLine) doctor([]string) error {
 	if len(data.Models) == 0 {
 		return failure(desktop.ErrCodeNoModelsDetected)
 	}
-	return c.print(map[string]any{"settings": "ok", "baseUrl": data.BaseURL, "models": len(data.Models), "agents": desktop.DetectInstalledAgents()})
+	return c.print(map[string]any{"settings": "ok", "baseUrl": data.BaseURL, "models": len(data.Models), "agents": desktop.DetectInstalledAgentsExcludingEnv(c.tokenEnv)})
 }
 
 func (c *commandLine) connection() *cobra.Command {

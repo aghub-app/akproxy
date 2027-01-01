@@ -101,11 +101,13 @@ func TestScrubbedLoginShellEnv(t *testing.T) {
 		"akproxy_web_token=lower-secret",
 		"AKPROXY_CONTROL_TOKEN=secret-ctrl",
 		"Akproxy_Control_Token=mixed-secret",
+		"akproxy_cli_key=old-client",
+		"Custom_Token=custom",
 		"AKPROXY_PORT=8317",
 		"AKPROXY_LANG=en",
 	}
 	snapshot := slices.Clone(in)
-	got := scrubbedLoginShellEnv(in)
+	got := scrubbedLoginShellEnv(in, "CUSTOM_TOKEN")
 	want := []string{
 		"PATH=/usr/bin:/bin",
 		"HOME=/Users/test",

@@ -4,7 +4,7 @@
 
 ## 背景
 
-`akproxy claude`、`akproxy codex`、`akproxy opencode` 和 `akproxy pi` 将本机工具接入所连宿主的代理，并在启动时把全部可用模型填进工具原生的模型列表，让用户直接运行一条命令就能开始并在工具内自由切换模型，不必先运行 `akproxy model`。产品要求不改 `~/.claude`、`~/.codex`、`~/.pi` 和 OpenCode 自己的配置文件，参数原样往后传。请求用宿主选定的客户端密钥（默认第一把）。本机没有对应程序时只报错，不替用户安装。
+`akproxy claude`、`akproxy codex`、`akproxy opencode` 和 `akproxy pi` 将本机工具接入所连宿主的代理，并在启动时把全部可用模型填进工具原生的模型列表，让用户直接运行一条命令就能开始并在工具内自由切换模型，不必先运行 `akproxy model`。产品要求不改 `~/.claude`、`~/.codex`、`~/.pi` 和 OpenCode 自己的配置文件，参数原样往后传。请求用宿主选定的客户端密钥（默认第一把）。本机没有对应程序时只报错，不替用户安装。查找程序的登录 shell 和工具子进程都清除管理口令（含 `--token-env` 指定的变量）与继承的 `AKPROXY_CLI_KEY`，只有需要该变量的工具重新注入本次选中的密钥。
 
 ## 决定
 

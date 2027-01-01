@@ -20,19 +20,8 @@ func ParsePublicURL(raw string) (string, error) {
 	// Never echo the input or parser error: an invalid URL may contain credentials.
 	invalid := errors.New("public URL must be an absolute HTTP(S) URL without credentials, query or fragment")
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
-		u.User != nil || strings.ContainsAny(raw, "?#\\") || strings.HasSuffix(u.Host, ":") {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(raw, "?#\\") || !validHTTPAuthority(u) {
 		return "", invalid
-	}
-	if host := u.Hostname(); strings.Contains(host, ":") || strings.ContainsAny(u.Host, "[]") {
-		if !strings.HasPrefix(u.Host, "[") || !strings.Contains(host, ":") || net.ParseIP(host) == nil {
-			return "", invalid
-		}
-	}
-	if port := u.Port(); port != "" {
-		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
-			return "", invalid
-		}
 	}
 	for segment := range strings.SplitSeq(u.Path, "/") {
 		if segment == "." || segment == ".." {
@@ -41,4 +30,23 @@ func ParsePublicURL(raw string) (string, error) {
 	}
 	prefix := strings.TrimSuffix(strings.TrimRight(u.EscapedPath(), "/"), "/v1")
 	return u.Scheme + "://" + u.Host + strings.TrimRight(prefix, "/"), nil
+}
+
+// Both callers reuse the authority in a new URL. Reject residual escapes and
+// delimiters that could be interpreted differently on the next parse.
+func validHTTPAuthority(u *url.URL) bool {
+	host := u.Hostname()
+	if u.User != nil || host == "" || strings.ContainsAny(u.Host, "%@/?#\\") || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if strings.Contains(host, ":") || strings.ContainsAny(u.Host, "[]") {
+		if !strings.HasPrefix(u.Host, "[") || !strings.Contains(host, ":") || net.ParseIP(host) == nil {
+			return false
+		}
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		return err == nil && n > 0
+	}
+	return true
 }

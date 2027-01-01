@@ -14,7 +14,7 @@ func startProcess(launch Launch) error {
 	if launch.Dir != "" {
 		defer os.RemoveAll(launch.Dir)
 	}
-	bin, err := findBinary(launch.Argv[0])
+	bin, err := findBinary(launch.Argv[0], launch.Clear...)
 	if err != nil {
 		return err
 	}
@@ -27,7 +27,7 @@ func startProcess(launch Launch) error {
 }
 
 func mergeEnv(base []string, launch Launch) []string {
-	drop := map[string]bool{"AKPROXY_WEB_TOKEN": true, "AKPROXY_CONTROL_TOKEN": true}
+	drop := map[string]bool{"AKPROXY_WEB_TOKEN": true, "AKPROXY_CONTROL_TOKEN": true, CodexKeyEnv: true}
 	for _, key := range launch.Clear {
 		drop[strings.ToUpper(key)] = true
 	}
@@ -48,8 +48,8 @@ func mergeEnv(base []string, launch Launch) []string {
 	return out
 }
 
-func findBinary(name string) (string, error) {
-	if path, ok := desktop.FindBinary(name); ok {
+func findBinary(name string, clear ...string) (string, error) {
+	if path, ok := desktop.FindBinaryExcludingEnv(name, clear...); ok {
 		return path, nil
 	}
 	return "", desktop.NewAppError("CLI_AGENT_MISSING", "", "", map[string]string{"agent": name})

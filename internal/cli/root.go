@@ -158,7 +158,8 @@ func (c *commandLine) execute(args []string) error {
 		return root.Help()
 	}
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
-		if cmd.Name() == "version" || cmd.Name() == "completion" || cmd.Name() == "help" {
+		switch cmd.Name() {
+		case "version", "completion", "help", cobra.ShellCompRequestCmd:
 			return nil
 		}
 		if !slices.Contains([]string{"", "system", "zh-CN", "en"}, c.lang) {

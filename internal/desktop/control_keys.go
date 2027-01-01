@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
@@ -21,6 +22,9 @@ type ClientKey struct {
 
 func describeKey(e ClientKeyEntry, i int, reveal bool) ClientKey {
 	k := ClientKey{Index: i + 1, ID: clientKeyHash(e.Key)[:12], Label: e.Label, CreatedAt: e.CreatedAt, Mask: MaskAPIKey(e.Key)}
+	if utf8.RuneCountInString(strings.TrimSpace(e.Key)) < 16 {
+		k.Mask = "••••••••"
+	}
 	if reveal {
 		k.Value = e.Key
 	}
