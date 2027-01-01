@@ -41,7 +41,19 @@ func (e *pluginExecutor) HttpRequest(context.Context, *auth.Auth, *http.Request)
 	return nil, plugins.Denied
 }
 
-func (e *pluginExecutor) send(ctx context.Context, req executor.Request, opts executor.Options, stream bool) ([]byte, io.ReadCloser, error) {
+func upstreamFormat(protocol plugins.Protocol) tr.Format {
+	switch protocol {
+	case plugins.Messages:
+		return tr.FormatClaude
+	case plugins.Responses:
+		return tr.FormatOpenAIResponse
+	case plugins.Gemini:
+		return tr.FormatGemini
+	default:
+		return tr.FormatOpenAI
+	}
+}
+func (e *pluginExecutor) send(ctx context.Context, req executor.Request, opts executor.Options, stream bool) ([]byte, io.ReadCloser, tr.Format, error) {
 	snap := e.backend.Snapshot()
 	var info plugins.RequestInfo
 	if p := pluginContext(ctx); p != nil {
@@ -52,11 +64,11 @@ func (e *pluginExecutor) send(ctx context.Context, req executor.Request, opts ex
 	// CPA can still be reconciling an older route when login publishes.
 	// Never execute against a different login, even for identical models.
 	if !ok || !p.SignedIn || pluginRouteID(p) != e.id {
-		return nil, nil, plugins.Unavailable
+		return nil, nil, "", plugins.Unavailable
 	}
 	key, ok := providerModel(p.Models, req.Model)
 	if !ok {
-		return nil, nil, plugins.Unavailable
+		return nil, nil, "", plugins.Unavailable
 	}
 	info.ModelKey = key
 	if key != req.Model {
@@ -64,12 +76,25 @@ func (e *pluginExecutor) send(ctx context.Context, req executor.Request, opts ex
 		// registered key must never acquire effort from its spelling.
 		info.ReasoningEffort, _ = opts.Metadata[executor.ReasoningEffortMetadataKey].(string)
 		if info.ReasoningEffort == "" {
-			return nil, nil, plugins.Unavailable
+			return nil, nil, "", plugins.Unavailable
 		}
 	}
-	b := tr.TranslateRequest(opts.SourceFormat, tr.FormatOpenAI, key, req.Payload, stream)
+	info.Stream = stream
+	format := upstreamFormat(p.Protocol(key))
+	// CPA registers conversions *to* Responses under Codex. Native
+	// Responses requests pass through without the Codex-specific defaults.
+	if format == tr.FormatOpenAIResponse && opts.SourceFormat != format {
+		format = tr.FormatCodex
+	}
+	b := tr.TranslateRequest(opts.SourceFormat, format, key, req.Payload, stream)
+	if format == tr.FormatCodex {
+		var err error
+		if b, err = ojson.SetBytes(b, "stream", stream); err != nil {
+			return nil, nil, "", plugins.Invalid
+		}
+	}
 	body, err := p.ExecuteWithInfo(ctx, b, info)
-	return b, body, err
+	return b, body, format, err
 }
 
 // Match the provider snapshot once. CPA v8.1.31's suffix parser is internal,
@@ -108,7 +133,7 @@ func pluginResponseModel(data []byte, name string) []byte {
 }
 
 func (e *pluginExecutor) Execute(ctx context.Context, _ *auth.Auth, req executor.Request, opts executor.Options) (executor.Response, error) {
-	b, body, err := e.send(ctx, req, opts, false)
+	b, body, format, err := e.send(ctx, req, opts, false)
 	if err != nil {
 		return executor.Response{}, err
 	}
@@ -118,11 +143,22 @@ func (e *pluginExecutor) Execute(ctx context.Context, _ *auth.Auth, req executor
 		return executor.Response{}, plugins.HTTPError(502)
 	}
 	var state any
-	out := tr.TranslateNonStream(ctx, tr.FormatOpenAI, opts.SourceFormat, req.Model, opts.OriginalRequest, b, data, &state)
+	if format == tr.FormatCodex {
+		// CPA's Codex translator consumes a terminal stream event.
+		event := "response.completed"
+		switch ojson.GetBytesNoCopy(data, "status").String() {
+		case "failed":
+			event = "response.failed"
+		case "incomplete":
+			event = "response.incomplete"
+		}
+		data = append(append([]byte(`{"type":"`+event+`","response":`), data...), '}')
+	}
+	out := tr.TranslateNonStream(ctx, format, opts.SourceFormat, req.Model, opts.OriginalRequest, b, data, &state)
 	return executor.Response{Payload: pluginResponseModel(out, req.Model)}, nil
 }
 func (e *pluginExecutor) ExecuteStream(ctx context.Context, _ *auth.Auth, req executor.Request, opts executor.Options) (*executor.StreamResult, error) {
-	b, body, err := e.send(ctx, req, opts, true)
+	b, body, format, err := e.send(ctx, req, opts, true)
 	if err != nil {
 		return nil, err
 	}
@@ -151,17 +187,33 @@ func (e *pluginExecutor) ExecuteStream(ctx context.Context, _ *auth.Auth, req ex
 				}
 				data = pluginResponseModel(data, req.Model)
 			}
-			if opts.SourceFormat == tr.FormatOpenAI {
+			if opts.SourceFormat == format {
 				if !end {
-					return push(executor.StreamChunk{Payload: data})
+					payload := data
+					if format == tr.FormatClaude || format == tr.FormatOpenAIResponse {
+						payload = bytes.Clone(frame)
+					}
+					if err := push(executor.StreamChunk{Payload: payload}); err != nil {
+						return err
+					}
 				}
 			} else {
-				for _, chunk := range tr.TranslateStream(ctx, tr.FormatOpenAI, opts.SourceFormat, req.Model, opts.OriginalRequest, b, append([]byte("data: "), data...), &state) {
+				input := append([]byte("data: "), data...)
+				if format == tr.FormatGemini {
+					input = data
+				}
+				for _, chunk := range tr.TranslateStream(ctx, format, opts.SourceFormat, req.Model, opts.OriginalRequest, b, input, &state) {
 					if len(chunk) > 0 {
 						if err := push(executor.StreamChunk{Payload: chunk}); err != nil {
 							return err
 						}
 					}
+				}
+			}
+			if !end && format != tr.FormatOpenAI && format != tr.FormatGemini {
+				switch ojson.GetBytesNoCopy(data, "type").String() {
+				case "message_stop", "response.completed", "response.incomplete", "response.failed", "error":
+					end = true
 				}
 			}
 			if end {
@@ -180,8 +232,21 @@ func (e *pluginExecutor) ExecuteStream(ctx context.Context, _ *auth.Auth, req ex
 				return
 			}
 			if readErr != nil {
-				if readErr == io.EOF && len(f.buf) > 0 && forward(f.buf) == io.EOF {
-					return
+				if readErr == io.EOF {
+					if len(f.buf) > 0 {
+						if last := forward(f.buf); last != nil {
+							if !errors.Is(last, io.EOF) {
+								_ = push(executor.StreamChunk{Err: last})
+							}
+							return
+						}
+					}
+					if format == tr.FormatGemini {
+						if err := forward([]byte("data: [DONE]\n\n")); err != nil && !errors.Is(err, io.EOF) {
+							_ = push(executor.StreamChunk{Err: err})
+						}
+						return
+					}
 				}
 				_ = push(executor.StreamChunk{Err: plugins.HTTPError(502)})
 				return

@@ -9,8 +9,9 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+tokio = { version = "1", features = ["time"] }
 scarf = { git = "https://github.com/ekesti/scarf", rev = "0df459596fca9360a19f6bde7568116eb3fbd398" }
-xmas-runtime = { git = "https://github.com/0xfe-project/Xmas.JS", rev = "79e5ef6dbfc5a3bf1026d6da66bbeffeae33237b", default-features = false }
+xmas-runtime = { git = "https://github.com/0xfe-project/Xmas.JS", rev = "79e5ef6dbfc5a3bf1026d6da66bbeffeae33237b" }
 tachyon = { git = "https://github.com/0xfe-project/tachyon", rev = "798179d38be1b22f5143f61bb3d8939fe262a072" }
 
 [profile.release]

@@ -12,12 +12,16 @@
 
 页内低频语义状态变化（首页状态、新增账号卡片、更新浮窗阶段说明）由呈现层使用 Motion for React 的声明式组件和退出管理触发；共享进入缓动为 `cubic-bezier(0.23, 1, 0.32, 1)`，动画透明度与变换，时长不超过 200ms。设置的自定义监听地址和自定义出站代理改用紧凑版 Base UI Popover 浮层（复用统一浮层进退动效），减少动态效果时移除位移和缩放，缩短为 100ms 淡入。
 
+顶栏和插件商城分类共用一个按当前项实际尺寸裁剪的选中背景，切换时以相同的 200ms 缓动衔接宽度与位置。首次显示、字体变化和窗口调整直接定位。商城分类切换使用 140ms 列表淡入。减少动态效果时仅保留 80ms 内容淡入。
+
+已安装页和商城共用一个路由。显式进出商城时复用主内容区的 `enter` / `back` 转场，旧内容退出 140ms，新内容进入 170ms，水平位移 10px。转场期间不叠加列表淡入。下一次交互或离开页面时立即清理快照，避免遮挡弹窗。
+
 ### 桌面页面切换
 
 桌面页面切换采用浏览器原生 Same-Document View Transitions（`document.startViewTransition`），通过 React Router 8 内置 `<Link viewTransition>`、`navigate(..., { viewTransition: true })`、`useViewTransitionState` 与 `react-router/dom` 的 `RouterProvider` 配合纯 CSS `::view-transition-*` 规则实现，不引入额外依赖：
 
 - 页面转场期间通过 `:root[data-view-transition]` 将 `:root` 设为 `view-transition-name: none`，并将 `<main>` 设为 `view-transition-name: page-content`。顶栏不进入快照，静止且不闪烁。所有 `::view-transition-*` 伪元素设 `pointer-events: none` 不阻断交互。
-- 顶层同级切换使用 140ms 纯透明度淡入淡出，沿用 `cubic-bezier(0.23, 1, 0.32, 1)`。订阅和 API 来源详情使用 `useCardMorph`，由所选记录的标识定位可见卡片，衔接卡面、图标和标题。转场结束或组件卸载时清理标记。
+- 顶层同级切换使用 140ms 纯透明度淡入淡出，沿用 `cubic-bezier(0.23, 1, 0.32, 1)`。订阅、API 来源和已安装插件详情使用 `useCardMorph`，由所选记录的标识定位可见卡片，衔接卡面、图标和标题。插件按包名定位单行，名称快照不含右箭头。卸载后原行消失时直接关闭。转场结束或组件卸载时清理标记。
 - 不支持 `document.startViewTransition` 时直接切换页面或打开弹窗。减少动态效果时页面切换使用 80ms 淡入淡出，详情弹窗跳过卡片变形。
 
 ## 备选与取舍

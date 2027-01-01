@@ -78,9 +78,8 @@ const packages = [
   local: false,
   auto: false,
   error: "",
-  hosts: host ? [host] : [],
   options: "",
-  example: slug === "middleware-model-map" ? '{"mapping":{"fast":"gpt-5"}}' : "",
+  example: slug === "middleware-model-map" ? '{"mapping":{"fast":"gpt-5"},"example_flag":true}' : "",
   services: host
     ? [
         {
@@ -102,8 +101,17 @@ if (mode === "plugin-layout") {
   p.name = "GitHub Copilot";
   p.description = "连接个人或企业账号。";
   p.descriptionEN = "Connect a personal or enterprise account.";
-  p.hosts = Array.from({length: 15}, (_, i) => "api" + i + ".example.test");
-  p.example = JSON.stringify({ rules: p.hosts });
+  p.example = JSON.stringify({ rules: ["example"] });
+  const mapping = packages.find(pkg => pkg.package.endsWith("/middleware-model-map"));
+  mapping.installed = mapping.enabled = mapping.loaded = true;
+  mapping.options = JSON.stringify({
+    mapping: Object.fromEntries(Array.from({length: 25}, (_, i) => ["fast-" + i, "model-" + i])),
+  });
+  packages.push({
+    ...mapping, name: "Empty Reply", package: "@magpie-community/middleware-empty-reply",
+    description: "检测并拦截空回复。", descriptionEN: "Detect and block empty replies.",
+    options: "", example: "{}",
+  });
   const s = p.services[0];
   s.id = "copilot";
   s.name = p.name;
@@ -114,7 +122,7 @@ if (mode === "plugin-layout") {
       {key: "username", type: "input", message: "Account name"},
       {key: "secret", type: "password", message: "Password", required: true},
     ]) },
-    { type: "api", label: "Token", keyless: true, prompts: JSON.stringify([
+    { type: "api", label: "Token", keyless: true, dynamic: true, prompts: JSON.stringify([
       {key: "site", type: "select", message: "Deployment", options: [
         {value: "public", label: "GitHub.com"}, {value: "enterprise", label: "GitHub Enterprise"},
       ]},
@@ -146,8 +154,9 @@ export async function PluginDirectory(refresh) {
   return ["plugins", "plugin-layout", "offline", "artwork"].includes(mode) ? structuredClone(packages) : [];
 }
 export async function ReviewPlugin(name) {
+  await window.beforePluginReview?.();
   const p = get(name);
-  return { requiresLocalService: p.name === "InferYard", package: name, version: p.version, kind: p.kind, hosts: p.hosts, integrity: "fixture-integrity" };
+  return { package: name, version: p.version, kind: p.kind, integrity: "fixture-integrity" };
 }
 export async function InstallPlugin(grant) {
   if (grant.integrity !== "fixture-integrity") throw Error("Missing approval");
@@ -161,8 +170,12 @@ export async function EnablePlugin(name, value) {
   p.enabled = p.loaded = value;
   for (const item of p.services) item.active = value;
 }
-export async function SavePlugin(name, options, hosts, auto) {
-  Object.assign(get(name), { options, hosts, auto });
+export async function SavePlugin(name, options, auto) {
+  if (window.failPluginSave) {
+    window.failPluginSave = false;
+    throw {code: "PLUGIN_ERROR", params: {reason: "plugin_invalid"}};
+  }
+  Object.assign(get(name), { options, auto });
 }
 export async function RemovePlugin(name) {
   await EnablePlugin(name, false);
@@ -170,6 +183,11 @@ export async function RemovePlugin(name) {
 }
 export async function ForgetPluginAccount(name) {
   get(name).services[0].account = "";
+}
+export async function PluginLoginFields(name, id, method, inputs) {
+  const service = get(name).services.find(s => s.id === id);
+  const fields = JSON.parse(service.methods[method].prompts);
+  return JSON.stringify(inputs.site === "enterprise" ? fields : fields.slice(0, 1));
 }
 export async function BeginPluginLogin(_token, name, id, method, key, inputs) {
   const p = get(name);

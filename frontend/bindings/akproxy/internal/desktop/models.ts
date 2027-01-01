@@ -302,9 +302,11 @@ export interface UsageExtra {
 }
 
 /**
- * UsageWindow is one vendor rate-limit window. Used is the percent already consumed, 0–100.
+ * UsageWindow is one vendor rate-limit window. Used is the percent already consumed. Display-only wallets have no percentage.
  */
 export interface UsageWindow {
+    "display"?: string;
+    "displayOnly"?: boolean;
     "kind": string;
     "used": number;
     "resetsAt": string;

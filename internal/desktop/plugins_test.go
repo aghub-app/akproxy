@@ -75,7 +75,7 @@ func TestPluginProxy(t *testing.T) {
 	pluginCheck(t, err)
 	const v0 = "@magpie-community/opencode-v0-auth"
 	const mapping = "@magpie-community/middleware-model-map"
-	pluginCheck(t, s.InstallLocal(ctx, filepath.Join(root, "v0"), plugins.Grant{Trusted: true, Hosts: []string{"api.v0.dev"}}))
+	pluginCheck(t, s.InstallLocal(ctx, filepath.Join(root, "v0"), plugins.Grant{Trusted: true}))
 	p, ok := s.Snapshot().Provider("v0")
 	if !ok {
 		t.Fatal("v0 absent")

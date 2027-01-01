@@ -50,7 +50,11 @@ func (r *Run) Close() {
 	defer r.mu.Unlock()
 	for _, g := range r.stages {
 		if g.r != nil {
-			g.r.close()
+			if g.out {
+				g.r.close()
+			} else {
+				g.v.gateway.release(g.r)
+			}
 		}
 	}
 	r.stages = nil
@@ -91,10 +95,7 @@ func (r *Run) apply(ctx context.Context, hook string, body []byte, event string,
 		sub, cancel := context.WithTimeout(ctx, limit)
 		var err error
 		if g.r == nil {
-			g.r, err = start(sub, g.v.gateway, nil, nil)
-			if err == nil {
-				err = g.r.call(sub, object{"op": "init", "gateway": true, "options": g.v.Options, "info": r.info}, nil)
-			}
+			g.r, err = g.v.gateway.acquire(sub, g.v.Options, r.info, nil)
 			if err != nil {
 				g.out = true
 			}
@@ -122,7 +123,7 @@ func (r *Run) apply(ctx context.Context, hook string, body []byte, event string,
 			return result
 		}
 		if result.Data != nil {
-			body = result.Data
+			body = restoreIntegers(body, result.Data)
 		}
 	}
 	return Outcome{Data: body}

@@ -4,10 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"net"
-	"regexp"
 	"slices"
-	"strings"
 )
 
 // Listing deliberately omits package files, credentials, raw options examples
@@ -28,7 +25,6 @@ type Listing struct {
 	Error         string        `json:"error"`
 	Options       string        `json:"options"`
 	Example       string        `json:"example"`
-	Hosts         []string      `json:"hosts"`
 	Services      []ServiceInfo `json:"services"`
 }
 
@@ -46,6 +42,7 @@ type LoginMethod struct {
 	Type    string `json:"type"`
 	Label   string `json:"label"`
 	Prompts string `json:"prompts"`
+	Dynamic bool   `json:"dynamic"`
 	Keyless bool   `json:"keyless"`
 }
 
@@ -77,13 +74,12 @@ func (s *Service) Directory() []Listing {
 		if !e.Removed {
 			st := byPackage[name]
 			x.Installed, x.Enabled, x.Loaded, x.Auto, x.Error = true, st.Enabled, st.Loaded, st.Auto && !st.Pinned, string(st.Error)
-			x.Hosts = slices.Clone(e.Hosts)
 			x.Options, x.Example = string(e.Options), string(e.Meta.Example)
 			for _, p := range st.ProvidersInfo {
 				a, ok := snap.providers[p.ID]
 				item := ServiceInfo{ID: p.ID, Name: p.Name, Active: ok && a.Package == name, Models: slices.Clone(p.Models), Usage: p.Usage}
 				for _, m := range p.Methods {
-					item.Methods = append(item.Methods, LoginMethod{Type: m.Type, Label: m.Label, Prompts: string(m.Prompts), Keyless: m.Keyless})
+					item.Methods = append(item.Methods, LoginMethod{Type: m.Type, Label: m.Label, Prompts: string(m.Prompts), Keyless: m.Keyless, Dynamic: m.Dynamic})
 				}
 				x.Services = append(x.Services, item)
 			}
@@ -132,20 +128,12 @@ func (s *Snapshot) HasLogin() bool {
 }
 
 type Approval struct {
-	RequiresLocalService bool     `json:"requiresLocalService"`
-	Package              string   `json:"package"`
-	Version              string   `json:"version"`
-	Integrity            string   `json:"integrity"`
-	Kind                 string   `json:"kind"`
-	Hosts                []string `json:"hosts"`
+	Package   string `json:"package"`
+	Version   string `json:"version"`
+	Integrity string `json:"integrity"`
+	Kind      string `json:"kind"`
 }
 
-var literalHost = regexp.MustCompile(`https://([A-Za-z0-9.-]+)(?:[/?"'` + "\x60" + `]|$)`)
-var dnsHost = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
-
-func validHost(h string) bool {
-	return len(h) <= 253 && dnsHost.MatchString(h) && net.ParseIP(h) == nil && !strings.HasSuffix(h, ".localhost")
-}
 func (s *Service) listed(name string) bool {
 	s.catalogMu.Lock()
 	defer s.catalogMu.Unlock()
@@ -153,8 +141,8 @@ func (s *Service) listed(name string) bool {
 	return ok
 }
 
-// Inspect only authenticated bytes. Literal HTTPS names are suggestions,
-// never grants. Dynamic endpoints require an explicit edit on the review form.
+// Review never executes a package. Keep one authenticated snapshot so that
+// confirmation can succeed even if the registry goes offline.
 func (s *Service) Review(ctx context.Context, name string) (Approval, error) {
 	if !s.listed(name) {
 		return Approval{}, Denied
@@ -168,29 +156,9 @@ func (s *Service) Review(ctx context.Context, name string) (Approval, error) {
 		return Approval{}, reviewError(err)
 	}
 	a := Approval{Package: name, Version: r.Version, Integrity: r.Integrity, Kind: r.Kind}
-	if r.Kind != "middleware" {
-		hosts := map[string]bool{}
-		for path, src := range f {
-			if !strings.HasSuffix(path, "js") && !strings.HasSuffix(path, ".ts") {
-				continue
-			}
-			// Local MCP endpoint discovery needs capabilities the host does not grant.
-			// This is a compatibility hint only, never an authorization decision.
-			if strings.Contains(src, "mcp-endpoint.json") && strings.Contains(src, "node:fs") && strings.Contains(src, "127.0.0.1") {
-				a.RequiresLocalService = true
-			}
-			for _, m := range literalHost.FindAllStringSubmatch(src, 128) {
-				h := strings.ToLower(m[1])
-				if validHost(h) && !strings.HasSuffix(h, ".invalid") && !strings.HasSuffix(h, ".test") && h != "example.com" {
-					hosts[h] = true
-				}
-			}
-		}
-		a.Hosts = slices.Sorted(maps.Keys(hosts))
-		if len(a.Hosts) > 64 {
-			return Approval{}, Invalid
-		}
-	}
+	s.catalogMu.Lock()
+	s.preview, s.previewFiles = a, f
+	s.catalogMu.Unlock()
 	return a, nil
 }
 
@@ -205,45 +173,35 @@ func reviewError(err error) error {
 	}
 }
 
-func validateHosts(hosts []string) error {
-	if len(hosts) > 64 {
-		return Invalid
-	}
-	for _, host := range hosts {
-		if !validHost(host) {
-			return Invalid
-		}
-	}
-	return nil
-}
-
 func (s *Service) Approve(ctx context.Context, a Approval) error {
 	if !s.listed(a.Package) || a.Version == "" || a.Integrity == "" {
 		return Denied
 	}
-	if err := validateHosts(a.Hosts); err != nil {
-		return err
+	s.catalogMu.Lock()
+	var f files
+	if a == s.preview {
+		f = s.previewFiles
 	}
-	r, err := s.Detail(ctx, a.Package, a.Version)
-	if err != nil {
-		return reviewError(err)
+	s.catalogMu.Unlock()
+	if f == nil {
+		r, err := s.Detail(ctx, a.Package, a.Version)
+		if err != nil {
+			return reviewError(err)
+		}
+		if r.Integrity != a.Integrity || r.Kind != a.Kind {
+			return Denied
+		}
+		f, err = s.verifiedFiles(ctx, r)
+		if err != nil {
+			return reviewError(err)
+		}
 	}
-	if r.Integrity != a.Integrity || r.Kind != a.Kind {
-		return Denied
-	}
-	f, err := s.verifiedFiles(ctx, r)
-	if err != nil {
-		return reviewError(err)
-	}
-	return s.install(ctx, f, "npm", Grant{Trusted: true, Hosts: a.Hosts}, false, nil, true)
+	return s.install(ctx, f, "npm", Grant{Trusted: true}, false, nil, true)
 }
 
 // Save desktop preferences together so that failed compilation cannot partially
-// persist automatic updates or a change of network permissions.
-func (s *Service) SaveSettings(ctx context.Context, name, options string, hosts []string, auto bool) error {
-	if err := validateHosts(hosts); err != nil {
-		return err
-	}
+// persist automatic updates or plugin options.
+func (s *Service) SaveSettings(ctx context.Context, name, options string, auto bool) error {
 	var obj map[string]any
 	if options != "" && (len(options) > 1<<20 || json.Unmarshal([]byte(options), &obj) != nil || obj == nil) {
 		return Invalid
@@ -252,7 +210,7 @@ func (s *Service) SaveSettings(ctx context.Context, name, options string, hosts 
 		if e.Source != "npm" && auto {
 			return Invalid
 		}
-		if !slices.Equal(hosts, e.Hosts) || options != string(e.Options) {
+		if options != string(e.Options) {
 			e.Models = nil
 		}
 		if options == "" {
@@ -260,7 +218,7 @@ func (s *Service) SaveSettings(ctx context.Context, name, options string, hosts 
 		} else {
 			e.Options = json.RawMessage(options)
 		}
-		e.Hosts = slices.Clone(hosts)
+
 		if auto {
 			e.Pinned = false
 		}

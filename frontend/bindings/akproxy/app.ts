@@ -192,6 +192,10 @@ export function PluginDirectory(refresh: boolean): $CancellablePromise<plugins$0
     return $Call.ByID(2318805489, refresh);
 }
 
+export function PluginLoginFields(name: string, id: string, method: number, inputs: { [_ in string]?: string } | null): $CancellablePromise<string> {
+    return $Call.ByID(3965499022, name, id, method, inputs);
+}
+
 /**
  * ProviderTemplates returns filtered proxyable models.dev templates for the Custom page.
  */
@@ -246,8 +250,8 @@ export function ReviewPlugin(name: string): $CancellablePromise<plugins$0.Approv
     return $Call.ByID(3803516814, name);
 }
 
-export function SavePlugin(name: string, options: string, hosts: string[] | null, auto: boolean): $CancellablePromise<void> {
-    return $Call.ByID(719833475, name, options, hosts, auto);
+export function SavePlugin(name: string, options: string, auto: boolean): $CancellablePromise<void> {
+    return $Call.ByID(719833475, name, options, auto);
 }
 
 /**

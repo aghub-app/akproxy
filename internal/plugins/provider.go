@@ -15,11 +15,14 @@ import (
 )
 
 type Method struct {
-	Type, Label string
-	Prompts     json.RawMessage
-	Keyless     bool
+	Type, Label      string
+	Prompts          json.RawMessage
+	Keyless, Dynamic bool
 }
 type ProviderInfo struct {
+	MaxConcurrency                  int
+	NPM                             string
+	StaticAPIs                      map[string]modelAPI
 	ID, Name                        string
 	Models                          []string
 	Methods                         []Method
@@ -51,6 +54,7 @@ func (d *discovery) UnmarshalJSON(b []byte) error {
 }
 
 type Provider struct {
+	slots chan struct{}
 	ProviderInfo
 	Package      string
 	s            *Service
@@ -74,7 +78,7 @@ func loginRef(salt []byte, pkg, id string, generation uint64) string {
 }
 
 func (p Provider) open(ctx context.Context) (*session, error) {
-	s, err := start(ctx, p.v.provider, p.s.client, p.v.Hosts)
+	s, err := start(ctx, p.v.provider, p.s.client)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +144,22 @@ func (s *Service) Forget(ctx context.Context, name, id string) error {
 	})
 }
 
+// LoginFields evaluates callbacks in the provider VM, never in the renderer.
+// Answers are ephemeral and are not part of Directory or a query key.
+func (p Provider) LoginFields(ctx context.Context, method int, inputs map[string]string) (string, error) {
+	if method < 0 || method >= len(p.Methods) {
+		return "", Invalid
+	}
+	r, err := p.open(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer r.close()
+	var fields json.RawMessage
+	err = r.call(ctx, object{"op": "fields", "method": method, "inputs": inputs}, &fields)
+	return string(fields), err
+}
+
 type Authorization struct{ URL, Method, Instructions string }
 type Complete func(code string) (Authorization, error)
 
@@ -152,7 +172,7 @@ func (p Provider) Login(parent context.Context, method int, key string, inputs m
 		cancel()
 		return Authorization{}, nil, err
 	}
-	release := sync.OnceFunc(func() { cancel(); r.close() })
+	release := func() { cancel(); r.close() }
 	var a Authorization
 	err = r.call(ctx, object{"op": "login", "method": method, "key": key, "inputs": inputs}, &a)
 	if err != nil || r.changed != nil {
@@ -167,11 +187,21 @@ func (p Provider) Login(parent context.Context, method int, key string, inputs m
 	complete := func(code string) (Authorization, error) {
 		err := error(Unavailable)
 		once.Do(func() {
-			defer release()
 			err = r.call(ctx, object{"op": "callback", "code": code}, nil)
+			if ctx.Err() != nil {
+				release()
+				return
+			}
 			if err == nil {
 				err = p.commit(ctx, r, nil, true)
 			}
+			cancel()
+			// Sign-in is complete. Leave any local result page to the plugin
+			// without making the UI wait for the listener to close.
+			go func() {
+				defer r.close()
+				_, _ = r.send(context.Background(), 4, "")
+			}()
 		})
 		return Authorization{}, err
 	}
@@ -274,9 +304,10 @@ func (p Provider) ReadUsage(ctx context.Context) (json.RawMessage, error) {
 }
 
 type upstream struct {
-	r   *session
-	ctx context.Context
-	buf []byte
+	close func()
+	r     *session
+	ctx   context.Context
+	buf   []byte
 }
 
 func (u *upstream) Read(b []byte) (int, error) {
@@ -297,7 +328,7 @@ func (u *upstream) Read(b []byte) (int, error) {
 	u.buf = u.buf[n:]
 	return n, nil
 }
-func (u *upstream) Close() error { u.r.close(); return nil }
+func (u *upstream) Close() error { u.close(); return nil }
 
 type HTTPError int
 
@@ -307,6 +338,7 @@ func (e HTTPError) StatusCode() int { return int(e) }
 // RequestInfo contains the only inbound client context visible to a provider.
 // No request headers or CPA authentication state cross the boundary.
 type RequestInfo struct {
+	Stream    bool    `json:"-"`
 	Caller    *Caller `json:"caller,omitempty"`
 	SessionID string  `json:"sessionID,omitempty"`
 	// CPA selects the model independently of the translated JSON body.
@@ -323,6 +355,29 @@ func (p Provider) Execute(ctx context.Context, body []byte) (io.ReadCloser, erro
 	return p.ExecuteWithInfo(ctx, body, RequestInfo{})
 }
 func (p Provider) ExecuteWithInfo(ctx context.Context, body []byte, info RequestInfo) (io.ReadCloser, error) {
+	// Hold a declared account slot through the last response pull, not
+	// just until the upstream has returned headers.
+	if p.slots != nil {
+		select {
+		case p.slots <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	u, err := p.execute(ctx, body, info)
+	release := func() {
+		if p.slots != nil {
+			<-p.slots
+		}
+	}
+	if err != nil {
+		release()
+		return nil, err
+	}
+	u.close = sync.OnceFunc(func() { defer release(); u.r.close() })
+	return u, nil
+}
+func (p Provider) execute(ctx context.Context, body []byte, info RequestInfo) (*upstream, error) {
 	if err := p.renew(ctx, false); err != nil {
 		return nil, err
 	}
@@ -331,7 +386,10 @@ func (p Provider) ExecuteWithInfo(ctx context.Context, body []byte, info Request
 		return nil, err
 	}
 	var response struct{ Status int }
-	err = r.call(ctx, object{"op": "execute", "data": json.RawMessage(body), "info": info, "apis": p.apis}, &response)
+	args, err := p.prepare(body, &info)
+	if err == nil {
+		err = r.call(ctx, args, &response)
+	}
 	if err == nil {
 		err = p.save(ctx, r, nil)
 	}

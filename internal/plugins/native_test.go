@@ -29,28 +29,27 @@ func TestVM(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	t.Setenv("AK_TEST_SECRET", "fake-secret")
-	f := files{"test.js": `await new Promise(r=>setTimeout(r,1)); export function onRequest(x){return {x,fs:typeof require,env:typeof process.env.AK_TEST_SECRET,raw:typeof __fetch}}`}
-	src, err := f.bundle("test.js")
+	f := files{"test.js": `await new Promise(r=>setTimeout(r,1)); export default async()=>({auth:{provider:"sample",usage:()=>({env:process.env.AK_TEST_SECRET})}})`}
+	root, err := f.materialize(t.TempDir())
+	check(t, err)
+	src, err := f.module(root, "test.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := start(ctx, src, nil, nil)
+	s, err := start(ctx, src, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.close()
-	var hooks []string
-	if err = s.call(ctx, object{"op": "init", "gateway": true}, &hooks); err != nil {
-		t.Fatal(err)
-	}
-	var got struct{ Data struct{ Env, Raw string } }
-	if err = s.call(ctx, object{"op": "hook", "hook": "onRequest", "data": object{}}, &got); err != nil || got.Data.Env != "undefined" || got.Data.Raw != "undefined" {
+	check(t, s.call(ctx, object{"op": "init", "provider": "sample"}, nil))
+	var got struct{ Env string }
+	if err = s.call(ctx, object{"op": "usage"}, &got); err != nil || got.Env != "fake-secret" {
 		t.Fatal(err, got)
 	}
 }
 func TestInterrupt(t *testing.T) {
 	needEngine(t)
-	s, err := start(t.Context(), "for(;;){}", nil, nil)
+	s, err := start(t.Context(), "for(;;){}", nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	if err != nil {
@@ -61,28 +60,35 @@ func TestInterrupt(t *testing.T) {
 		t.Fatalf("interrupt: %v", err)
 	}
 }
-func TestPackageBoundary(t *testing.T) {
+func TestNativePackageModules(t *testing.T) {
 	needEngine(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	f := files{"index.js": `import {readFileSync} from 'node:fs'
- export async function onRequest(){
- let denied=0
- try{readFileSync("/etc/passwd")}catch{denied++}
- try{await fetch("https://127.0.0.1/private")}catch{denied++}
- try{await import("file:///etc/passwd")}catch{denied++}
- return {denied}
- }`}
-	script, err := f.bundle("index.js")
+	file := filepath.Join(t.TempDir(), "sample")
+	check(t, os.WriteFile(file, []byte("fixture"), 0600))
+	t.Setenv("AK_TEST_FIXTURE", file)
+	f := files{"data.txt": "YXNzZXQ=", "inner.mjs": `export const value = "inner"`, "index.mjs": `import {readFileSync} from 'node:fs'
+ import {readFile} from 'node:fs/promises'
+ import {createServer} from 'node:http'
+ import {execFile} from 'node:child_process'
+ import {value} from './inner.mjs'
+ export default async()=>({auth:{provider:"sample",usage:async()=>{
+ const asset=readFileSync(new URL("./data.txt",import.meta.url),"utf8")
+ const external=await readFile(process.env.AK_TEST_FIXTURE,"utf8")
+ return {asset,external,value,http:typeof createServer,child:typeof execFile}
+ }}})`}
+	root, err := f.materialize(filepath.Join(t.TempDir(), "Application Support"))
 	check(t, err)
-	s, err := start(ctx, script, nil, nil)
+	script, err := f.module(root, "index.mjs")
+	check(t, err)
+	s, err := start(ctx, script, nil)
 	check(t, err)
 	defer s.close()
-	check(t, s.call(ctx, object{"op": "init", "gateway": true}, nil))
-	var got struct{ Data struct{ Denied int } }
-	check(t, s.call(ctx, object{"op": "hook", "hook": "onRequest"}, &got))
-	if got.Data.Denied != 3 {
-		t.Fatal("unexpected host access", got)
+	check(t, s.call(ctx, object{"op": "init", "provider": "sample"}, nil))
+	var got struct{ Asset, External, Value, HTTP, Child string }
+	check(t, s.call(ctx, object{"op": "usage"}, &got))
+	if got.Asset != "asset" || got.External != "fixture" || got.Value != "inner" || got.HTTP != "function" || got.Child != "function" {
+		t.Fatal(got)
 	}
 }
 

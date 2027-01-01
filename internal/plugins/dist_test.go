@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -102,7 +101,7 @@ func TestCommunityDistribution(t *testing.T) {
 				}
 				return
 			}
-			if s.Directory()[0].Icon != "kiro-color" || !a.RequiresLocalService || a.Version != version || a.Integrity != digest || !slices.Equal(a.Hosts, []string{"api.demo.org"}) {
+			if s.Directory()[0].Icon != "kiro-color" || a.Version != version || a.Integrity != digest {
 				t.Fatal("incorrect preview", a)
 			}
 			pinned, err := s.Detail(ctx, name, a.Version)

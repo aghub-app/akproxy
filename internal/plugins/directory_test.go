@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -30,6 +29,7 @@ func TestDesktopDirectory(t *testing.T) {
 	digest := sha512.Sum512(archive)
 	integrity := "sha512-" + base64.StdEncoding.EncodeToString(digest[:])
 	manifest["dist"] = object{"integrity": integrity, "tarball": "https://registry.npmjs.org/demo.tgz"}
+	downloads := 0
 	client := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 		var body string
 		switch req.URL.String() {
@@ -38,6 +38,7 @@ func TestDesktopDirectory(t *testing.T) {
 		case "https://registry.npmjs.org/demo/latest", "https://registry.npmjs.org/demo/1.0.0":
 			body = encode(manifest)
 		case "https://registry.npmjs.org/demo.tgz":
+			downloads++
 			body = string(archive)
 		default:
 			t.Fatalf("unexpected network call: %s", req.URL)
@@ -53,7 +54,7 @@ func TestDesktopDirectory(t *testing.T) {
 	}
 	a, err := s.Review(ctx, "demo")
 	check(t, err)
-	if !slices.Equal(a.Hosts, []string{"api.demo.org"}) || s.Snapshot().Active() || s.Directory()[0].Description != "测试" {
+	if s.Snapshot().Active() || s.Directory()[0].Description != "测试" {
 		t.Fatal("review must not run code", a)
 	}
 	bad := a
@@ -61,16 +62,12 @@ func TestDesktopDirectory(t *testing.T) {
 	if s.Approve(ctx, bad) != Denied {
 		t.Fatal("tampered approval")
 	}
-	for _, h := range []string{"*.demo.org", "api.demo.org:443", "localhost", "127.0.0.1", "foo.localhost", "a/b"} {
-		bad = a
-		bad.Hosts = []string{h}
-		if s.Approve(ctx, bad) != Invalid {
-			t.Fatal(h)
-		}
-	}
 	t.Run("login lifecycle", func(t *testing.T) {
 		needEngine(t)
 		check(t, s.Approve(ctx, a))
+		if downloads != 1 {
+			t.Fatal("confirmation downloaded the reviewed archive again")
+		}
 		if s.Approve(ctx, a) != Conflict {
 			t.Fatal("replayed install")
 		}
@@ -97,10 +94,10 @@ func TestDesktopDirectory(t *testing.T) {
 		if len(info) != 1 || !info[0].Loaded || info[0].Auto || !strings.HasSuffix(info[0].Services[0].Account, "w9a2") || strings.Contains(encode(info), "do-not-expose") {
 			t.Fatal("account projection")
 		}
-		if s.SaveSettings(ctx, "demo", "[]", nil, true) != Invalid || s.Directory()[0].Auto {
+		if s.SaveSettings(ctx, "demo", "[]", true) != Invalid || s.Directory()[0].Auto {
 			t.Fatal("partial options")
 		}
-		check(t, s.SaveSettings(ctx, "demo", `{"x":1}`, a.Hosts, true))
+		check(t, s.SaveSettings(ctx, "demo", `{"x":1}`, true))
 		check(t, s.Enable(ctx, "demo", false))
 		s, err = New(ctx, root, client, nil)
 		check(t, err)
@@ -113,6 +110,9 @@ func TestDesktopDirectory(t *testing.T) {
 			t.Fatal("still installed")
 		}
 		check(t, s.Approve(ctx, a))
+		if downloads != 2 {
+			t.Fatal("reinstall after restart must reverify the archive")
+		}
 		st = s.Directory()[0]
 		if !st.Enabled || st.Auto || !st.Services[0].Active || st.Options != `{"x":1}` || st.Services[0].Account == "" {
 			t.Fatal("reinstall did not restore", st)

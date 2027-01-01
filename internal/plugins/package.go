@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,8 +17,6 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-
-	"github.com/evanw/esbuild/pkg/api"
 )
 
 type Metadata struct {
@@ -71,6 +71,7 @@ type manifest struct {
 		Summary                         map[string]any
 		Options                         json.RawMessage
 		Providers, Page                 any
+		MaxConcurrency                  json.RawMessage
 	}
 	Dist struct{ Tarball, Integrity string }
 }
@@ -162,10 +163,10 @@ func (f files) add(name string, r io.Reader, left *int64) error {
 		return Invalid
 	}
 	switch path.Ext(name) {
-	case ".png", ".webp":
-		f[name] = base64.StdEncoding.EncodeToString(b)
 	case ".js", ".mjs", ".cjs", ".ts", ".json":
 		f[name] = string(b)
+	default:
+		f[name] = base64.StdEncoding.EncodeToString(b)
 	}
 	return nil
 }
@@ -266,97 +267,54 @@ func (f files) manifest() (manifest, error) {
 	return p, nil
 }
 
-// esbuild only sees a virtual package. Never invoke the default disk resolver,
-// even for absolute paths, computed imports, package exports or source maps.
-func (f files) bundle(entry string) (string, error) {
+// Xmas resolves imports and import.meta.url relative to a real package tree.
+// Give each revision its own location so in-flight calls keep the old files.
+func (f files) materialize(dir string) (string, error) {
+	root, err := filepath.Abs(filepath.Join(dir, "packages", hex.EncodeToString(packageDigest(f))))
+	if err != nil || os.MkdirAll(root, 0700) != nil {
+		return "", Storage
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return "", Storage
+	}
+	defer r.Close()
+	for name, value := range f {
+		if !safe(name) {
+			return "", Invalid
+		}
+		data := []byte(value)
+		switch path.Ext(name) {
+		case ".js", ".mjs", ".cjs", ".ts", ".json":
+		default:
+			data, err = base64.StdEncoding.DecodeString(value)
+			if err != nil {
+				return "", Invalid
+			}
+		}
+		local, err := filepath.Localize(name)
+		if err != nil {
+			return "", Invalid
+		}
+		if current, err := r.ReadFile(local); err == nil && bytes.Equal(current, data) {
+			continue
+		}
+		if r.MkdirAll(filepath.Dir(local), 0700) != nil || r.WriteFile(local, data, 0600) != nil {
+			return "", Storage
+		}
+	}
+	return root, nil
+}
+
+func (f files) module(root, entry string) (string, error) {
 	name := strings.TrimPrefix(strings.TrimSpace(entry), "./")
 	if !safe(name) || f[name] == "" {
 		return "", Invalid
 	}
-	quoted, _ := json.Marshal("./" + name)
-	src := "import * as mod from " + string(quoted) + "; globalThis.__package = mod"
-	loader := api.Plugin{Name: "snapshot", Setup: func(b api.PluginBuild) {
-		b.OnResolve(api.OnResolveOptions{Filter: ".*"}, func(a api.OnResolveArgs) (api.OnResolveResult, error) {
-			if strings.HasPrefix(a.Path, "node:") || strings.HasPrefix(a.Path, "bun:") || a.Kind == api.ResolveJSDynamicImport && !strings.HasPrefix(a.Path, ".") {
-				return api.OnResolveResult{Path: a.Path, Namespace: "denied"}, nil
-			}
-			if !strings.HasPrefix(a.Path, "./") && !strings.HasPrefix(a.Path, "../") {
-				return api.OnResolveResult{}, Denied
-			}
-			key := path.Join(path.Dir(a.Importer), a.Path)
-			if !safe(key) {
-				return api.OnResolveResult{}, Denied
-			}
-			for _, suffix := range []string{"", ".js", ".mjs", ".ts", ".json", "/index.js"} {
-				if _, ok := f[key+suffix]; ok {
-					return api.OnResolveResult{Path: key + suffix, Namespace: "snapshot"}, nil
-				}
-			}
-			return api.OnResolveResult{}, Invalid
-		})
-		b.OnLoad(api.OnLoadOptions{Filter: ".*", Namespace: "denied"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
-			// Some providers import desktop login helpers during initialisation.
-			// Their file/process/socket operations must fail even if the import succeeds.
-			s := "module.exports=new Proxy({},{get(){return ()=>{throw Error('unsupported')}}})"
-			if !strings.HasPrefix(a.Path, "node:") {
-				s = "throw Error('denied')"
-			}
-			switch a.Path {
-			case "node:buffer":
-				s = "module.exports={Buffer}"
-			case "node:process":
-				s = "module.exports=__process"
-			case "node:path", "node:path/posix":
-				s = `const join=(...parts)=>parts.join("/").replace(/[/]+/g,"/");module.exports={join,resolve:join,dirname:p=>p.split("/").slice(0,-1).join("/"),basename:p=>p.split("/").pop(),sep:"/"};module.exports.posix=module.exports;module.exports.win32=module.exports`
-			case "node:os":
-				s = `module.exports={homedir:()=>"/virtual/home",tmpdir:()=>"/virtual/tmp",platform:()=>"unsupported",arch:()=>"unknown",networkInterfaces:()=>({}),hostname:()=>"virtual",release:()=>"unknown"}`
-			case "node:url":
-				s = `module.exports={URL,URLSearchParams,fileURLToPath:v=>new URL(v).pathname,pathToFileURL:p=>new URL("file://"+p)}`
-			case "node:module":
-				s = `module.exports={createRequire:()=>()=>{throw Error("denied")}}`
-			case "node:async_hooks":
-				s = `module.exports=globalThis.__async_hooks_module`
-			case "node:util":
-				s = `module.exports=globalThis.__util_module`
-			case "node:child_process":
-				s = `module.exports={execFile(){throw Error("denied")},exec(){throw Error("denied")}}`
-			case "node:fs", "node:fs/promises":
-				assets := map[string]string{}
-				for name, content := range f {
-					switch path.Ext(name) {
-					case ".json":
-						assets["/package/"+name] = base64.StdEncoding.EncodeToString([]byte(content))
-					case ".png", ".webp":
-						assets["/package/"+name] = content
-					}
-				}
-				s = `const assets=` + encode(assets) + `;
- const key=x=>x instanceof URL ? x.pathname:String(x);
- function readFileSync(p,enc){
- const k=key(p); if(!Object.hasOwn(assets,k))throw Error("denied")
- const b=Buffer.from(assets[k],"base64");return enc?b.toString(enc):b
- }
- const promises={readFile:async(...args)=>readFileSync(...args)};
- module.exports={existsSync:x=>Object.hasOwn(assets,key(x)),readFileSync,promises,...promises}`
-			case "node:crypto":
-				s = `module.exports=globalThis.__crypto_module`
-			}
-			return api.OnLoadResult{Contents: &s, Loader: api.LoaderJS}, nil
-		})
-		b.OnLoad(api.OnLoadOptions{Filter: ".*", Namespace: "snapshot"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
-			s := f[a.Path]
-			loader := api.LoaderJS
-			if strings.HasSuffix(a.Path, ".ts") {
-				loader = api.LoaderTS
-			} else if strings.HasSuffix(a.Path, ".json") {
-				loader = api.LoaderJSON
-			}
-			return api.OnLoadResult{Contents: &s, Loader: loader}, nil
-		})
-	}}
-	r := api.Build(api.BuildOptions{Define: map[string]string{"import.meta.url": `"file:///package/index.mjs"`, "import.meta.main": "false", "import.meta.dirname": `"/package"`, "process": "__process"}, Stdin: &api.StdinOptions{Contents: src, Sourcefile: "entry.js"}, Bundle: true, Plugins: []api.Plugin{loader}, Format: api.FormatESModule, Platform: api.PlatformNeutral, LogLevel: api.LogLevelSilent, LegalComments: api.LegalCommentsInline})
-	if len(r.Errors) > 0 || len(r.OutputFiles) != 1 || len(r.OutputFiles[0].Contents) > maxPackage {
-		return "", Invalid
+	path := filepath.ToSlash(filepath.Join(root, name))
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
 	}
-	return string(r.OutputFiles[0].Contents), nil
+	u := url.URL{Scheme: "file", Path: path}
+	return "globalThis.__package=await import(" + encode(u.String()) + ")", nil
 }

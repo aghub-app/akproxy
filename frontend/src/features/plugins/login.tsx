@@ -114,13 +114,30 @@ export function Login({
     if (token) void pluginAPI.CancelPluginLogin(token);
   }
   useEffect(() => cancel, []);
-  const fields = prompts(method?.prompts ?? "");
+  // Never put sign-in answers in React Query keys or a persistent cache.
+  const [questions, setQuestions] = useState<{
+    index: number; values: typeof values; fields: Prompt[]; error?: unknown;
+  }>();
+  useEffect(() => {
+    if (!method?.dynamic || challenge) return;
+    let stale = false;
+    const timer = setTimeout(() => {
+      void pluginAPI.PluginLoginFields(item.package, service.id, index, values).then(
+        (json) => { if (!stale) setQuestions({ index, values, fields: prompts(json) }); },
+        (error) => { if (!stale) setQuestions({ index, values, fields: [], error }); },
+      );
+    }, 100);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [method, challenge, item.package, service.id, index, values]);
+  const active = method?.dynamic && questions?.index === index ? questions : undefined;
+  const fields = method?.dynamic ? active?.fields ?? [] : prompts(method?.prompts ?? "");
+  const resolving = method?.dynamic && (active?.values !== values || !!active?.error);
   const localized = (s: string, labels?: Labels) => labels?.[locale] || labels?.[locale.split("-")[0]] || s;
   const api = method?.type === "api";
   const needsKey = api && !method.keyless;
   const missing = fields.some((q) => q.required === true && !(values[q.key] ?? q.options?.[0]?.value)?.trim());
   async function submit() {
-    if (pending) return;
+    if (pending || (!challenge && resolving)) return;
     wait(true);
     error(undefined);
     const token = current.current || crypto.getRandomValues(new Uint32Array(4)).join("-");
@@ -212,6 +229,7 @@ export function Login({
                 value={String(index)}
                 onChange={(value) => {
                   choose(Number(value));
+                  setQuestions(undefined);
                   setKey("");
                   setValues({});
                   error(undefined);
@@ -226,7 +244,11 @@ export function Login({
                   options={(q.options ?? []).map((o) => ({ value: o.value, label: localized(o.label, o.labels) }))}
                   disabled={pending}
                   value={values[q.key] ?? q.options?.[0]?.value ?? ""}
-                  onChange={(value) => setValues({ ...values, [q.key]: value })}
+                  onChange={(value) => {
+                    const next = { ...values, [q.key]: value };
+                    if (method.dynamic) for (const other of fields.slice(fields.indexOf(q) + 1)) delete next[other.key];
+                    setValues(next);
+                  }}
                 />
               ) : (
                 <label key={q.key} className="field-label grid gap-2">
@@ -264,6 +286,7 @@ export function Login({
             )}
           </>
         )}
+        {active?.error != null && <PluginError error={active.error} />}
         {failure != null && <PluginError error={failure} />}
       </div>
       <DialogFooter className="sm:justify-between">
@@ -283,7 +306,7 @@ export function Login({
           loading={pending}
           disabled={
             !method ||
-            (challenge ? challenge.Method !== "auto" && !code.trim() : missing || (needsKey && !key.trim()))
+            (challenge ? challenge.Method !== "auto" && !code.trim() : resolving || missing || (needsKey && !key.trim()))
           }
         >
           {challenge ? t("完成授权") : api ? t("添加") : t("登录")}

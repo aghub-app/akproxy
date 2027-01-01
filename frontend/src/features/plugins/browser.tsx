@@ -8,7 +8,12 @@ import { PluginLogo, useSummary } from "./common";
 
 type Open = (item: Listing) => void;
 
-export function InstalledList({ entries, open, disable }: { entries: Entry[]; open: Open; disable: Open }) {
+export function InstalledList({ entries, open, disable, hiddenKey }: {
+  entries: Entry[];
+  open: Open;
+  disable: Open;
+  hiddenKey: string | null;
+}) {
   const { t } = usePresentation();
   return categories.map((kind) => {
     const group = entries.filter((e) => categoryOf(e.item) === kind);
@@ -17,14 +22,16 @@ export function InstalledList({ entries, open, disable }: { entries: Entry[]; op
       <section className="plugin-collection" key={kind}>
         <h2>{kind === "provider" ? t("供应商") : t("网关重写")}</h2>
         <div className="card-surface overflow-hidden">
-          {group.map((e) => <Row key={e.item.package} entry={e} open={open} disable={disable} />)}
+          {group.map((e) => (
+            <Row key={e.item.package} entry={e} open={open} disable={disable} hidden={hiddenKey === e.item.package} />
+          ))}
         </div>
       </section>
     );
   });
 }
 
-function Row({ entry, open, disable }: { entry: Entry; open: Open; disable: Open }) {
+function Row({ entry, open, disable, hidden }: { entry: Entry; open: Open; disable: Open; hidden: boolean }) {
   const { item, summary } = entry;
   const { t } = usePresentation();
   const reload = useReloadPlugins();
@@ -34,12 +41,12 @@ function Row({ entry, open, disable }: { entry: Entry; open: Open; disable: Open
     onSuccess: reload,
   });
   return (
-    <div className="plugin-entry">
-      <button className="plugin-left focus-outline" onClick={() => open(item)}>
-        <PluginLogo item={item} />
+    <div className={hidden ? "plugin-entry invisible" : "plugin-entry"} data-morph-card={item.package}>
+      <button className="plugin-left focus-outline" data-sound="none" onClick={() => open(item)}>
+        <PluginLogo item={item} morph="card" />
         <span className="min-w-0">
           <strong>
-            {item.name}
+            <span data-morph-title={item.package} className="inline-block max-w-full align-bottom">{item.name}</span>
             <ChevronRight size={13} className="plugin-hint" trigger="none" />
           </strong>
           <span className="plugin-explain line-clamp-2">

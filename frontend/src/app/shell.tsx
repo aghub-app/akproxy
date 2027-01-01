@@ -2,9 +2,10 @@ import { isServer } from "@/lib/runtime";
 import { DirectoryContext, useDirectory, useDirectoryState } from "./directory";
 import { Cube, Play, Plug, Puzzle, RotateCw, Settings, Stop, UserRound } from "kubai-icons-react/duotone";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FC, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type FC, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { Events } from "@wailsio/runtime";
+import { SelectionIndicator } from "@/components/selection-indicator";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { UpdateCenter } from "@/features/updates";
@@ -46,45 +47,15 @@ function TopNavLink({ to, label, active, warning, children }: {
 }
 
 function TopNav() {
-  const { t, locale } = usePresentation();
+  const { t } = usePresentation();
   const { services } = useDirectory();
   const { pathname } = useLocation();
   const page = pathname.slice(1);
   const subscriptionWarning = services.some((service) => !!service.summary?.warnings);
-  const navRef = useRef<HTMLElement>(null);
-  const indicatorRef = useRef<HTMLSpanElement>(null);
-  const readyRef = useRef(false);
-
-  useLayoutEffect(() => {
-    const nav = navRef.current;
-    const indicator = indicatorRef.current;
-    if (!nav || !indicator) return;
-
-    const update = (animate: boolean) => {
-      const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
-      if (!active) {
-        indicator.style.opacity = "0";
-        return;
-      }
-      const left = active.offsetLeft;
-      const right = Math.max(0, nav.clientWidth - (left + active.offsetWidth));
-      indicator.dataset.animate = animate ? "true" : "false";
-      indicator.style.clipPath = `inset(0 ${right}px 0 ${left}px round var(--taste-radius))`;
-      indicator.style.opacity = "1";
-      nav.dataset.indicator = "ready";
-    };
-
-    update(readyRef.current);
-    readyRef.current = true;
-
-    const ro = new ResizeObserver(() => update(false));
-    ro.observe(nav);
-    return () => ro.disconnect();
-  }, [page, locale, subscriptionWarning]);
 
   return (
-    <nav ref={navRef} aria-label={t("主导航")} className="top-nav flex items-center gap-1">
-      <span ref={indicatorRef} aria-hidden className="top-nav-indicator" />
+    <nav aria-label={t("主导航")} className="top-nav flex items-center gap-1">
+      <SelectionIndicator value={page} selector='[aria-current="page"]' />
       <TopNavLink to="/" label={t("接入")} active={!page}><Plug size={17} trigger="auto" /></TopNavLink>
       <TopNavLink to="/subscriptions" label={t("订阅")} active={page === "subscriptions"} warning={subscriptionWarning}>
         <UserRound size={17} trigger="auto" />

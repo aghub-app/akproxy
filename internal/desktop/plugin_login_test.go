@@ -34,7 +34,7 @@ func installLoginPlugin(t *testing.T, s *plugins.Service, name string) {
 			refresh:async a=>({access:a.access+"-renewed"}),
 			loader:async get=>({apiKey:(await get()).access})}
 	})`)
-	pluginCheck(t, s.InstallLocal(t.Context(), file, plugins.Grant{Trusted: true, Hosts: []string{"example.org"}}))
+	pluginCheck(t, s.InstallLocal(t.Context(), file, plugins.Grant{Trusted: true}))
 }
 
 func loginAs(t *testing.T, s *plugins.Service, method int, key string) plugins.Provider {

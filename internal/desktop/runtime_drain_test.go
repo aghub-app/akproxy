@@ -40,12 +40,37 @@ func newTestDrainRuntime(t *testing.T, hook func(*gin.Engine)) (*Runtime, string
 		paths:           paths,
 		emit:            func(string, any) {},
 		extraRouterHook: hook,
+		drainTimeout:    5 * time.Second,
 	}
 	if err := rt.Start(); err != nil {
 		t.Fatalf("Runtime.Start() error = %v", err)
 	}
 	t.Cleanup(func() { rt.Shutdown() })
 	return rt, "http://127.0.0.1:" + strconv.Itoa(port)
+}
+
+func TestServeDrainBudgetOnlyChangesRuntimeProjection(t *testing.T) {
+	paths := ResolveDir(t.TempDir())
+	saved := defaultConfig(paths.Auth, "sk-drain-test") + "shutdown-timeout: 12\n"
+	if err := os.WriteFile(paths.Config, []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		budget time.Duration
+		want   int
+	}{{0, 12}, {1500 * time.Millisecond, 2}, {0, 12}} {
+		rt := &Runtime{paths: paths, drainTimeout: tc.budget}
+		_, cfg, err := rt.project(apiSourcesFile{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.ShutdownTimeoutSeconds != tc.want {
+			t.Fatalf("drain %s: SDK timeout = %d, want %d", tc.budget, cfg.ShutdownTimeoutSeconds, tc.want)
+		}
+	}
+	if got, err := os.ReadFile(paths.Config); err != nil || string(got) != saved {
+		t.Fatalf("saved config changed during projection: %v", err)
+	}
 }
 
 func TestRuntimeHealthzDrainFlipAndInFlightCompletion(t *testing.T) {
@@ -86,9 +111,9 @@ func TestRuntimeHealthzDrainFlipAndInFlightCompletion(t *testing.T) {
 			inFlightRes <- reqResult{err: err}
 			return
 		}
-		b, _ := io.ReadAll(r.Body)
+		b, readErr := io.ReadAll(r.Body)
 		_ = r.Body.Close()
-		inFlightRes <- reqResult{status: r.StatusCode, body: string(b)}
+		inFlightRes <- reqResult{status: r.StatusCode, body: string(b), err: readErr}
 	}()
 	select {
 	case <-entered:
@@ -147,7 +172,7 @@ func TestRuntimeHealthzDrainFlipAndInFlightCompletion(t *testing.T) {
 	close(release)
 	res := <-inFlightRes
 	if res.err != nil || res.status != http.StatusOK || res.body != "finished-cleanly" {
-		t.Fatalf("in-flight result = %+v, want 200 finished-cleanly", res)
+		t.Fatalf("in-flight result = (%d, %q, %v), want 200 finished-cleanly", res.status, res.body, res.err)
 	}
 	if err := <-drainDone; err != nil {
 		t.Fatalf("DrainAndStop() error = %v", err)

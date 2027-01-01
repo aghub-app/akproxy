@@ -76,19 +76,19 @@ func TestPluginWireRouting(t *testing.T) {
 			test:{id:"wire-test",provider:{api:"https://static.example.org/chat/"}},
 			"test(low)":{id:"wire-literal",provider:{api:"https://static.example.org/literal"}},
 			"test(beta)":{id:"wire-beta",provider:{api:"https://static.example.org/beta"}},
-			plain:{}, denied:{provider:{api:"https://unapproved.example.org/v1"}}
+			plain:{}, extra:{provider:{api:"https://alternate.example.org/v1"}}
 		}}},
 		provider:{models:async (info,{auth})=>{
 			if(info.models.test.id!=="test"||info.models.test.api.id!=="wire-test")throw Error()
 			return {test:{api:{id:"wire-live",url:"https://live.example.org/list"}},
 				other:{api:{id:"wire-other",url:"https://live.example.org/second"}},
-				denied:{api:{url:"https://unapproved.example.org/list"}}}
+				extra:{api:{url:"https://alternate.example.org/list"}}}
 		}},
 		auth:{provider:"models",methods:[{type:"api"}],loader:async (get,info)=>{
 			const {key}=await get()
 			if(key==="plain")return {}
 			const baseURL=key==="override"?"https://loader.example.org/takeover//":
-				key==="blocked"?"https://unapproved.example.org/loader":""
+				key==="alternate"?"https://alternate.example.org/loader":""
 			return {baseURL,fetch:(url,init)=>{
 				const key=init.headers.get("x-model-key")
 				if(JSON.parse(init.body).model!==info.models[key].api.id)throw Error()
@@ -101,7 +101,7 @@ func TestPluginWireRouting(t *testing.T) {
 			out.headers["x-model-api"]=input.model.api.id
 		}
 	})`)
-	pluginCheck(t, s.InstallLocal(ctx, path, plugins.Grant{Trusted: true, Hosts: []string{"base.example.org", "static.example.org", "live.example.org", "loader.example.org"}}))
+	pluginCheck(t, s.InstallLocal(ctx, path, plugins.Grant{Trusted: true}))
 	pluginCheck(t, s.InstallLocal(ctx, filepath.Join(root, "model-map"), plugins.Grant{Trusted: true}))
 	pluginCheck(t, s.Configure(ctx, "@magpie-community/middleware-model-map", map[string]any{"mapping": map[string]string{"client-model": "test", "client-high": "test(high)"}}))
 	current := func() plugins.Provider {
@@ -169,7 +169,7 @@ func TestPluginWireRouting(t *testing.T) {
 		t.Helper()
 		verify(chat, model, target(key, wire, base, custom, "medium"))
 	}
-	// Both the default and model hosts are granted. The transport records
+	// The transport records
 	// every call, including any accidental fallback that also returns 200.
 	suffix := func(name, wire, base, custom string) {
 		t.Helper()
@@ -196,7 +196,7 @@ func TestPluginWireRouting(t *testing.T) {
 	check("test(low)", "test(low)", "wire-literal", "static.example.org/literal", "")
 	check("test(beta)", "test(beta)", "wire-beta", "static.example.org/beta", "")
 	check("plain", "plain", "plain", "base.example.org/v1", "")
-	denied("denied")
+	check("extra", "extra", "extra", "alternate.example.org/v1", "")
 	discover()
 	check("client-model", "test", "wire-live", "live.example.org/list", "")
 	suffix("dynamic", "wire-live", "live.example.org/list", "")
@@ -211,7 +211,7 @@ func TestPluginWireRouting(t *testing.T) {
 	suffix("custom-dynamic", "wire-live", "live.example.org/list", "yes")
 	verify(chat, "client-high", target("test", "wire-live", "live.example.org/list", "yes", "high"))
 	check("other", "other", "wire-other", "live.example.org/second", "yes")
-	denied("denied")
+	check("extra", "extra", "extra", "alternate.example.org/list", "yes")
 	pluginCheck(t, r.Restart())
 	awaitSourceModels(t, addr, "client", []string{"test", "other"}, []string{"wire-live", "plain"})
 	check("client-model", "test", "wire-live", "live.example.org/list", "yes")
@@ -219,6 +219,6 @@ func TestPluginWireRouting(t *testing.T) {
 	check("test", "test", "wire-test", "loader.example.org/takeover", "yes")
 	discover()
 	check("client-model", "test", "wire-live", "loader.example.org/takeover", "yes")
-	login("blocked")
-	denied("test")
+	login("alternate")
+	check("test", "test", "wire-test", "alternate.example.org/loader", "yes")
 }

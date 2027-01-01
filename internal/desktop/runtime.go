@@ -32,6 +32,7 @@ type RuntimeOptions struct {
 	PublicURL          string
 	SkipEnsure         bool
 	DisableAgentDetect bool
+	DrainTimeout       time.Duration
 	Emit               Emit
 }
 
@@ -58,6 +59,8 @@ type Runtime struct {
 	runError       string
 	runErrorDetail *AppError
 
+	drainTimeout  time.Duration
+	shutdown      func(context.Context) error
 	draining      atomic.Bool
 	inFlightMu    sync.Mutex
 	inFlightCount int
@@ -122,11 +125,12 @@ func NewRuntimeWithOptions(opts RuntimeOptions) (*Runtime, error) {
 	cliproxy.SetGlobalModelRegistryHook(modelsSync)
 	catalog.Start()
 	r := &Runtime{
-		paths:      paths,
-		publicURL:  publicURL,
-		catalog:    catalog,
-		modelsSync: modelsSync,
-		emit:       emit,
+		paths:        paths,
+		drainTimeout: opts.DrainTimeout,
+		publicURL:    publicURL,
+		catalog:      catalog,
+		modelsSync:   modelsSync,
+		emit:         emit,
 	}
 	if opts.DisableAgentDetect {
 		r.detectAgents = func() []string { return nil }
@@ -298,7 +302,7 @@ stopNow:
 	if !stillRunning {
 		return nil
 	}
-	return r.stop()
+	return r.stopWithDrain(ctx)
 }
 
 // Status reports the navbar button and the address clients should use.
@@ -543,6 +547,7 @@ func (r *Runtime) start() error {
 	r.runError = ""
 	r.runErrorDetail = nil
 	r.cancel = cancel
+	r.shutdown = svc.Shutdown
 	r.done = done
 	r.mu.Unlock()
 	go r.watchExit(done, runErr)
@@ -637,13 +642,22 @@ func (r *Runtime) Stop() error {
 }
 
 func (r *Runtime) stop() error {
+	return r.stopWithDrain(nil)
+}
+
+func (r *Runtime) stopWithDrain(ctx context.Context) error {
 	r.mu.Lock()
-	cancel := r.cancel
+	cancel, shutdown := r.cancel, r.shutdown
 	done := r.done
 	running := r.running
 	r.mu.Unlock()
 	if !running || cancel == nil {
 		return NewAppError(ErrCodeServiceNotRunning, "服务没有在运行", FixStartService, nil)
+	}
+	// Gin returns before net/http writes the final bytes. Let the SDK
+	// flush those responses within the CLI's remaining drain budget.
+	if ctx != nil && shutdown != nil {
+		_ = shutdown(ctx)
 	}
 	cancel()
 	select {
@@ -655,6 +669,7 @@ func (r *Runtime) stop() error {
 	r.running = false
 	r.coreAuth = nil
 	r.cancel = nil
+	r.shutdown = nil
 	r.done = nil
 	r.runError = ""
 	r.mu.Unlock()
@@ -731,6 +746,7 @@ func (r *Runtime) watchExit(done chan struct{}, runErr chan error) {
 	r.running = false
 	r.coreAuth = nil
 	r.cancel = nil
+	r.shutdown = nil
 	r.done = nil
 	if exitErr != nil {
 		classified := ClassifyError(exitErr)
