@@ -2,12 +2,10 @@ package desktop
 
 import (
 	"fmt"
-	"math"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	"gopkg.in/yaml.v3"
@@ -69,10 +67,6 @@ func readUpstreams(base []byte) (*yaml.Node, error) {
 }
 
 func projectEffectiveConfig(baseYAML []byte, sources apiSourcesFile, authDir string, portOverride int) ([]byte, error) {
-	return projectRuntimeConfig(baseYAML, sources, authDir, portOverride, 0)
-}
-
-func projectRuntimeConfig(baseYAML []byte, sources apiSourcesFile, authDir string, portOverride int, drainTimeout time.Duration) ([]byte, error) {
 	root, err := readUpstreams(baseYAML)
 	if err != nil {
 		return nil, err
@@ -88,13 +82,6 @@ func projectRuntimeConfig(baseYAML []byte, sources apiSourcesFile, authDir strin
 	}
 	if portOverride != 0 {
 		if err := override("server", "port", portOverride); err != nil {
-			return nil, err
-		}
-	}
-	// Only serve enables SDK draining in the private projection. The SDK
-	// accepts whole seconds, but Shutdown still observes the exact deadline.
-	if drainTimeout > 0 {
-		if err := override("server", "shutdown-timeout", int(math.Ceil(drainTimeout.Seconds()))); err != nil {
 			return nil, err
 		}
 	}
@@ -222,7 +209,7 @@ func (r *Runtime) project(file apiSourcesFile) ([]byte, *config.Config, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	data, err := projectRuntimeConfig(base, file, r.paths.Auth, port, r.drainTimeout)
+	data, err := projectEffectiveConfig(base, file, r.paths.Auth, port)
 	if err != nil {
 		return nil, nil, err
 	}

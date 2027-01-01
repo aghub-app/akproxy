@@ -4,11 +4,11 @@
 
 ## 背景
 
-`akproxy claude`、`akproxy codex`、`akproxy opencode` 和 `akproxy pi` 要把对应程序指到本机代理，并在启动时自动把本机代理的全部可用模型填进各工具原生的模型列表，让用户直接运行一条命令就能开始并在工具内自由切换模型，不必先运行 `akproxy model`。产品要求不改 `~/.claude`、`~/.codex`、`~/.pi` 和 OpenCode 自己的配置文件，参数原样往后传。请求用配置里的第一把客户端密钥。本机没有对应程序时只报错，不替用户安装。
+`akproxy claude`、`akproxy codex`、`akproxy opencode` 和 `akproxy pi` 将本机工具接入所连宿主的代理，并在启动时把全部可用模型填进工具原生的模型列表，让用户直接运行一条命令就能开始并在工具内自由切换模型，不必先运行 `akproxy model`。产品要求不改 `~/.claude`、`~/.codex`、`~/.pi` 和 OpenCode 自己的配置文件，参数原样往后传。请求用宿主选定的客户端密钥（默认第一把）。本机没有对应程序时只报错，不替用户安装。
 
 ## 决定
 
-- 四条启动命令在启动前实时请求本机代理 `/v1/models` 获取当前可用模型列表；应用未初始化或代理不可达、返回空列表时直接报错，不自己启动代理。
+- 四条启动命令在启动前实时请求所连宿主的代理 `/v1/models` 获取当前可用模型列表；应用未初始化或代理不可达、返回空列表时直接报错，不自己启动代理。
 - `cli.json`（`{ "model": { "id": "..." } }`）改为**可选**默认模型：若存在且仍在当前模型列表中则优先作为初始模型；否则按工具偏好自动选默认模型（Claude 优先 `claude-*` 中的 sonnet/opus，Codex 优先 `codex`/`gpt-*`，其余取列表首项）。用户显式传入 `--model`/`-m` 时不再重复前置默认模型参数。
 - **Claude**：创建临时目录（进程退出后清理），写入 `0o600` 的 `settings.json`，包含 `modelPicker`（`replaceBuiltInOptions: true` + 全量 `options`）以及 `env`（`ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_MODEL` 及按模型列表匹配的 Opus/Sonnet/Haiku 别名与子代理回退），同时设置进程环境变量并清掉 `ANTHROPIC_API_KEY`。通过 `--settings <临时文件>`（并在未显式传 `--model` 时附加 `--model <默认模型>`）启动 `claude`，既能在 `/model` 中列出全部代理模型，又能在不改 `~/.claude/settings.json` 的前提下压过用户旧的 `env`。
 - **Codex**：创建临时目录写入符合 Codex catalog schema 的 `catalog.json`（含全量 `models`），退出后清理。通过 `-c model_provider=akproxy`、`model_providers.akproxy.*`、`model_catalog_json="<临时文件>"`（以及未显式传 `-m`/`--model` 时的 `-c model=...`）直接叠加在用户原有 `~/.codex/config.toml` 上，无需复制 `~/.codex`，保留用户既有会话、MCP 与规则；密钥仅经 `AKPROXY_CLI_KEY` 环境变量传递。
@@ -25,4 +25,4 @@
 
 ## 验证
 
-- 实时模型拉取、无 `cli.json` 时的智能默认选择、显式 `--model` 透传、以及四条命令各自的模型清单注入与清理不伤及用户目录，由 `go test ./internal/cli/` 覆盖。测试不真正执行外部程序。
+- 实时模型拉取、无 `cli.json` 时的智能默认选择、显式 `--model` 透传、以及四条命令各自的模型清单注入与清理不伤及用户目录，由 `go test ./internal/cli/` 覆盖。集成验证使用临时替身检查子进程实际收到的参数与环境。

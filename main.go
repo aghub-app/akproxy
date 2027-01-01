@@ -42,7 +42,7 @@ func runDesktop() error {
 	if err := service.acquireHostLock(); err != nil {
 		return err
 	}
-	defer service.cleanupHost()
+	defer service.host.Release()
 
 	app := application.New(application.Options{
 		Name:         desktop.AppName(),

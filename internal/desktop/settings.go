@@ -182,19 +182,6 @@ func ControlAction(running bool, bound, saved Listen) string {
 	return "stop"
 }
 
-// ClientBaseURL is the proxy origin stored in the app config.
-func ClientBaseURL(configPath string) (string, error) {
-	cfg, err := loadConfig(configPath)
-	if err != nil {
-		return "", err
-	}
-	address, _ := ClientURL(SavedListen(cfg))
-	if address == "" {
-		return "", NewAppError(ErrCodeInvalidListenHost, "服务地址无效", FixOpenSettingsService, nil)
-	}
-	return address, nil
-}
-
 // ClientURL is the address a local client should call.
 func ClientURL(listen Listen) (address string, allInterfaces bool) {
 	scheme := "http"

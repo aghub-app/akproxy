@@ -27,8 +27,25 @@ func (r *Runtime) SaveService(in ServiceSettings) error {
 		}
 		in.ClientAPIKeys = keys
 	}
+	r.editMu.Lock()
+	err := r.saveServiceLocked(in)
+	r.editMu.Unlock()
+	if err != nil {
+		return err
+	}
+	r.emit("server:status", mustStatus(r))
+	r.mu.Lock()
+	shouldSync := r.autoManage || r.running || r.runError != ""
+	r.mu.Unlock()
+	if shouldSync {
+		go r.applyListenChange()
+	}
+	return nil
+}
+
+func (r *Runtime) saveServiceLocked(in ServiceSettings) error {
 	var savedKeys []string
-	if err := r.edit(func(cfg *config.Config) error {
+	if err := r.editLocked(func(cfg *config.Config) error {
 		if err := ApplyService(cfg, in, r.paths.Auth); err != nil {
 			return err
 		}
@@ -37,16 +54,7 @@ func (r *Runtime) SaveService(in ServiceSettings) error {
 	}); err != nil {
 		return err
 	}
-	if err := syncClientKeyMeta(r.paths.Root, savedKeys, in.ClientKeyEntries, time.Now()); err != nil {
-		return err
-	}
-	r.mu.Lock()
-	shouldSync := r.autoManage || r.running || r.runError != ""
-	r.mu.Unlock()
-	if shouldSync {
-		go r.applyListenChange()
-	}
-	return nil
+	return syncClientKeyMeta(r.paths.Root, savedKeys, in.ClientKeyEntries, time.Now())
 }
 
 func (r *Runtime) edit(apply func(*config.Config) error) error {
@@ -67,7 +75,7 @@ func (r *Runtime) editLocked(apply func(*config.Config) error) error {
 	if err := apply(cfg); err != nil {
 		return err
 	}
-	if err := atLeastOneClientKey(cfg.APIKeys); err != nil {
+	if err := CheckSavedFile(cfg, r.paths.Auth); err != nil {
 		return err
 	}
 	if err := saveConfig(r.paths.Config, cfg); err != nil {

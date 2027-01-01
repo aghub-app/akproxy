@@ -49,6 +49,7 @@ type remoteSession struct {
 	status   RemoteLoginStatus
 	state    string
 	callback chan string
+	unblock  func()
 }
 
 func (r *Runtime) BeginRemoteLogin(id string, reauthorize bool) (string, error) {
@@ -61,7 +62,7 @@ func (r *Runtime) BeginRemoteLogin(id string, reauthorize bool) (string, error) 
 			return "", err
 		}
 	}
-	if route.service == nil || (route.service.device == nil && route.service.remote == nil) {
+	if route.service == nil {
 		return "", NewAppError(ErrCodeUnsupportedProvider, "这个上游不能用浏览器登录", "", map[string]string{"reason": "browser_login"})
 	}
 	r.loginMu.Lock()
@@ -73,6 +74,11 @@ func (r *Runtime) BeginRemoteLogin(id string, reauthorize bool) (string, error) 
 	s := &remoteSession{id: rand.Text(), ctx: ctx, cancel: cancel, status: RemoteLoginStatus{Phase: "pending"}, callback: make(chan string, 1)}
 	r.remote = s
 	r.loginCancel = func() { r.finishRemote(s, "cancelled") }
+	// The desktop build uses its native browser callback listener. Device
+	// adapters and Server grants instead publish progress on this session.
+	if route.service.remote == nil && route.service.device == nil {
+		s.unblock = func() { unblockCallbackLogin(route) }
+	}
 	r.loginMu.Unlock()
 	go func() {
 		_, err := r.authenticate(ctx, route, target, s)
@@ -95,15 +101,23 @@ func (r *Runtime) BeginRemoteLogin(id string, reauthorize bool) (string, error) 
 // finish after a new sign-in has begun.
 func (r *Runtime) finishRemote(s *remoteSession, phase string) {
 	r.loginMu.Lock()
-	if r.remote != s || r.loginCancel == nil {
+	if r.remote != s || s.cancel == nil {
 		r.loginMu.Unlock()
 		return
 	}
 	s.mu.Lock()
 	s.cancel()
+	s.cancel = nil
 	s.status = RemoteLoginStatus{Phase: phase}
 	s.state = ""
 	s.mu.Unlock()
+	if s.unblock != nil && (phase == "cancelled" || phase == "expired") {
+		// Keep the slot occupied until the old callback listener has been
+		// signalled. Its cancellation must never reach a subsequent login.
+		r.loginMu.Unlock()
+		s.unblock()
+		r.loginMu.Lock()
+	}
 	r.loginCancel = nil
 	r.loginMu.Unlock()
 	if phase == "complete" {

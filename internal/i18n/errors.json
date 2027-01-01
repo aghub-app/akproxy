@@ -1,0 +1,383 @@
+{
+  "rules": {
+    "PORT_IN_USE": [
+      {"when": {"port": "*"}, "text": "端口 {port} 已被其他程序占用"},
+      {"when": {}, "text": "当前监听端口已被其他程序占用"}
+    ],
+    "NO_AVAILABLE_PORT": [
+      {"when": {}, "text": "找不到可用端口"}
+    ],
+    "NO_CLIENT_KEYS": [
+      {"when": {}, "text": "请至少保留一把客户端密钥"}
+    ],
+    "DUPLICATE_CLIENT_KEY": [
+      {"when": {}, "text": "客户端密钥不能重复"}
+    ],
+    "INVALID_PORT": [
+      {"when": {"env": "*"}, "text": "{env} 需填写 1 到 65535 之间的端口"},
+      {"when": {}, "text": "端口需填写 1 到 65535 之间的数字"}
+    ],
+    "INVALID_LISTEN_HOST": [
+      {"when": {"reason": "empty"}, "text": "请填写自定义监听地址"},
+      {"when": {}, "text": "监听地址格式无效，请检查服务设置"}
+    ],
+    "INVALID_LISTEN_SCOPE": [
+      {"when": {}, "text": "监听范围无效"}
+    ],
+    "INVALID_PROXY_URL": [
+      {"when": {}, "text": "请填写有效的出站代理地址"}
+    ],
+    "INVALID_ROUTING_STRATEGY": [
+      {"when": {}, "text": "路由策略无效"}
+    ],
+    "TLS_CERT_REQUIRED": [
+      {"when": {}, "text": "打开 TLS 时要填写证书和私钥路径"}
+    ],
+    "INVALID_AUTH_DIR": [
+      {"when": {}, "text": "账号目录必须留在这个应用里"}
+    ],
+    "SERVICE_NOT_RUNNING": [
+      {"when": {"reason": "host"}, "text": "无法连接宿主，请启动桌面应用或检查服务器地址"},
+      {"when": {}, "text": "本机代理尚未启动"}
+    ],
+    "SERVICE_ALREADY_RUNNING": [
+      {"when": {}, "text": "本机代理已经在运行"}
+    ],
+    "SERVICE_START_FAILED": [
+      {"when": {"reason": "create"}, "text": "服务无法创建"},
+      {"when": {"reason": "exited"}, "text": "服务启动后立即退出"},
+      {"when": {}, "text": "服务启动失败"}
+    ],
+    "SERVICE_START_TIMEOUT": [
+      {"when": {}, "text": "本机代理启动超时，请重试或更换端口"}
+    ],
+    "SERVICE_STOP_TIMEOUT": [
+      {"when": {}, "text": "停止服务超时"}
+    ],
+    "REGION_BLOCKED": [
+      {"when": {}, "text": "当前地区不受支持，请检查出站代理和节点地区"}
+    ],
+    "GITHUB_RATE_LIMIT": [
+      {"when": {"resetAt": "*"}, "text": "GitHub 请求频率受限（约 {resetAt} 恢复），可切换代理节点或登录 gh 后重试"},
+      {"when": {}, "text": "GitHub 请求频率受限，可切换代理节点或登录 gh 后重试"}
+    ],
+    "INVALID_BASE_URL": [
+      {"when": {"reason": "empty"}, "text": "Base URL 不能为空"},
+      {"when": {"reason": "scheme"}, "text": "Base URL 仅支持 http 或 https"},
+      {"when": {"reason": "host"}, "text": "Base URL 缺少主机名"},
+      {"when": {}, "text": "Base URL 格式无效"}
+    ],
+    "EMPTY_API_KEY": [
+      {"when": {}, "text": "请先填写 API Key"}
+    ],
+    "AUTH_INVALID": [
+      {"when": {"status": "*"}, "text": "API Key 无效或无权限（HTTP {status}）"},
+      {"when": {}, "text": "API Key 无效或无权限，请检查密钥"}
+    ],
+    "UPSTREAM_UNREACHABLE": [
+      {"when": {}, "text": "无法连接到目标服务，请检查地址与网络"}
+    ],
+    "UPSTREAM_TIMEOUT": [
+      {"when": {}, "text": "请求超时，请检查网络连接或出站代理"}
+    ],
+    "TLS_ERROR": [
+      {"when": {}, "text": "TLS 证书校验失败，请检查证书或代理设置"}
+    ],
+    "NO_MODELS_DETECTED": [
+      {"when": {}, "text": "未检测到可用模型，请检查地址与密钥"}
+    ],
+    "MODELS_READ_FAILED": [
+      {"when": {"status": "*"}, "text": "读取模型列表失败（HTTP {status}）"},
+      {"when": {"reason": "size"}, "text": "模型列表响应无法读取或过大"},
+      {"when": {"reason": "format"}, "text": "模型列表格式无效"},
+      {"when": {}, "text": "无法读取模型列表，请检查服务连接与 TLS 证书"}
+    ],
+    "DUPLICATE_SOURCE": [
+      {"when": {"kind": "account"}, "text": "该账号已添加"},
+      {"when": {"kind": "custom"}, "text": "该自定义 API 已添加"},
+      {"when": {}, "text": "该来源已经添加过了"}
+    ],
+    "UNSUPPORTED_PROVIDER": [
+      {"when": {"reason": "browser_login"}, "text": "这个上游不能用浏览器登录"},
+      {"when": {"provider": "*"}, "text": "不支持的提供商：{provider}"},
+      {"when": {}, "text": "不支持的上游类型"}
+    ],
+    "TEMPLATE_NOT_SELECTED": [
+      {"when": {}, "text": "未选择提供商模板"}
+    ],
+    "TEMPLATE_NOT_PROXYABLE": [
+      {"when": {}, "text": "该提供商模板不支持反代"}
+    ],
+    "CATALOG_UNAVAILABLE": [
+      {"when": {"status": "*"}, "text": "拉取提供商目录失败（HTTP {status}）"},
+      {"when": {"provider": "*"}, "text": "目录中未找到 {provider}"},
+      {"when": {}, "text": "提供商目录暂时不可用，请检查网络后重试"}
+    ],
+    "KEY_VALIDATION_FAILED": [
+      {"when": {"provider": "*"}, "text": "校验 {provider} API Key 失败，请检查密钥与网络"},
+      {"when": {}, "text": "校验 API Key 失败，请检查密钥与网络"}
+    ],
+    "INVALID_CALLBACK": [
+      {"when": {}, "text": "请粘贴本次授权完成后的完整本机跳转地址"}
+    ],
+    "LOGIN_EXPIRED": [
+      {"when": {}, "text": "本次授权链接已超时失效。"}
+    ],
+    "LOGIN_IN_PROGRESS": [
+      {"when": {}, "text": "已有登录正在进行，请先完成或取消"}
+    ],
+    "LOGIN_CANCELLED": [
+      {"when": {}, "text": "已取消登录"}
+    ],
+    "PLUGIN_ERROR": [
+      {"when": {"reason": "plugin_engine_missing"}, "text": "缺少插件运行库，请安装包含运行库的桌面版"},
+      {"when": {"reason": "plugin_engine_abi"}, "text": "插件运行库版本不匹配，请重新安装应用"},
+      {"when": {"reason": "plugin_storage"}, "text": "无法访问插件文件，请检查插件目录、缓存目录及其权限后重试"},
+      {"when": {"reason": "plugin_invalid"}, "text": "插件格式或配置无效"},
+      {"when": {"reason": "plugin_not_published"}, "text": "插件尚未发布此版本，请稍后刷新目录"},
+      {"when": {"reason": "plugin_download_failed"}, "text": "无法下载插件，请检查网络或代理后重试"},
+      {"when": {"reason": "plugin_verification_failed"}, "text": "插件包校验失败，已停止安装"},
+      {"when": {"reason": "plugin_unavailable"}, "text": "服务暂不可用，请检查插件状态后重试"},
+      {"when": {"reason": "plugin_denied"}, "text": "插件操作被拒绝，请检查来源或访问目标"},
+      {"when": {"reason": "plugin_bad_input"}, "text": "登录信息未通过插件校验，请检查输入"},
+      {"when": {"reason": "plugin_network"}, "text": "插件无法连接上游，请检查网络或代理"},
+      {"when": {"reason": "plugin_timeout"}, "text": "插件请求超时，请重试"},
+      {"when": {"reason": "plugin_conflict"}, "text": "插件状态已变化，请重新打开后再试"},
+      {"when": {}, "text": "插件操作失败，请检查网络或配置后重试"}
+    ],
+    "LOGIN_FAILED": [
+      {"when": {"reason": "no_account"}, "text": "上游没有返回账号"},
+      {"when": {"reason": "config", "provider": "*"}, "text": "{provider} 配置不可用"},
+      {"when": {"reason": "code_request", "provider": "*"}, "text": "获取 {provider} 验证码失败"},
+      {"when": {"reason": "invalid_code", "provider": "*"}, "text": "{provider} 没有返回有效的验证码或验证链接"},
+      {"when": {"reason": "invalid_url", "provider": "*"}, "text": "{provider} 返回了无效的验证链接"},
+      {"when": {"reason": "no_token", "provider": "*"}, "text": "{provider} 没有返回登录令牌"},
+      {"when": {"reason": "key_issue", "provider": "*"}, "text": "{provider} 订阅密钥签发失败"},
+      {"when": {"reason": "no_key", "provider": "*"}, "text": "{provider} 没有返回可用的订阅密钥"},
+      {"when": {"provider": "*"}, "text": "{provider} 授权失败"},
+      {"when": {}, "text": "登录失败"}
+    ],
+    "DEVICE_CODE_EXPIRED": [
+      {"when": {"provider": "*"}, "text": "{provider} 验证码已过期"},
+      {"when": {}, "text": "验证码已过期"}
+    ],
+    "DEVICE_AUTH_DENIED": [
+      {"when": {"provider": "*"}, "text": "{provider} 授权已拒绝"},
+      {"when": {}, "text": "授权已拒绝"}
+    ],
+    "ACCOUNT_MISMATCH": [
+      {"when": {}, "text": "重新授权得到的不是所选账号，请在浏览器中选择原账号"}
+    ],
+    "INVALID_ACCOUNT": [
+      {"when": {"reason": "empty"}, "text": "没有指定账号"},
+      {"when": {}, "text": "账号无效"}
+    ],
+    "ACCOUNT_READ_FAILED": [
+      {"when": {}, "text": "读取账号失败"}
+    ],
+    "ACCOUNT_DELETE_FAILED": [
+      {"when": {}, "text": "删除账号失败"}
+    ],
+    "NOT_FOUND": [
+      {"when": {"resource": "account"}, "text": "账号不存在"},
+      {"when": {"resource": "original_account"}, "text": "原账号已不存在"},
+      {"when": {"resource": "source"}, "text": "来源不存在"},
+      {"when": {}, "text": "找不到对应项目"}
+    ],
+    "QUOTA_NO_TOKEN": [
+      {"when": {"provider": "*"}, "text": "这个账号没有可用的 {provider} 授权令牌"},
+      {"when": {}, "text": "这个账号没有可用的登录令牌"}
+    ],
+    "QUOTA_UNAVAILABLE": [
+      {"when": {"status": "*"}, "text": "额度接口返回 {status}"},
+      {"when": {"provider": "*"}, "text": "{provider} 额度暂时读不到"},
+      {"when": {}, "text": "额度暂时读不到"}
+    ],
+    "QUOTA_NO_WINDOWS": [
+      {"when": {}, "text": "额度响应里没有可用的窗口"}
+    ],
+    "QUOTA_PARSE_FAILED": [
+      {"when": {}, "text": "额度响应无法解析"}
+    ],
+    "SUBSCRIPTION_EXPIRED": [
+      {"when": {"provider": "Meta"}, "text": "Meta 账号没有可用的 Muse 订阅"},
+      {"when": {"provider": "*"}, "text": "{provider} 订阅已过期"},
+      {"when": {}, "text": "订阅不可用或已过期"}
+    ],
+    "APP_NOT_READY": [
+      {"when": {}, "text": "应用还没有准备好"}
+    ],
+    "INVALID_LANGUAGE": [
+      {"when": {}, "text": "界面语言无效"}
+    ],
+    "INVALID_CHECK_INTERVAL": [
+      {"when": {"maxHours": "*"}, "text": "间隔要填 1 到 {maxHours} 之间的小时数"},
+      {"when": {}, "text": "检查间隔无效"}
+    ],
+    "UPDATE_DEV_BUILD": [
+      {"when": {}, "text": "开发版本不执行更新，请使用正式安装包"}
+    ],
+    "UPDATE_BUSY": [
+      {"when": {}, "text": "更新正在进行中"}
+    ],
+    "UPDATE_MISSING_CHECKSUM": [
+      {"when": {}, "text": "更新缺少有效的 SHA-256 校验信息"}
+    ],
+    "CONFIG_READ_FAILED": [
+      {"when": {"resource": "sources"}, "text": "读取 API 上游列表失败"},
+      {"when": {}, "text": "读取本地配置失败，请重试"}
+    ],
+    "CONFIG_WRITE_FAILED": [
+      {"when": {}, "text": "保存本地配置失败，请检查磁盘权限"}
+    ],
+    "CLI_INSTALL_FAILED": [
+      {"when": {"reason": "home"}, "text": "找不到用户目录"},
+      {"when": {"reason": "missing_cli"}, "text": "找不到随附的命令行程序"},
+      {"when": {"reason": "mkdir"}, "text": "无法创建命令目录"},
+      {"when": {"reason": "replace"}, "text": "无法替换已有的 akproxy 命令"},
+      {"when": {"reason": "remove"}, "text": "无法移除 akproxy 命令"},
+      {"when": {"reason": "path"}, "text": "无法写入终端 PATH"},
+      {"when": {}, "text": "安装终端命令 akproxy 失败，请检查目录权限"}
+    ]
+  },
+  "english": {
+    "端口 {port} 已被其他程序占用": "Port {port} is already in use",
+    "当前监听端口已被其他程序占用": "The listen port is already in use",
+    "找不到可用端口": "No available port found",
+    "请至少保留一把客户端密钥": "Keep at least one client key",
+    "客户端密钥不能重复": "Client keys must be unique",
+    "{env} 需填写 1 到 65535 之间的端口": "{env} must be a port between 1 and 65535",
+    "端口需填写 1 到 65535 之间的数字": "Port must be between 1 and 65535",
+    "请填写自定义监听地址": "Enter a custom listen host",
+    "监听地址格式无效，请检查服务设置": "Invalid listen address. Check service settings.",
+    "监听范围无效": "Invalid listen scope",
+    "请填写有效的出站代理地址": "Enter a valid proxy URL",
+    "路由策略无效": "Invalid routing strategy",
+    "打开 TLS 时要填写证书和私钥路径": "TLS requires certificate and private key paths",
+    "账号目录必须留在这个应用里": "The account directory must belong to this app",
+    "本机代理尚未启动": "Local proxy is not running",
+    "本机代理已经在运行": "Local proxy is already running",
+    "服务无法创建": "Could not create the service",
+    "服务启动后立即退出": "The service exited immediately after starting",
+    "服务启动失败": "Could not start the service",
+    "本机代理启动超时，请重试或更换端口": "Local proxy timed out starting. Retry or switch ports.",
+    "停止服务超时": "Timed out stopping the service",
+    "当前地区不受支持，请检查出站代理和节点地区": "This region is unsupported. Check your outbound proxy and its exit region.",
+    "GitHub 请求频率受限（约 {resetAt} 恢复），可切换代理节点或登录 gh 后重试": "GitHub rate limit reached (resets around {resetAt}). Switch your proxy node or sign in with gh, then try again.",
+    "GitHub 请求频率受限，可切换代理节点或登录 gh 后重试": "GitHub rate limit reached. Switch your proxy node or sign in with gh, then try again.",
+    "Base URL 不能为空": "Base URL cannot be empty",
+    "Base URL 仅支持 http 或 https": "Base URL must use http or https",
+    "Base URL 缺少主机名": "Base URL is missing a hostname",
+    "Base URL 格式无效": "Invalid Base URL format",
+    "请先填写 API Key": "Enter an API key first",
+    "API Key 无效或无权限（HTTP {status}）": "Invalid API key or insufficient permissions (HTTP {status})",
+    "API Key 无效或无权限，请检查密钥": "Invalid API key or insufficient permissions",
+    "无法连接到目标服务，请检查地址与网络": "Could not connect to the service. Check the URL and network.",
+    "请求超时，请检查网络连接或出站代理": "Request timed out. Check your network or outbound proxy.",
+    "TLS 证书校验失败，请检查证书或代理设置": "TLS certificate check failed. Check your certificate or proxy settings.",
+    "未检测到可用模型，请检查地址与密钥": "No available models detected. Check the URL and API key.",
+    "读取模型列表失败（HTTP {status}）": "Model list request failed (HTTP {status})",
+    "模型列表响应无法读取或过大": "The model list could not be read or is too large",
+    "模型列表格式无效": "Invalid model list format",
+    "无法读取模型列表，请检查服务连接与 TLS 证书": "Could not read the model list. Check the service connection and TLS certificate.",
+    "该账号已添加": "This account has already been added",
+    "该自定义 API 已添加": "This custom API has already been added",
+    "该来源已经添加过了": "This source has already been added",
+    "这个上游不能用浏览器登录": "This provider does not support browser sign-in",
+    "不支持的提供商：{provider}": "Unsupported provider: {provider}",
+    "不支持的上游类型": "Unsupported provider type",
+    "未选择提供商模板": "No provider template selected",
+    "该提供商模板不支持反代": "This provider template cannot be proxied",
+    "拉取提供商目录失败（HTTP {status}）": "Failed to fetch provider catalog (HTTP {status})",
+    "目录中未找到 {provider}": "{provider} was not found in the provider catalog",
+    "提供商目录暂时不可用，请检查网络后重试": "Provider catalog is unavailable right now. Check your network and try again.",
+    "校验 {provider} API Key 失败，请检查密钥与网络": "Failed to verify {provider} API key. Check your key and network.",
+    "校验 API Key 失败，请检查密钥与网络": "Failed to verify API key. Check your key and network.",
+    "请粘贴本次授权完成后的完整本机跳转地址": "Paste the full localhost redirect URL from this sign-in.",
+    "本次授权链接已超时失效。": "This sign-in link has expired.",
+    "已有登录正在进行，请先完成或取消": "A sign-in is already in progress. Finish or cancel it first.",
+    "已取消登录": "Sign-in canceled",
+    "缺少插件运行库，请安装包含运行库的桌面版": "Missing plugin runtime. Install a desktop build with plugin support.",
+    "插件运行库版本不匹配，请重新安装应用": "Incompatible plugin runtime. Reinstall the app.",
+    "无法访问插件文件，请检查插件目录、缓存目录及其权限后重试": "Cannot access plugin files. Check the plugin and cache folders and their permissions, then try again.",
+    "插件格式或配置无效": "Invalid plugin or configuration",
+    "插件尚未发布此版本，请稍后刷新目录": "This version has not been published yet. Refresh the directory later.",
+    "无法下载插件，请检查网络或代理后重试": "Could not download the plugin. Check your network or proxy and try again.",
+    "插件包校验失败，已停止安装": "Package verification failed. Installation stopped.",
+    "服务暂不可用，请检查插件状态后重试": "Service unavailable. Check the plugin status and try again.",
+    "插件操作被拒绝，请检查来源或访问目标": "Plugin access denied. Check the source or destination.",
+    "登录信息未通过插件校验，请检查输入": "The plugin rejected the sign-in details. Check your entries.",
+    "插件无法连接上游，请检查网络或代理": "The plugin could not reach the service. Check your network or proxy.",
+    "插件请求超时，请重试": "Plugin request timed out. Try again.",
+    "插件状态已变化，请重新打开后再试": "Plugin state changed. Reopen and try again.",
+    "插件操作失败，请检查网络或配置后重试": "Plugin operation failed. Check your network or settings and try again.",
+    "上游没有返回账号": "The provider returned no account",
+    "{provider} 配置不可用": "{provider} configuration is unavailable",
+    "获取 {provider} 验证码失败": "Failed to get {provider} verification code",
+    "{provider} 没有返回有效的验证码或验证链接": "{provider} did not return a valid verification code or link",
+    "{provider} 返回了无效的验证链接": "{provider} returned an invalid verification link",
+    "{provider} 没有返回登录令牌": "{provider} did not return a sign-in token",
+    "{provider} 订阅密钥签发失败": "Failed to issue the {provider} subscription key",
+    "{provider} 没有返回可用的订阅密钥": "{provider} did not return a usable subscription key",
+    "{provider} 授权失败": "{provider} authorization failed",
+    "登录失败": "Sign-in failed",
+    "{provider} 验证码已过期": "{provider} verification code expired",
+    "验证码已过期": "Verification code expired",
+    "{provider} 授权已拒绝": "{provider} authorization was denied",
+    "授权已拒绝": "Authorization was denied",
+    "重新授权得到的不是所选账号，请在浏览器中选择原账号": "The signed-in account does not match. Choose the original account in your browser",
+    "没有指定账号": "No account was specified",
+    "账号无效": "Invalid account",
+    "读取账号失败": "Could not read accounts",
+    "删除账号失败": "Could not delete account",
+    "账号不存在": "Account not found",
+    "原账号已不存在": "The original account no longer exists",
+    "来源不存在": "Source not found",
+    "找不到对应项目": "Item not found",
+    "这个账号没有可用的 {provider} 授权令牌": "This account has no usable {provider} authorization token",
+    "这个账号没有可用的登录令牌": "This account has no usable sign-in token",
+    "额度接口返回 {status}": "Quota API returned {status}",
+    "{provider} 额度暂时读不到": "{provider} quota is unavailable right now",
+    "额度暂时读不到": "Quota is unavailable",
+    "额度响应里没有可用的窗口": "The quota response has no usable window",
+    "额度响应无法解析": "Could not parse the quota response",
+    "Meta 账号没有可用的 Muse 订阅": "This Meta account has no active Muse subscription",
+    "{provider} 订阅已过期": "{provider} subscription ended",
+    "订阅不可用或已过期": "Subscription is unavailable or expired",
+    "应用还没有准备好": "The app is not ready yet",
+    "界面语言无效": "Invalid interface language",
+    "间隔要填 1 到 {maxHours} 之间的小时数": "Interval must be between 1 and {maxHours} hours",
+    "检查间隔无效": "Invalid check interval",
+    "开发版本不执行更新，请使用正式安装包": "Development builds do not update. Use a release build.",
+    "更新正在进行中": "An update is already in progress",
+    "更新缺少有效的 SHA-256 校验信息": "The update has no valid SHA-256 checksum",
+    "读取 API 上游列表失败": "Could not read API sources",
+    "读取本地配置失败，请重试": "Could not read local configuration. Try again.",
+    "保存本地配置失败，请检查磁盘权限": "Could not save local configuration. Check file permissions.",
+    "找不到用户目录": "Could not find the user directory",
+    "找不到随附的命令行程序": "The bundled command-line program is missing",
+    "无法创建命令目录": "Could not create the command directory",
+    "无法替换已有的 akproxy 命令": "Could not replace the existing akproxy command",
+    "无法移除 akproxy 命令": "Could not remove the akproxy command",
+    "无法写入终端 PATH": "Could not update the terminal PATH",
+    "安装终端命令 akproxy 失败，请检查目录权限": "Could not install the akproxy CLI command. Check directory permissions.",
+    "无法连接宿主，请启动桌面应用或检查服务器地址": "Cannot reach the host. Start the desktop app or check the server URL."
+  },
+  "cli": {
+    "REMOTE_API_DISABLED": ["远程管理已停用，请在服务器设置 AKPROXY_WEB_TOKEN", "Remote access is disabled. Set AKPROXY_WEB_TOKEN on the server."],
+    "REMOTE_AUTH_FAILED": ["管理口令无效，请检查口令来源", "Management authentication failed. Check the token source."],
+    "REMOTE_FORBIDDEN": ["拒绝浏览器跨站请求", "Browser requests are not allowed."],
+    "HTTPS_REQUIRED": ["非回环地址需要 HTTPS，明文连接须明确指定 --allow-insecure-http", "Use HTTPS for non-loopback addresses or explicitly pass --allow-insecure-http."],
+    "CLI_USAGE": ["命令或参数无效，请查看 --help", "Invalid command or arguments. See --help."],
+    "CLI_CONFIRM": ["此操作需要确认，请传入 --yes", "Confirmation required. Pass --yes."],
+    "CLI_TTY": ["需要交互式终端", "An interactive terminal is required."],
+    "INVALID_KEY_REF": ["请使用唯一的密钥摘要或标签", "Use a unique key digest or label."],
+    "INVALID_SETTING": ["设置名称或值无效", "Invalid setting name or value."],
+    "CLI_AGENT_MISSING": ["找不到编程工具 {agent}", "Cannot find the {agent} executable."],
+    "HOST_ALREADY_RUNNING": ["已有宿主使用此目录", "Another host owns this directory."],
+    "CLI_MODEL_UNKNOWN": ["模型不在当前目录中", "Model is not in the current catalog."],
+    "CLI_AGENT_FAILED": ["无法启动编程工具", "Could not launch the coding agent."],
+    "CLI_INTERRUPTED": ["操作已中断", "Interrupted."],
+    "UNKNOWN": ["操作失败", "Operation failed"]
+  }
+}

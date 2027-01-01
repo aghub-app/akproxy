@@ -42,7 +42,3 @@ func ParsePublicURL(raw string) (string, error) {
 	prefix := strings.TrimSuffix(strings.TrimRight(u.EscapedPath(), "/"), "/v1")
 	return u.Scheme + "://" + u.Host + strings.TrimRight(prefix, "/"), nil
 }
-
-func parsePublicURL(raw string) (string, error) {
-	return ParsePublicURL(raw)
-}

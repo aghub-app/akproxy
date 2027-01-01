@@ -18,8 +18,8 @@ func TestPublicURL(t *testing.T) {
 		"https://example.test/a%20b/v1":      "https://example.test/a%20b",
 		"http://v1/":                         "http://v1",
 	} {
-		if got, err := parsePublicURL(input); err != nil || got != want {
-			t.Errorf("parsePublicURL(%q) = %q, %v, want %q", input, got, err, want)
+		if got, err := ParsePublicURL(input); err != nil || got != want {
+			t.Errorf("ParsePublicURL(%q) = %q, %v, want %q", input, got, err, want)
 		}
 	}
 }

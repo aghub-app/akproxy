@@ -152,7 +152,7 @@ func (r *Runtime) authenticate(ctx context.Context, route loginRoute, target *re
 			emit = session.receiveDeviceCode
 		}
 		authenticator = device.DeviceAuth(emit, client)
-	} else if session != nil {
+	} else if session != nil && route.service.remote != nil {
 		authenticator = remoteAuthenticator{Authenticator: route.Authenticator, provider: route.service.remote, session: session}
 	}
 	if route.service.device != nil || session != nil {
@@ -161,7 +161,7 @@ func (r *Runtime) authenticate(ctx context.Context, route loginRoute, target *re
 	if target != nil {
 		store = sameAccountStore{Store: store, target: *target, authDir: r.paths.Auth}
 	}
-	record, _, err := auth.NewManager(store, authenticator).Login(ctx, route.Provider, cfg, &auth.LoginOptions{NoBrowser: session != nil})
+	record, _, err := auth.NewManager(store, authenticator).Login(ctx, route.Provider, cfg, &auth.LoginOptions{NoBrowser: session != nil && session.unblock == nil})
 	return record, err
 }
 

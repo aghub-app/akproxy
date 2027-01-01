@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"math"
@@ -10,77 +9,11 @@ import (
 	"unicode/utf8"
 
 	"akproxy/internal/desktop"
+	"akproxy/internal/i18n"
 	"akproxy/internal/termsafe"
-	"github.com/spf13/cobra"
 )
 
-var fetchSubscriptionUsage = desktop.FetchAllSubscriptionUsage
-var usageNow = time.Now
-
-func usageCommand(ctx *cliContext, lang Lang) *cobra.Command {
-	var unredacted bool
-	cmd := &cobra.Command{
-		Use:   tr(lang, "usage [服务]", "usage [service]"),
-		Short: tr(lang, "查看各订阅账号的实时额度", "Show live quota usage for connected subscriptions"),
-		Args:  maxOneArg("service"),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			filter := ""
-			if len(args) > 0 {
-				filter = args[0]
-			}
-			return runUsage(cmd.Context(), ctx, filter, unredacted)
-		},
-	}
-	cmd.Flags().BoolVar(&unredacted, "unredacted", false, tr(lang, "忽略直播模式打码并显示完整账号标识", "Show full account labels even when livestream mode is enabled"))
-	return cmd
-}
-
-func runUsage(reqCtx context.Context, ctx *cliContext, filter string, unredacted bool) error {
-	paths, err := ctx.requireApp()
-	if err != nil {
-		return err
-	}
-	if reqCtx == nil {
-		reqCtx = context.Background()
-	}
-	if reqCtx.Err() != nil {
-		return interruptedError(reqCtx.Err())
-	}
-	entries, err := fetchSubscriptionUsage(reqCtx, paths, filter)
-	if reqCtx.Err() != nil {
-		return interruptedError(reqCtx.Err())
-	}
-	if err != nil {
-		return wrapWithOutcome(err, OutcomeUnchanged)
-	}
-	if ctx.flags.jsonOut {
-		if entries == nil {
-			entries = []desktop.SubscriptionUsageEntry{}
-		}
-		return writeJSONOut(ctx.stdout, entries)
-	}
-	lang := ctx.lang(false, "", false, "")
-	appName := termsafe.Line(desktop.AppName())
-	if len(entries) == 0 {
-		if _, name, ok := desktop.ResolveSubscriptionFilter(filter); ok && name != "" {
-			cleanName := termsafe.Line(name)
-			_, err = fmt.Fprintln(ctx.stdout, tr(lang,
-				fmt.Sprintf("还没有接入 %s 账号，请先在 %s 中添加订阅。", cleanName, appName),
-				fmt.Sprintf("No %s accounts connected yet. Add a subscription in %s first.", cleanName, appName),
-			))
-			return err
-		}
-		_, err = fmt.Fprintln(ctx.stdout, tr(lang,
-			fmt.Sprintf("还没有接入任何订阅账号，请先在 %s 中添加订阅。", appName),
-			fmt.Sprintf("No subscription accounts connected yet. Add a subscription in %s first.", appName),
-		))
-		return err
-	}
-	prefs := desktop.ReadAppPrefs(paths.Root)
-	return renderUsageEntries(ctx.stdout, entries, prefs, usageNow(), lang, unredacted)
-}
-
-func renderUsageEntries(w io.Writer, entries []desktop.SubscriptionUsageEntry, prefs desktop.AppPrefs, now time.Time, lang Lang, unredacted bool) error {
+func renderUsageEntries(w io.Writer, entries []desktop.SubscriptionUsageEntry, prefs desktop.AppPrefs, now time.Time, lang bool) error {
 	percentMode := prefs.UsagePercentMode
 	if percentMode != "used" {
 		percentMode = "left"
@@ -90,7 +23,7 @@ func renderUsageEntries(w io.Writer, entries []desktop.SubscriptionUsageEntry, p
 		resetMode = "countdown"
 	}
 	labelWidth := 14
-	if lang == LangEN {
+	if lang {
 		labelWidth = 17
 	}
 
@@ -104,7 +37,7 @@ func renderUsageEntries(w io.Writer, entries []desktop.SubscriptionUsageEntry, p
 		if plan := formatUsagePlan(entry.Usage.Plan, lang); plan != "" {
 			header = append(header, plan)
 		}
-		if label := redactUsageLabel(entry.Service, entry.Label, prefs.Livestream, unredacted); label != "" {
+		if label := termsafe.Line(entry.Label); label != "" {
 			header = append(header, label)
 		}
 		if _, err := fmt.Fprintln(w, strings.Join(header, " · ")); err != nil {
@@ -178,7 +111,7 @@ func renderUsageEntries(w io.Writer, entries []desktop.SubscriptionUsageEntry, p
 	return nil
 }
 
-func formatUsagePlan(plan string, lang Lang) string {
+func formatUsagePlan(plan string, lang bool) string {
 	clean := termsafe.Line(plan)
 	if clean == "" {
 		return ""
@@ -189,35 +122,14 @@ func formatUsagePlan(plan string, lang Lang) string {
 	return clean
 }
 
-func redactUsageLabel(service, label string, livestream, unredacted bool) string {
-	clean := termsafe.Line(label)
-	if clean == "" || !livestream || unredacted {
-		return clean
-	}
-	if strings.Contains(clean, "@") {
-		return "••••@••••"
-	}
-	if service == "opencode-go" || service == "commandcode" {
-		return "••••••••"
-	}
-	return clean
-}
-
-func formatUsageEntryError(u desktop.AccountUsage, lang Lang) string {
+func formatUsageEntryError(u desktop.AccountUsage, lang bool) string {
 	if u.ErrorDetail != nil {
-		return termsafe.Line(formatErrorMessage(u.ErrorDetail, lang))
+		return termsafe.Line(i18n.Error(u.ErrorDetail, lang).Message)
 	}
-	clean := termsafe.Line(u.Error)
-	if clean == "" {
-		return ""
-	}
-	if lang == LangEN && containsHan(clean) {
-		return "Quota is unavailable right now"
-	}
-	return clean
+	return termsafe.Line(u.Error)
 }
 
-func usageWindowLabel(win desktop.UsageWindow, lang Lang) string {
+func usageWindowLabel(win desktop.UsageWindow, lang bool) string {
 	switch win.Kind {
 	case "5h", "gemini_5h":
 		return tr(lang, "5 小时", "5 hours")
@@ -273,7 +185,7 @@ func renderUsageBar(percent float64, width int) string {
 	return strings.Repeat("█", filled) + strings.Repeat("░", width-filled)
 }
 
-func formatUsageReset(raw, mode string, now time.Time, lang Lang) string {
+func formatUsageReset(raw, mode string, now time.Time, lang bool) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
@@ -313,7 +225,7 @@ func formatUsageReset(raw, mode string, now time.Time, lang Lang) string {
 	return tr(lang, "约 "+joined+"后重置", "Resets in ~"+joined)
 }
 
-func formatUsageExtra(extra *desktop.UsageExtra, lang Lang) string {
+func formatUsageExtra(extra *desktop.UsageExtra, lang bool) string {
 	if extra == nil {
 		return ""
 	}

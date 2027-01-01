@@ -102,7 +102,7 @@ test("every generated ErrorCode is handled and produces zero untranslated Chines
   assert.deepEqual(
     [...knownErrorCodes].sort(),
     [...wireCodes].sort(),
-    "codeFormatters in errors.ts must match generated Go ErrorCode enum 1:1",
+    "shared error rules must match generated Go ErrorCode enum 1:1",
   );
 
   const paramVariants: Record<string, Array<Record<string, string>>> = {

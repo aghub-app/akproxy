@@ -95,7 +95,7 @@ func TestMetaDeviceLoginAndQuota(t *testing.T) {
 	port := listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
 	configPath := filepath.Join(dir, "config.yaml")
-	configBody := strings.Replace(defaultConfig(dir, "sk-test"), "port: "+strconv.Itoa(DefaultPort()), "port: "+strconv.Itoa(port), 1)
+	configBody := strings.Replace(defaultConfig(dir, "sk-test"), "port: 8317", "port: "+strconv.Itoa(port), 1)
 	if err := os.WriteFile(configPath, []byte(configBody), 0o600); err != nil {
 		t.Fatal(err)
 	}

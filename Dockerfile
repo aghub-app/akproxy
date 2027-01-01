@@ -4,6 +4,7 @@ RUN npm install -g pnpm@12.16.1
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN --mount=type=cache,target=/pnpm/store pnpm install --store-dir /pnpm/store --frozen-lockfile
 COPY frontend/ ./
+COPY internal/i18n/errors.json /src/internal/i18n/errors.json
 COPY taste/akproxy/ /src/taste/akproxy/
 RUN pnpm run build
 

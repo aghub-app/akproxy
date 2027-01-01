@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	"gopkg.in/yaml.v3"
 )
 
@@ -20,40 +21,28 @@ type cachedLegacySources struct {
 }
 
 func cloneSourcesFile(file apiSourcesFile) apiSourcesFile {
-	out := apiSourcesFile{
-		Version: file.Version,
-		Legacy:  slices.Clone(file.Legacy),
-	}
-	if file.Sources != nil {
-		out.Sources = make([]apiSourceRecord, len(file.Sources))
-		for i, rec := range file.Sources {
-			cp := rec
-			if rec.Endpoints != nil {
-				cp.Endpoints = make([]Endpoint, len(rec.Endpoints))
-				for j, ep := range rec.Endpoints {
-					epCopy := ep
-					if ep.Models != nil {
-						epCopy.Models = make([]endpointModel, len(ep.Models))
-						for k, m := range ep.Models {
-							mCopy := m
-							mCopy.InputModalities = slices.Clone(m.InputModalities)
-							epCopy.Models[k] = mCopy
-						}
-					}
-					cp.Endpoints[j] = epCopy
-				}
+	file.Legacy = slices.Clone(file.Legacy)
+	file.Sources = slices.Clone(file.Sources)
+	for i := range file.Sources {
+		rec := &file.Sources[i]
+		rec.Endpoints = slices.Clone(rec.Endpoints)
+		for j := range rec.Endpoints {
+			ep := &rec.Endpoints[j]
+			ep.Models = slices.Clone(ep.Models)
+			for k := range ep.Models {
+				m := &ep.Models[k]
+				m.InputModalities = slices.Clone(m.InputModalities)
 			}
-			if rec.Bindings != nil {
-				cp.Bindings = &managedConfigBinding{
-					OpenAINames: slices.Clone(rec.Bindings.OpenAINames),
-					ClaudeURLs:  slices.Clone(rec.Bindings.ClaudeURLs),
-					GeminiURLs:  slices.Clone(rec.Bindings.GeminiURLs),
-				}
+		}
+		if b := rec.Bindings; b != nil {
+			rec.Bindings = &managedConfigBinding{
+				OpenAINames: slices.Clone(b.OpenAINames),
+				ClaudeURLs:  slices.Clone(b.ClaudeURLs),
+				GeminiURLs:  slices.Clone(b.GeminiURLs),
 			}
-			out.Sources[i] = cp
 		}
 	}
-	return out
+	return file
 }
 
 type apiSourcesFile struct {
@@ -74,22 +63,8 @@ func (r *Runtime) sourcesPath() string { return filepath.Join(r.paths.Root, "sou
 func (r *Runtime) sourceRecords() ([]apiSourceRecord, error) {
 	r.editMu.Lock()
 	defer r.editMu.Unlock()
-	file, err := r.readSourcesLocked()
+	file, err := r.loadSourcesLocked()
 	return file.Sources, err
-}
-
-// readSourcesLocked decodes sources.json into its v2 in-memory view without
-// writing to disk. Read-only operations must use this path so legacy v1 files
-// are never implicitly mutated.
-func (r *Runtime) readSourcesLocked() (apiSourcesFile, error) {
-	file, _, err := r.decodeSourcesLocked()
-	return file, err
-}
-
-// decodeConfigYAMLQuiet validates config.yaml via the shared SDK parser.
-func decodeConfigYAMLQuiet(raw []byte) error {
-	_, err := ParseConfigBytesQuiet(raw)
-	return err
 }
 
 func (r *Runtime) decodeSourcesLocked() (apiSourcesFile, bool, error) {
@@ -104,11 +79,7 @@ func (r *Runtime) decodeSourcesLocked() (apiSourcesFile, bool, error) {
 	}
 	if r.legacySources != nil {
 		if bytes.Equal(r.legacySources.raw, raw) {
-			base, err := os.ReadFile(r.paths.Config)
-			if err != nil {
-				return file, false, err
-			}
-			if err := decodeConfigYAMLQuiet(base); err != nil {
+			if _, err := loadConfig(r.paths.Config); err != nil {
 				return file, false, err
 			}
 			return cloneSourcesFile(r.legacySources.file), true, nil
@@ -135,8 +106,8 @@ func (r *Runtime) decodeSourcesLocked() (apiSourcesFile, bool, error) {
 		if err != nil {
 			return file, false, err
 		}
-		if err := decodeConfigYAMLQuiet(base); err != nil {
-			return file, false, err
+		if _, err := config.ParseConfigBytes(base); err != nil {
+			return file, false, NewAppError(ErrCodeConfigRead, "配置无法读取", "", nil)
 		}
 		if err := file.upgrade(base); err != nil {
 			return file, false, err
@@ -177,6 +148,11 @@ func (r *Runtime) commitSourcesLocked(file apiSourcesFile) error {
 	if err != nil {
 		return err
 	}
+	return r.publishSourcesLocked(file, data)
+}
+
+// Mutations and the first successful legacy projection share the same rollback.
+func (r *Runtime) publishSourcesLocked(file apiSourcesFile, data []byte) error {
 	previous, err := os.ReadFile(r.sourcesPath())
 	if err != nil && !os.IsNotExist(err) {
 		return err

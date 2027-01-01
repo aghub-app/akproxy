@@ -3,9 +3,7 @@
 package main
 
 import (
-	"context"
 	"crypto/subtle"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -15,7 +13,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
 
 	"akproxy/internal/cli"
 	"akproxy/internal/control"
@@ -52,7 +49,7 @@ func runServer() error {
 	if err := service.acquireHostLock(); err != nil {
 		return err
 	}
-	defer service.cleanupHost()
+	defer service.host.Release()
 	// Wails' server loop handles SIGINT/SIGTERM and runs ServiceShutdown.
 	return application.New(opts).Run()
 }
@@ -105,8 +102,20 @@ func serverOptionsForApp(service *App) (application.Options, error) {
 		MarshalError: desktop.MarshalAppError,
 		Logger:       slog.Default(), DisableDefaultSignalHandler: true,
 	}
-	if token != "" {
-		opts.Assets.Middleware = basicAuth(token)
+	opts.Assets.Middleware = func(next http.Handler) http.Handler {
+		if token != "" {
+			next = basicAuth(token)(next)
+		}
+		api := control.RemoteAPI(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			service.controller().ServeHTTP(w, r)
+		}))
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1" || strings.HasPrefix(r.URL.Path, control.Prefix) {
+				api.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
 	}
 	return opts, nil
 }
@@ -125,145 +134,19 @@ func basicAuth(token string) func(http.Handler) http.Handler {
 	}
 }
 
-type platformState struct {
-	prefsMu    sync.Mutex
-	hostMu     sync.Mutex
-	hostLock   *desktop.ProfileLock
-	controlSrv *control.Server
-	discovery  desktop.RuntimeDiscovery
-	hostPaths  desktop.Paths
-}
-
-func (a *App) acquireHostLock() error {
-	a.hostMu.Lock()
-	if a.hostLock != nil {
-		a.hostMu.Unlock()
-		return nil
-	}
-	a.hostMu.Unlock()
-
-	paths, err := desktop.Resolve()
-	if err != nil {
-		return err
-	}
-	lockCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
-	defer cancel()
-	lock, err := desktop.AcquireProfileLockContext(lockCtx, paths.Root)
-	if err != nil {
-		if errors.Is(err, desktop.ErrProfileLocked) {
-			return fmt.Errorf("another %s instance already owns profile %s", desktop.AppName(), paths.Root)
-		}
-		return err
-	}
-
-	a.hostMu.Lock()
-	if a.hostLock != nil {
-		a.hostMu.Unlock()
-		_ = lock.Release()
-		return nil
-	}
-	a.hostLock = lock
-	a.hostPaths = paths
-	a.hostMu.Unlock()
-	return nil
-}
-
-func (a *App) startHostControl(service *desktop.Runtime) error {
-	srv, err := control.NewServer(control.ServerConfig{
-		Version: version,
-		Mode:    buildMode,
-		Runtime: service,
-	})
-	if err != nil {
-		return err
-	}
-	disc, err := srv.Discovery()
-	if err != nil {
-		_ = srv.Close(context.Background())
-		return err
-	}
-	if err := desktop.WriteRuntimeDiscovery(service.Paths(), disc); err != nil {
-		_ = srv.Close(context.Background())
-		return err
-	}
-	a.hostMu.Lock()
-	a.controlSrv = srv
-	a.discovery = disc
-	a.hostPaths = service.Paths()
-	a.hostMu.Unlock()
-	return nil
-}
-
-func (a *App) stopHostControl() {
-	a.hostMu.Lock()
-	srv := a.controlSrv
-	disc := a.discovery
-	paths := a.hostPaths
-	a.controlSrv = nil
-	a.discovery = desktop.RuntimeDiscovery{}
-	a.hostMu.Unlock()
-
-	if srv != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = srv.Close(ctx)
-		cancel()
-	}
-	if disc.PID > 0 && paths.Root != "" {
-		_ = desktop.RemoveRuntimeDiscoveryIfMine(paths, disc)
-	}
-}
-
-func (a *App) releaseHostLock() {
-	a.hostMu.Lock()
-	lock := a.hostLock
-	a.hostLock = nil
-	a.hostMu.Unlock()
-	if lock != nil {
-		_ = lock.Release()
-	}
-}
-
-func (a *App) cleanupHost() {
-	a.stopHostControl()
-	a.releaseHostLock()
-}
+type platformState struct{ prefsMu sync.Mutex }
 
 func (a *App) prepareRuntime() error {
-	a.hostMu.Lock()
-	alreadyLocked := a.hostLock != nil
-	a.hostMu.Unlock()
-	acquiredHere := false
-	if !alreadyLocked {
-		if err := a.acquireHostLock(); err != nil {
-			return err
-		}
-		acquiredHere = true
-	}
-
 	service, err := desktop.NewServerRuntime(func(event string, _ any) {
 		// The event socket is outside AssetOptions.Middleware. Invalidate only.
 		switch event {
 		case "server:status", "login:done", "plugins:status":
-			if app := application.Get(); app != nil {
-				app.Event.Emit(event)
-			}
+			application.Get().Event.Emit(event)
 		}
 	})
 	if err != nil {
-		if acquiredHere {
-			a.releaseHostLock()
-		}
 		return err
 	}
-	if err := a.startHostControl(service); err != nil {
-		service.Shutdown()
-		if acquiredHere {
-			a.releaseHostLock()
-		}
-		return err
-	}
-	service.OnBeforeShutdown(a.stopHostControl)
-	service.OnAfterShutdown(a.releaseHostLock)
 	a.desktop = service
 	return nil
 }

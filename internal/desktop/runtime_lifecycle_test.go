@@ -34,7 +34,7 @@ func TestRuntimeLifecycleConcurrentStartOwnsOneListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(root, "config.yaml")
-	body := strings.Replace(defaultConfig(authDir, "sk-test"), "port: "+strconv.Itoa(DefaultPort()), "port: "+strconv.Itoa(port), 1)
+	body := strings.Replace(defaultConfig(authDir, "sk-test"), "port: 8317", "port: "+strconv.Itoa(port), 1)
 	if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

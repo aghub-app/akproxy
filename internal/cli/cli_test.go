@@ -1,82 +1,13 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
-	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 	"testing"
-
-	"akproxy/internal/desktop"
 )
-
-func TestVersionFlag(t *testing.T) {
-	previous := Version
-	Version = "9.9.9"
-	t.Cleanup(func() { Version = previous })
-
-	for _, flag := range []string{"--version", "-v"} {
-		var out, errOut bytes.Buffer
-		paths := desktop.Paths{Root: t.TempDir()}
-		if err := Execute(&out, &errOut, []string{flag}, WithPaths(paths)); err != nil {
-			t.Fatalf("%s failed: %v", flag, err)
-		}
-		if out.String() != "9.9.9\n" {
-			t.Fatalf("%s stdout = %q, want %q", flag, out.String(), "9.9.9\n")
-		}
-		if errOut.Len() != 0 {
-			t.Fatalf("%s stderr = %q, want empty", flag, errOut.String())
-		}
-	}
-}
-
-func TestCommandSurface(t *testing.T) {
-	t.Setenv("AKPROXY_LANG", "zh-CN")
-	paths := desktop.Paths{Root: t.TempDir(), Config: filepath.Join(t.TempDir(), "missing.yaml")}
-	var out, errOut bytes.Buffer
-	if err := Execute(&out, &errOut, nil, WithPaths(paths)); err != nil || !strings.Contains(out.String(), "model") || !strings.Contains(out.String(), "usage") || !strings.Contains(out.String(), "claude") || !strings.Contains(out.String(), "codex") || !strings.Contains(out.String(), "opencode") || !strings.Contains(out.String(), "pi") {
-		t.Fatalf("root help: %v out=%q err=%q", err, out.String(), errOut.String())
-	}
-	if errOut.Len() != 0 {
-		t.Fatalf("root help wrote to stderr: %q", errOut.String())
-	}
-
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"model", "extra"}, WithPaths(paths)); err == nil || ExitCode(err) != 2 {
-		t.Fatalf("model should reject extra arguments with exit 2: err=%v code=%d", err, ExitCode(err))
-	}
-	if out.Len() != 0 {
-		t.Fatalf("model extra polluted stdout: %q", out.String())
-	}
-
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"grok"}, WithPaths(paths)); err == nil || ExitCode(err) != 2 {
-		t.Fatalf("unknown command should fail with exit 2: err=%v code=%d", err, ExitCode(err))
-	}
-	if out.Len() != 0 {
-		t.Fatalf("unknown command polluted stdout: %q", out.String())
-	}
-
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"opencode", "--resume", "abc"}, WithPaths(paths)); err == nil || !strings.Contains(errOut.String(), "请先打开 "+desktop.AppName()) {
-		t.Fatalf("opencode flags should pass through: err=%v stderr=%q", err, errOut.String())
-	}
-	if out.Len() != 0 {
-		t.Fatalf("opencode error polluted stdout: %q", out.String())
-	}
-}
 
 func TestReadModelID(t *testing.T) {
 	dir := t.TempDir()
@@ -148,10 +79,8 @@ func TestBuildLaunch(t *testing.T) {
 		claude.Env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] != "claude-haiku-4-5" {
 		t.Fatalf("claude env = %#v", claude.Env)
 	}
-	for _, key := range []string{"ANTHROPIC_API_KEY", "AKPROXY_WEB_TOKEN", "AKPROXY_CONTROL_TOKEN"} {
-		if !slices.Contains(claude.Clear, key) {
-			t.Fatalf("claude clear missing %q: %#v", key, claude.Clear)
-		}
+	if len(claude.Clear) != 1 || claude.Clear[0] != "ANTHROPIC_API_KEY" {
+		t.Fatalf("claude clear = %#v", claude.Clear)
 	}
 	settingsBytes, err := os.ReadFile(settingsPath)
 	if err != nil {
@@ -203,11 +132,6 @@ func TestBuildLaunch(t *testing.T) {
 	if strings.Contains(joined, "sk-test") || codex.Env[CodexKeyEnv] != "sk-test" {
 		t.Fatalf("key leaked into argv or missing from env: %s %#v", joined, codex.Env)
 	}
-	for _, key := range []string{"AKPROXY_WEB_TOKEN", "AKPROXY_CONTROL_TOKEN"} {
-		if !slices.Contains(codex.Clear, key) {
-			t.Fatalf("codex clear missing %q: %#v", key, codex.Clear)
-		}
-	}
 	catalogBytes, err := os.ReadFile(filepath.Join(codex.Dir, "catalog.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -234,11 +158,6 @@ func TestBuildLaunch(t *testing.T) {
 	}
 	if strings.Join(opencode.Argv, " ") != "opencode --port 1" {
 		t.Fatalf("opencode argv = %#v", opencode.Argv)
-	}
-	for _, key := range []string{"AKPROXY_WEB_TOKEN", "AKPROXY_CONTROL_TOKEN"} {
-		if !slices.Contains(opencode.Clear, key) {
-			t.Fatalf("opencode clear missing %q: %#v", key, opencode.Clear)
-		}
 	}
 	var ocDoc struct {
 		Model    string `json:"model"`
@@ -277,11 +196,6 @@ func TestBuildLaunch(t *testing.T) {
 	}
 	if strings.Join(pi.Argv, " ") != "pi" || pi.Env["PI_CODING_AGENT_DIR"] == "" || pi.Env[CodexKeyEnv] != "sk-test" {
 		t.Fatalf("pi = %#v", pi)
-	}
-	for _, key := range []string{"AKPROXY_WEB_TOKEN", "AKPROXY_CONTROL_TOKEN"} {
-		if !slices.Contains(pi.Clear, key) {
-			t.Fatalf("pi clear missing %q: %#v", key, pi.Clear)
-		}
 	}
 	piModelsBytes, err := os.ReadFile(filepath.Join(pi.Dir, "models.json"))
 	if err != nil {
@@ -335,137 +249,5 @@ func TestBuildLaunch(t *testing.T) {
 	}
 	if _, err := BuildLaunch("claude", "http://127.0.0.1:8317", "sk-test", "", nil, nil); err == nil {
 		t.Fatal("empty models should fail")
-	}
-}
-
-func TestSelectModelSavesTheGumChoice(t *testing.T) {
-	t.Setenv("AKPROXY_PORT", "")
-	t.Setenv("AKPROXY_CLIENT_KEY", "")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer sk-test" {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = io.WriteString(w, `{"data":[{"id":"zeta"},{"id":"alpha"},{"id":"alpha"}]}`)
-	}))
-	t.Cleanup(server.Close)
-	port := server.Listener.Addr().(*net.TCPAddr).Port
-	dir := t.TempDir()
-	paths := desktop.Paths{Root: dir, Config: filepath.Join(dir, "config.yaml"), Auth: filepath.Join(dir, "auths")}
-	if err := desktop.Ensure(paths); err != nil {
-		t.Fatal(err)
-	}
-	body, err := os.ReadFile(paths.Config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	updated := strings.Replace(string(body), "port: "+strconv.Itoa(desktop.DefaultPort()), "port: "+strconv.Itoa(port), 1)
-	keyLine := regexp.MustCompile(`(?m)^  - "sk-[^"]*"`)
-	updated = keyLine.ReplaceAllString(updated, `  - "sk-test"`)
-	if err := os.WriteFile(paths.Config, []byte(updated), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	err = selectModel(&out, paths, func(models []string, current string) (string, error) {
-		if current != "" || strings.Join(models, ",") != "alpha,zeta" {
-			t.Fatalf("picker got %q %q", models, current)
-		}
-		return "zeta", nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out.String() != "zeta\n" {
-		t.Fatalf("stdout = %q", out.String())
-	}
-	id, err := ReadModelID(filepath.Join(dir, "cli.json"))
-	if err != nil || id != "zeta" {
-		t.Fatalf("saved model = %q %v", id, err)
-	}
-	out.Reset()
-	if err := selectModel(&out, paths, func(_ []string, current string) (string, error) {
-		if current != "zeta" {
-			t.Fatalf("current = %q", current)
-		}
-		return "", interruptedError(nil)
-	}); err == nil || ExitCode(err) != 130 {
-		t.Fatalf("cancel = %v (exit=%d)", err, ExitCode(err))
-	}
-	id, err = ReadModelID(filepath.Join(dir, "cli.json"))
-	if err != nil || id != "zeta" {
-		t.Fatalf("cancel changed model to %q %v", id, err)
-	}
-}
-
-func TestExecuteLaunchesWithLiveModelListWithoutCliJSON(t *testing.T) {
-	t.Setenv("AKPROXY_LANG", "zh-CN")
-	t.Setenv("AKPROXY_PORT", "")
-	t.Setenv("AKPROXY_CLIENT_KEY", "")
-	dir := t.TempDir()
-	paths := desktop.Paths{Root: dir, Config: filepath.Join(dir, "config.yaml"), Auth: filepath.Join(dir, "auths")}
-	var out, errOut bytes.Buffer
-	if err := Execute(&out, &errOut, []string{"claude"}, WithPaths(paths)); err == nil || !strings.Contains(errOut.String(), "请先打开 "+desktop.AppName()) {
-		t.Fatalf("missing app: err=%v stderr=%q", err, errOut.String())
-	}
-	if err := desktop.Ensure(paths); err != nil {
-		t.Fatal(err)
-	}
-
-	prevFetch := fetchModels
-	prevStart := start
-	t.Cleanup(func() {
-		fetchModels = prevFetch
-		start = prevStart
-	})
-
-	// Empty model list should fail clearly
-	fetchModels = func(address, apiKey string) ([]string, error) {
-		return nil, nil
-	}
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"codex", "exec"}, WithPaths(paths)); err == nil || !strings.Contains(errOut.String(), "暂无可选模型") {
-		t.Fatalf("empty models should fail: err=%v stderr=%q", err, errOut.String())
-	}
-	if out.Len() != 0 {
-		t.Fatalf("empty models error wrote to stdout: %q", out.String())
-	}
-
-	// Non-empty model list launches without cli.json
-	fetchModels = func(address, apiKey string) ([]string, error) {
-		return []string{"claude-sonnet-4-6", "deepseek-v4-pro", "gpt-5.4-codex"}, nil
-	}
-	var launched Launch
-	start = func(launch Launch) error {
-		launched = launch
-		if launch.Dir != "" {
-			defer os.RemoveAll(launch.Dir)
-		}
-		return nil
-	}
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"claude", "--resume"}, WithPaths(paths)); err != nil {
-		t.Fatalf("claude launch failed: %v (stderr=%q)", err, errOut.String())
-	}
-	if launched.Env["ANTHROPIC_AUTH_TOKEN"] == "" || !strings.Contains(strings.Join(launched.Argv, " "), "--model claude-sonnet-4-6 --resume") {
-		t.Fatalf("claude launch = %#v", launched)
-	}
-
-	// Saved cli.json acts as optional default override when still in live catalog
-	if err := os.WriteFile(filepath.Join(dir, "cli.json"), []byte(`{"model":{"id":"deepseek-v4-pro"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := Execute(&out, &errOut, []string{"claude", "--resume"}, WithPaths(paths)); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(strings.Join(launched.Argv, " "), "--model deepseek-v4-pro --resume") {
-		t.Fatalf("saved cli.json should be used as default: %#v", launched.Argv)
-	}
-
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"--help"}, WithPaths(paths)); err != nil || !strings.Contains(out.String(), "claude") || errOut.Len() != 0 {
-		t.Fatalf("help: err=%v out=%q stderr=%q", err, out.String(), errOut.String())
 	}
 }

@@ -125,25 +125,6 @@ func (r *Runtime) HomeModels() ([]string, error) {
 	return FetchModels(home.Status.Address, home.ClientKeys[0])
 }
 
-// ClientCredential is the saved proxy origin and the first client key.
-func ClientCredential(configPath string) (string, string, error) {
-	cfg, err := loadConfig(configPath)
-	if err != nil {
-		return "", "", err
-	}
-	address, _ := ClientURL(SavedListen(cfg))
-	if address == "" {
-		return "", "", NewAppError(ErrCodeInvalidListenHost, "服务地址无效", FixOpenSettingsService, nil)
-	}
-	for _, key := range cfg.APIKeys {
-		key = strings.TrimSpace(key)
-		if key != "" {
-			return address, key, nil
-		}
-	}
-	return "", "", NewAppError(ErrCodeNoClientKeys, "没有客户端密钥", FixOpenSettingsKeys, nil)
-}
-
 // FetchModels reads /v1/models from a running proxy.
 func FetchModels(address, apiKey string) ([]string, error) {
 	req, err := http.NewRequest(http.MethodGet, address+"/v1/models", nil)

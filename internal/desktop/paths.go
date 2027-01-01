@@ -38,6 +38,13 @@ type Paths struct {
 
 // Resolve returns the user-config locations for this app.
 func Resolve() (Paths, error) {
+	if root := os.Getenv("AKPROXY_CONFIG_DIR"); root != "" {
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			return Paths{}, err
+		}
+		return ResolveDir(abs), nil
+	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return Paths{}, WrapAppError(ErrCodeConfigRead, "找不到用户配置目录", "", nil, err)

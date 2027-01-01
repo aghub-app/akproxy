@@ -4,10 +4,11 @@ package main
 
 import (
 	"bytes"
-	"context"
-	"errors"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func TestServerManagementAccess(t *testing.T) {
 	t.Setenv("AKPROXY_WEB_TOKEN", "")
 	for _, host := range []string{"", "localhost", "127.0.0.1", "::1", "[::1]"} {
 		t.Setenv("WAILS_SERVER_HOST", host)
-		if opts, err := serverOptions(); err != nil || opts.Assets.Middleware != nil {
+		if opts, err := serverOptions(); err != nil || opts.Assets.Middleware == nil {
 			t.Fatalf("local host %q: %v", host, err)
 		}
 	}
@@ -60,162 +61,156 @@ func TestServerManagementAccess(t *testing.T) {
 	}
 }
 
-func TestServerCLIDispatch(t *testing.T) {
-	prevVer := version
-	prevCLIVer := cli.Version
-	t.Cleanup(func() {
-		version = prevVer
-		cli.Version = prevCLIVer
-	})
-	version = "2.3.4"
-	cli.Version = "dev"
-
-	var stdout, stderr bytes.Buffer
-
-	// Zero args falls through to Wails server mode.
-	handled, code := dispatchServerArgs(nil, &stdout, &stderr, func(string) error {
-		t.Fatal("device worker should not run on zero args")
-		return nil
-	})
-	if handled || code != 0 {
-		t.Fatalf("zero args = (%v, %d), want (false, 0)", handled, code)
+func TestServerArgumentDispatch(t *testing.T) {
+	t.Setenv("AKPROXY_SERVER", "")
+	t.Setenv("AKPROXY_CONFIG_DIR", filepath.Join(t.TempDir(), "absent"))
+	oldMode, oldVersion, oldCommit := cli.BuildMode, cli.Version, cli.BuildCommit
+	defer func() { cli.BuildMode, cli.Version, cli.BuildCommit = oldMode, oldVersion, oldCommit }()
+	var out, diag bytes.Buffer
+	var worker string
+	dispatch := func(args ...string) (bool, int) {
+		out.Reset()
+		diag.Reset()
+		return dispatchServerArgs(args, &out, &diag, func(id string) error {
+			worker = id
+			return nil
+		})
 	}
-
-	// --device-login <provider> stays highest priority before CLI dispatch.
-	var workerProvider string
-	handled, code = dispatchServerArgs([]string{"--device-login", "codex"}, &stdout, &stderr, func(p string) error {
-		workerProvider = p
-		return nil
-	})
-	if !handled || code != 0 || workerProvider != "codex" {
-		t.Fatalf("device-login ok = (%v, %d, %q)", handled, code, workerProvider)
+	if handled, code := dispatch(); handled || code != 0 {
+		t.Fatal("no arguments must start the server")
 	}
-	handled, code = dispatchServerArgs([]string{"--device-login", "grok"}, &stdout, &stderr, func(string) error {
-		return errors.New("worker boom")
-	})
-	if !handled || code != 1 {
-		t.Fatalf("device-login fail = (%v, %d), want (true, 1)", handled, code)
+	if handled, code := dispatch("--device-login", "codex"); !handled || code != 0 || worker != "codex" || out.Len()+diag.Len() != 0 {
+		t.Fatal("worker flag did not take priority over CLI dispatch")
 	}
-
-	// --version dispatches to CLI, syncs version, writes bare version to stdout.
-	stdout.Reset()
-	stderr.Reset()
-	handled, code = dispatchServerArgs([]string{"--version"}, &stdout, &stderr, func(string) error {
-		t.Fatal("device worker should not run for --version")
-		return nil
-	})
-	if !handled || code != 0 || stdout.String() != "2.3.4\n" || stderr.Len() != 0 {
-		t.Fatalf("--version = (%v, %d, out=%q, err=%q)", handled, code, stdout.String(), stderr.String())
+	if handled, code := dispatch("--version"); !handled || code != 0 || out.String() != cli.Version+"\n" {
+		t.Fatal("bad server binary version")
 	}
-
-	// Unknown flag dispatches to CLI and returns exit code 2 on stderr.
-	stdout.Reset()
-	stderr.Reset()
-	handled, code = dispatchServerArgs([]string{"--lang", "en", "--unknown-server-flag"}, &stdout, &stderr, func(string) error {
-		t.Fatal("device worker should not run for unknown flag")
-		return nil
-	})
-	if !handled || code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "nothing was changed") {
-		t.Fatalf("unknown flag = (%v, %d, out=%q, err=%q)", handled, code, stdout.String(), stderr.String())
+	if handled, code := dispatch("status", "--json"); !handled || code != 1 || !strings.Contains(diag.String(), "SERVICE_NOT_RUNNING") {
+		t.Fatal("CLI dispatch must not start another host")
 	}
-
-	// version --json dispatches to CLI and propagates buildRevision and server buildMode.
-	prevRev := buildRevision
-	prevCLICommit := cli.BuildCommit
-	prevCLIMode := cli.BuildMode
-	t.Cleanup(func() {
-		buildRevision = prevRev
-		cli.BuildCommit = prevCLICommit
-		cli.BuildMode = prevCLIMode
-	})
-	buildRevision = "deadbeef1234"
-	cli.BuildCommit = ""
-	cli.BuildMode = "cli"
-	stdout.Reset()
-	stderr.Reset()
-	handled, code = dispatchServerArgs([]string{"version", "--json"}, &stdout, &stderr, func(string) error {
-		t.Fatal("device worker should not run for version")
-		return nil
-	})
-	if !handled || code != 0 || stderr.Len() != 0 {
-		t.Fatalf("version --json = (%v, %d, out=%q, err=%q)", handled, code, stdout.String(), stderr.String())
-	}
-	if !strings.Contains(stdout.String(), `"mode": "server"`) || !strings.Contains(stdout.String(), `"commit": "deadbeef1234"`) || !strings.Contains(stdout.String(), `"version": "2.3.4"`) {
-		t.Fatalf("version --json unexpected output:\n%s", stdout.String())
+	if _, err := os.Stat(os.Getenv("AKPROXY_CONFIG_DIR")); !os.IsNotExist(err) {
+		t.Fatal("argument dispatch created state")
 	}
 }
 
-func TestServerHostLifecycleLockAndControlPlane(t *testing.T) {
-	cfgBase := t.TempDir()
-	for _, env := range []string{"HOME", "XDG_CONFIG_HOME", "AppData", "APPDATA"} {
-		t.Setenv(env, cfgBase)
-	}
-	t.Setenv("AKPROXY_HOST", "127.0.0.1")
-	t.Setenv("AKPROXY_PUBLIC_URL", "https://proxy.example.test/api/v1")
-
-	app := NewApp()
-	if err := app.prepareRuntime(); err != nil {
-		t.Fatalf("prepareRuntime() error = %v", err)
-	}
-	t.Cleanup(func() { _ = app.ServiceShutdown() })
-
-	paths := app.desktop.Paths()
-
-	// Host must hold .akproxy.lock for its entire lifetime.
-	if _, err := desktop.AcquireProfileLock(paths.Root); !errors.Is(err, desktop.ErrProfileLocked) {
-		t.Fatalf("AcquireProfileLock while server running = %v, want ErrProfileLocked", err)
-	}
-
-	// A second server host must fail cleanly on lock acquisition.
-	second := NewApp()
-	if err := second.prepareRuntime(); err == nil {
-		_ = second.ServiceShutdown()
-		t.Fatal("expected second server host prepareRuntime() to fail while first holds .akproxy.lock")
-	}
-
-	// --device-login and CLI dispatch MUST still run unaffected while the host holds .akproxy.lock.
-	var stdout, stderr bytes.Buffer
-	handled, code := dispatchServerArgs([]string{"--device-login", "codex"}, &stdout, &stderr, func(p string) error {
-		if p != "codex" {
-			t.Fatalf("unexpected worker provider %q", p)
+func TestAPIPathsNeverFallThroughToSPA(t *testing.T) {
+	t.Setenv("WAILS_SERVER_HOST", "0.0.0.0")
+	t.Setenv("AKPROXY_WEB_NO_AUTH", "1")
+	for _, token := range []string{"", "   ", "test-password"} {
+		t.Setenv("AKPROXY_WEB_TOKEN", token)
+		opts, err := serverOptions()
+		if err != nil {
+			t.Fatal(err)
 		}
-		return nil
-	})
-	if !handled || code != 0 {
-		t.Fatalf("dispatchServerArgs(--device-login) while locked = (%v, %d)", handled, code)
+		handler := opts.Assets.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			t.Error("control request reached the SPA")
+		}))
+		want, code := 403, "REMOTE_API_DISABLED"
+		if strings.TrimSpace(token) != "" {
+			want, code = 401, "REMOTE_AUTH_FAILED"
+		}
+		for _, path := range []string{"/api/v1", "/api/v1/", "/api/v1/status", "/api/v1/unknown/nested", "/api/v1/keys/add"} {
+			for _, method := range []string{"GET", "POST", "OPTIONS"} {
+				req := httptest.NewRequest(method, path, nil)
+				req.SetBasicAuth("test", "wrong")
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				var e desktop.AppError
+				if rec.Code != want || rec.Header().Get("Content-Type") != "application/json" || json.Unmarshal(rec.Body.Bytes(), &e) != nil || string(e.Code) != code {
+					t.Errorf("%s %s: got %d %s", method, path, rec.Code, rec.Body.String())
+				}
+			}
+		}
 	}
-	handled, code = dispatchServerArgs([]string{"--version"}, &stdout, &stderr, func(string) error { return nil })
-	if !handled || code != 0 || strings.TrimSpace(stdout.String()) == "" {
-		t.Fatalf("dispatchServerArgs(--version) while locked = (%v, %d, %q)", handled, code, stdout.String())
-	}
+}
 
-	// Tier 1 control plane and runtime.json must be live and discoverable via ProbeLive.
-	disc, exists, err := desktop.ReadRuntimeDiscovery(paths)
-	if err != nil || !exists || disc.Mode != desktop.RuntimeModeServer {
-		t.Fatalf("ReadRuntimeDiscovery() = (%+v, exists=%v, err=%v), want mode=server", disc, exists, err)
+// Exercise both transports against one running host, including the Wails
+// preference callback. The data-plane proxy can be stopped throughout.
+func TestControlClientsShareServerState(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("AKPROXY_CONFIG_DIR", root)
+	t.Setenv("AKPROXY_HOST", "0.0.0.0")
+	t.Setenv("AKPROXY_PUBLIC_URL", "https://proxy.example.test/external/v1")
+	t.Setenv("AKPROXY_PORT", "")
+	t.Setenv("AKPROXY_WEB_TOKEN", "test-password")
+	t.Setenv("WAILS_SERVER_HOST", "127.0.0.1")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	t.Setenv("NO_PROXY", "")
+	app := NewApp()
+	if err := app.acquireHostLock(); err != nil {
+		t.Fatal(err)
 	}
-	client, status, err := control.ProbeLive(context.Background(), paths)
+	defer app.host.Release()
+	opts, err := serverOptionsForApp(app)
 	if err != nil {
-		t.Fatalf("control.ProbeLive() error = %v", err)
+		t.Fatal(err)
 	}
-	defer client.CloseIdleConnections()
-	if status.Mode != desktop.RuntimeModeServer || status.PublicURL != "https://proxy.example.test/api" || !status.Capabilities.SupportsRemoteLogin {
-		t.Fatalf("unexpected server Tier 1 status: %+v", status)
-	}
-
-	// Graceful shutdown must stop control server, remove runtime.json, and release .akproxy.lock.
-	if err := app.ServiceShutdown(); err != nil {
-		t.Fatalf("ServiceShutdown() error = %v", err)
-	}
-	if _, exists, err := desktop.ReadRuntimeDiscovery(paths); err != nil || exists {
-		t.Fatalf("runtime.json still present after shutdown: exists=%v err=%v", exists, err)
-	}
-	if _, _, err := control.ProbeLive(context.Background(), paths); !errors.Is(err, control.ErrControlUnavailable) {
-		t.Fatalf("ProbeLive after shutdown = %v, want ErrControlUnavailable", err)
-	}
-	lock, err := desktop.AcquireProfileLock(paths.Root)
+	app.desktop, err = desktop.NewServerRuntime(nil)
 	if err != nil {
-		t.Fatalf("AcquireProfileLock after shutdown failed: %v", err)
+		t.Fatal(err)
 	}
-	_ = lock.Release()
+	defer app.ServiceShutdown()
+	if err := app.host.Serve(app.controller()); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(opts.Assets.Middleware(http.NotFoundHandler()))
+	defer server.Close()
+	remote, err := control.Remote(server.URL, "test-password", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	local, err := control.Local(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	call := func(c *control.Client, path string, input, result any) {
+		t.Helper()
+		if err := c.Call(t.Context(), path, input, result); err != nil {
+			t.Fatal(path, err)
+		}
+	}
+	var status control.Status
+	call(local, "status", nil, &status)
+	if status.Mode != "server" || status.Running || !strings.HasPrefix(status.Address, "http://127.0.0.1:") || status.PublicURL != "https://proxy.example.test/external" {
+		t.Fatalf("incorrect host or client URL: %+v", status)
+	}
+	call(remote, "settings/apply", control.Settings{Values: map[string]string{"app.language": "en", "service.port": "18765"}}, nil)
+	var settings map[string]string
+	call(local, "settings", nil, &settings)
+	if settings["service.port"] != "18765" || settings["app.language"] != "en" || desktop.ReadAppPrefs(root).Language != "en" {
+		t.Fatal("remote settings not reflected in local state")
+	}
+	var key desktop.ClientKey
+	call(local, "keys/add", control.Key{Label: "agent"}, &key)
+	var access control.Access
+	call(remote, "connect", control.Key{Ref: "agent", Reveal: true}, &access)
+	if access.ClientKey != key.Value || key.Value == "" || access.BaseURL != "http://127.0.0.1:18765" || access.PublicURL != status.PublicURL {
+		t.Fatal("connect did not use the host's key selection and new port")
+	}
+	var masked control.Access
+	call(remote, "connect", control.Key{Ref: key.ID}, &masked)
+	if masked.ClientKey != "" {
+		t.Fatal("key returned without reveal")
+	}
+	call(remote, "keys/rm", control.Key{Ref: key.ID}, nil)
+	var keys []desktop.ClientKey
+	call(local, "keys/list", control.Key{}, &keys)
+	if len(keys) != 1 || keys[0].Value != "" || keys[0].ID == key.ID {
+		t.Fatal("key removal not visible over local IPC")
+	}
+	for _, c := range []*control.Client{local, remote} {
+		var usage control.Usage
+		call(c, "usage", "", &usage)
+		if usage.Entries == nil || len(usage.Entries) != 0 {
+			t.Fatal("empty usage must be an array")
+		}
+		if err := c.Call(t.Context(), "models", control.Key{}, nil); err == nil || desktop.ClassifyError(err).Code != desktop.ErrCodeServiceNotRunning {
+			t.Fatal("stopped proxy returned a model catalog")
+		}
+		if err := c.Call(t.Context(), "keys/add", map[string]string{"typo": "unexpected"}, nil); err == nil {
+			t.Fatal("unknown field silently generated a key")
+		}
+	}
 }
