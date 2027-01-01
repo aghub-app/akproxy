@@ -54,6 +54,12 @@ func TestServiceDraftConcurrentKeys(t *testing.T) {
 	if err != nil || got.Port != 9000 || !slices.Equal(got.ClientKeyEntries, current.ClientKeyEntries) {
 		t.Fatal("port save lost a concurrent key or its metadata", err)
 	}
+	collision := draft
+	collision.ClientAPIKeys = []string{fixtureAPIKey}
+	collision.ClientKeyEntries = []ClientKeyEntry{{Key: fixtureAPIKey, Label: "ui"}}
+	if err := r.SaveService(collision); err == nil || ClassifyError(err).Code != ErrCodeDuplicateClientKey {
+		t.Fatal("a concurrent CLI addition must not be mistaken for a retry", err)
+	}
 	// Replace the original key from the same stale page, keeping the CLI addition.
 	draft.ClientAPIKeys = []string{"sk-new-ui-key"}
 	draft.ClientKeyEntries = []ClientKeyEntry{{Key: draft.ClientAPIKeys[0], Label: "ui"}}
@@ -63,6 +69,56 @@ func TestServiceDraftConcurrentKeys(t *testing.T) {
 	got, err = r.ServiceSettings()
 	if err != nil || len(got.ClientKeyEntries) != 2 || got.ClientKeyEntries[0].Label != "ui" || got.ClientKeyEntries[1] != current.ClientKeyEntries[1] {
 		t.Fatal("explicit UI replacement must keep the concurrent key", err)
+	}
+}
+
+func TestServiceDraftRetryAfterReloadFailure(t *testing.T) {
+	for _, label := range []string{"ui", ""} {
+		r := fixtureRuntime(t)
+		draft, err := r.ServiceSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		draft.ClientAPIKeys = []string{fixtureAPIKey}
+		draft.ClientKeyEntries = []ClientKeyEntry{{Key: fixtureAPIKey, Label: label}}
+		r.effectivePath = t.TempDir() // A directory cannot be replaced by the projection file.
+		if err := r.SaveService(draft); err == nil {
+			t.Fatal("expected reload failure")
+		}
+		got, err := r.ServiceSettings()
+		if err != nil || !slices.Equal(got.ClientAPIKeys, draft.ClientAPIKeys) {
+			t.Fatal("expected key replacement to have reached config.yaml", err)
+		}
+		r.effectivePath = ""
+		draft.Port = 9000
+		if err := r.SaveService(draft); err != nil {
+			t.Fatal(err)
+		}
+		got, err = r.ServiceSettings()
+		if err != nil || got.Port != 9000 || !slices.Equal(got.ClientAPIKeys, draft.ClientAPIKeys) ||
+			got.ClientKeyEntries[0].Label != label || got.ClientKeyEntries[0].CreatedAt == "" {
+			t.Fatal("retry must finish metadata and save the port without duplicating the key", err)
+		}
+	}
+}
+
+func TestControlSettingsListenAliases(t *testing.T) {
+	r := fixtureRuntime(t)
+	const key = "service.listen"
+	for host, want := range map[string]string{
+		"127.0.0.1": "local", "localhost": "local", "0.0.0.0": "all", "[::]": "all", "[::1]": "[::1]",
+	} {
+		set, err := r.Settings(map[string]string{key: host}, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		get, err := r.Settings(nil, "", nil)
+		if err != nil || set[key] != want || get[key] != want {
+			t.Errorf("%s: set %q, get %q, want %q, error %v", host, set[key], get[key], want, err)
+		}
+	}
+	if _, err := r.Settings(map[string]string{key: "[127.0.0.1]"}, "", nil); err == nil {
+		t.Fatal("accepted bracketed IPv4")
 	}
 }
 

@@ -98,8 +98,8 @@ func applySetting(s *ServiceSettings, p *AppPrefs, k, v string) error {
 			s.ListenMode, s.CustomHost = v, ""
 			break
 		}
-		bracketedIP := strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") && net.ParseIP(v[1:len(v)-1]) != nil
-		if strings.ContainsAny(v, "/@?#\\ \r\n\t") || (strings.ContainsAny(v, "[]:") && !bracketedIP) {
+		bracketedIPv6 := strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") && strings.Contains(v, ":") && net.ParseIP(v[1:len(v)-1]) != nil
+		if strings.ContainsAny(v, "/@?#\\ \r\n\t") || (strings.ContainsAny(v, "[]:") && !bracketedIPv6) {
 			return invalidSetting()
 		}
 		s.ListenMode, s.CustomHost = listenCustom, v
@@ -200,6 +200,7 @@ func (r *Runtime) settingsLocked(updates map[string]string, savePrefs func(AppPr
 			if err := ApplyService(cfg, svc, r.paths.Auth); err != nil {
 				return err
 			}
+			svc = ReadService(cfg)
 			r.mu.Lock()
 			rebind = r.running && old != SavedListen(cfg)
 			r.mu.Unlock()

@@ -80,7 +80,13 @@ func (in *ServiceSettings) mergeKeys(current []ClientKeyEntry) error {
 			continue
 		}
 		if !known && exists {
-			return NewAppError(ErrCodeDuplicateClientKey, "客户端密钥重复", FixOpenSettingsKeys, nil)
+			// A failed reload or metadata write can leave only the YAML key on disk.
+			// Keep rejecting collisions with keys already managed by another edit.
+			if entry.CreatedAt != "" || entry.Label != "" {
+				return NewAppError(ErrCodeDuplicateClientKey, "客户端密钥重复", FixOpenSettingsKeys, nil)
+			}
+			entry.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+			delete(live, key) // Do not append this retry as a concurrent addition.
 		}
 		entry.Key = key
 		if edit, ok := edits[key]; ok && edit.Label != before.Label {
@@ -89,7 +95,8 @@ func (in *ServiceSettings) mergeKeys(current []ClientKeyEntry) error {
 		entries = append(entries, entry)
 	}
 	for _, entry := range current {
-		if _, known := base[entry.Key]; !known {
+		_, known := base[entry.Key]
+		if _, remaining := live[entry.Key]; !known && remaining {
 			entries = append(entries, entry)
 		}
 	}
