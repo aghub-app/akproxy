@@ -82,13 +82,15 @@ func New(ctx context.Context, dir string, client *http.Client, emit func(Event))
 		emit = func(Event) {}
 	}
 	s := &Service{dir: dir, client: client, emit: emit, loaded: map[string]*instance{}, catalog: map[string]Metadata{}, details: map[string]Metadata{}}
-	b, err := os.ReadFile(filepath.Join(dir, "state.json"))
-	if os.IsNotExist(err) {
-		s.disk = state{Version: 1, Salt: make([]byte, 32), Prefer: map[string]string{}}
-		rand.Read(s.disk.Salt)
-	} else if err != nil || json.Unmarshal(b, &s.disk) != nil || s.disk.Version != 1 || len(s.disk.Salt) != 32 || s.disk.Prefer == nil {
-		return nil, Storage
+	disk, err := readState(dir)
+	if err != nil {
+		return nil, err
 	}
+	if disk == nil {
+		disk = &state{Version: 1, Salt: make([]byte, 32), Prefer: map[string]string{}}
+		rand.Read(disk.Salt)
+	}
+	s.disk = *disk
 	if b, err := os.ReadFile(filepath.Join(dir, "catalog.json")); err == nil {
 		var catalog map[string]Metadata
 		if json.Unmarshal(b, &catalog) == nil && catalog != nil {

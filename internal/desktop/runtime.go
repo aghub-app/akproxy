@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"akproxy/internal/plugins"
@@ -22,6 +23,7 @@ import (
 // Runtime owns the saved config and the embedded proxy process.
 type Runtime struct {
 	pluginOnce   sync.Once
+	pluginReady  atomic.Bool
 	plugins      *plugins.Service
 	pluginErr    error
 	pluginClient *http.Client

@@ -12,6 +12,12 @@ import (
 	"testing"
 )
 
+func TestHostManagementIPC(t *testing.T) {
+	t.Setenv("AKPROXY_HOST", "127.0.0.1")
+	t.Setenv("AKPROXY_PUBLIC_URL", "")
+	checkHostManagementIPC(t, func() (*desktop.Runtime, error) { return desktop.NewRuntime(nil) })
+}
+
 func TestPluginUIAuthorization(t *testing.T) {
 	lib := os.Getenv("AK_TEST_ENGINE")
 	if lib == "" {

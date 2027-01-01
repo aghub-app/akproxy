@@ -113,7 +113,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, Prefix)
 	method := http.MethodPost
 	switch path {
-	case "ping", "status", "settings", "settings/validate", "sources", "log":
+	case "ping", "status", "plugins", "settings", "settings/validate", "sources", "log":
 		method = http.MethodGet
 	}
 	if r.Method != method {
@@ -127,6 +127,8 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		status := http.StatusBadRequest
 		if e.Code == desktop.ErrCodeNotFound {
 			status = 404
+		} else if path == "plugins" && e.Code == desktop.ErrCodePlugin {
+			status = http.StatusServiceUnavailable
 		}
 		respond(w, status, e)
 		return
@@ -135,13 +137,13 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func decode[T any](r *http.Request, fn func(T) (any, error)) (any, error) {
-	var in T
+	var in *T
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF {
+	if dec.Decode(&in) != nil || in == nil || dec.Decode(new(any)) != io.EOF {
 		return nil, badRequest()
 	}
-	return fn(in)
+	return fn(*in)
 }
 
 func badRequest() error { return desktop.NewAppError("CLI_USAGE", "Invalid arguments", "", nil) }
@@ -186,6 +188,10 @@ func (h Handler) handle(r *http.Request, path string) (any, error) {
 		return rt.Settings(nil, "", nil)
 	case "settings/validate":
 		return true, rt.ValidateSettings()
+	case "plugins":
+		return rt.InstalledPlugins()
+	case "plugins/enable", "plugins/configure":
+		return h.pluginState(r, action)
 	case "settings/apply":
 		return decode(r, func(in Settings) (any, error) {
 			if (len(in.Values) == 0) == (in.Reset == "") {

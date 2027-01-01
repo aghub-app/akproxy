@@ -12,6 +12,14 @@
 - 短请求启动、查询、提交、取消 Server 现有登录会话，校验和保存仍在宿主。桌面沿用原生登录能力。终端仅保存自己的模型选择，负责本机工具发现和启动。输出结构直接采用领域结果，不维护第二套数据模型。
 - 配置更新先校验，按原有文件边界提交。跨文件和保存后监听失败无法保证整体回滚，报错后应重新查询状态。CLI 需要与宿主同时可用，旧版不支持协议时须更新宿主。现有数据无需迁移。
 
+## 容器外连接与宿主权限
+
+Compose 默认只在 `127.0.0.1` 发布管理端口 8080。Server 与外部 CLI 从各自的安全环境读取同一个 `AKPROXY_WEB_TOKEN`，用 `akproxy --server http://127.0.0.1:8080 status` 检查连接。也可用 `AKPROXY_SERVER` 设置地址，或通过 `--token-stdin` 提供口令。跨机使用 HTTPS 或 SSH 回环转发，不挂载共享配置到客户端。Docker 内 `docker compose exec akproxy akproxy status` 走属主 IPC。
+
+`GET /api/v1/plugins` 在本机 IPC 和带管理口令的 Server HTTP 上均可查询。直接返回安装顺序的 JSON 数组，元素仅含 `package`、`version`（字符串）与 `enabled`、`loaded`（布尔值）。无安装返回 `[]`。代理已停止仍可查询，`loaded` 表示宿主已加载插件，和代理监听状态无关。插件服务尚未初始化时只读保存的状态，`loaded` 为 `false`。状态不可读或插件服务初始化失败返回 `503 PLUGIN_ERROR`。不刷新目录、不启动引擎、不返回选项或凭据。
+
+已安装插件的状态变更只接受来自宿主本机 IPC 监听器的 POST。`/api/v1/plugins/enable` 需要 `package` 和布尔值 `enabled`，`/api/v1/plugins/configure` 需要 `package`、JSON 对象字符串 `options`（空字符串清除）和布尔值 `auto`。成功返回 `true`。参数错误返回 `CLI_USAGE`，插件服务错误返回 `PLUGIN_ERROR`。远程 HTTP 通过鉴权后仍返回 `404 NOT_FOUND`。不开放远程插件管理、安装、本地路径或凭据。插件状态由宿主已有的插件服务提交并发布快照。
+
 ## 验证
 
 验证双实例争用、真实 IPC 权限与清理、无宿主零写入、远程鉴权和登录状态、CRUD 不变量、四种工具的参数与秘密隔离、双语错误、前端绑定、竞态及跨平台构建。容器仍由 wget 请求管理端健康检查。

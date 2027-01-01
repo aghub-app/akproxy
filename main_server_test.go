@@ -18,6 +18,12 @@ import (
 	"akproxy/internal/desktop"
 )
 
+func TestHostManagementIPC(t *testing.T) {
+	t.Setenv("AKPROXY_HOST", "127.0.0.1")
+	t.Setenv("AKPROXY_PUBLIC_URL", "")
+	checkHostManagementIPC(t, func() (*desktop.Runtime, error) { return desktop.NewServerRuntime(nil) })
+}
+
 func TestServerManagementAccess(t *testing.T) {
 	t.Setenv("AKPROXY_WEB_NO_AUTH", "")
 	t.Setenv("AKPROXY_WEB_TOKEN", "")
