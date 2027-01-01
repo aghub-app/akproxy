@@ -3,11 +3,15 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+
+	"akproxy/internal/cli"
 )
 
 func TestServerManagementAccess(t *testing.T) {
@@ -50,5 +54,65 @@ func TestServerManagementAccess(t *testing.T) {
 		} else if w.Code != 401 || w.Header().Get("WWW-Authenticate") != `Basic realm="akproxy"` {
 			t.Fatal("incorrect challenge")
 		}
+	}
+}
+
+func TestServerCLIDispatch(t *testing.T) {
+	prevVer := version
+	prevCLIVer := cli.Version
+	t.Cleanup(func() {
+		version = prevVer
+		cli.Version = prevCLIVer
+	})
+	version = "2.3.4"
+	cli.Version = "dev"
+
+	var stdout, stderr bytes.Buffer
+
+	// Zero args falls through to Wails server mode.
+	handled, code := dispatchServerArgs(nil, &stdout, &stderr, func(string) error {
+		t.Fatal("device worker should not run on zero args")
+		return nil
+	})
+	if handled || code != 0 {
+		t.Fatalf("zero args = (%v, %d), want (false, 0)", handled, code)
+	}
+
+	// --device-login <provider> stays highest priority before CLI dispatch.
+	var workerProvider string
+	handled, code = dispatchServerArgs([]string{"--device-login", "codex"}, &stdout, &stderr, func(p string) error {
+		workerProvider = p
+		return nil
+	})
+	if !handled || code != 0 || workerProvider != "codex" {
+		t.Fatalf("device-login ok = (%v, %d, %q)", handled, code, workerProvider)
+	}
+	handled, code = dispatchServerArgs([]string{"--device-login", "grok"}, &stdout, &stderr, func(string) error {
+		return errors.New("worker boom")
+	})
+	if !handled || code != 1 {
+		t.Fatalf("device-login fail = (%v, %d), want (true, 1)", handled, code)
+	}
+
+	// --version dispatches to CLI, syncs version, writes bare version to stdout.
+	stdout.Reset()
+	stderr.Reset()
+	handled, code = dispatchServerArgs([]string{"--version"}, &stdout, &stderr, func(string) error {
+		t.Fatal("device worker should not run for --version")
+		return nil
+	})
+	if !handled || code != 0 || stdout.String() != "2.3.4\n" || stderr.Len() != 0 {
+		t.Fatalf("--version = (%v, %d, out=%q, err=%q)", handled, code, stdout.String(), stderr.String())
+	}
+
+	// Unknown flag dispatches to CLI and returns exit code 2 on stderr.
+	stdout.Reset()
+	stderr.Reset()
+	handled, code = dispatchServerArgs([]string{"--lang", "en", "--unknown-server-flag"}, &stdout, &stderr, func(string) error {
+		t.Fatal("device worker should not run for unknown flag")
+		return nil
+	})
+	if !handled || code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "nothing was changed") {
+		t.Fatalf("unknown flag = (%v, %d, out=%q, err=%q)", handled, code, stdout.String(), stderr.String())
 	}
 }

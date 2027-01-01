@@ -39,7 +39,7 @@ func TestRuntimeXAIOAuthUsesSupportedGrokClientVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(root, "config.yaml")
-	config := strings.Replace(defaultConfig(authDir, "sk-test"), "port: 8317", "port: "+strconv.Itoa(port), 1)
+	config := strings.Replace(defaultConfig(authDir, "sk-test"), "port: "+strconv.Itoa(DefaultPort()), "port: "+strconv.Itoa(port), 1)
 	config = strings.Replace(config, "request-retry: 3", "request-retry: 0", 1)
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)

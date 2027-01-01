@@ -44,7 +44,7 @@ const (
 // ReadService copies the 服务 page from a loaded config.
 func ReadService(cfg *config.Config) ServiceSettings {
 	if cfg == nil {
-		return ServiceSettings{ProxyMode: proxySystem, ListenMode: listenLocal, Port: defaultPort, RoutingStrategy: strategyRoundRobin}
+		return ServiceSettings{ProxyMode: proxySystem, ListenMode: listenLocal, Port: DefaultPort(), RoutingStrategy: strategyRoundRobin}
 	}
 	mode, custom := listenModeFromHost(cfg.Host)
 	proxyURL := strings.TrimSpace(cfg.ProxyURL)
@@ -58,7 +58,7 @@ func ReadService(cfg *config.Config) ServiceSettings {
 	}
 	port := cfg.Port
 	if port == 0 {
-		port = defaultPort
+		port = DefaultPort()
 	}
 	return ServiceSettings{
 		ListenMode:      mode,
@@ -155,7 +155,7 @@ func atLeastOneClientKey(keys []string) error {
 // SavedListen reads the listen tuple that a start would bind.
 // AKPROXY_PORT takes precedence over the port stored in config.yaml.
 func SavedListen(cfg *config.Config) Listen {
-	listen := Listen{Port: defaultPort}
+	listen := Listen{Port: DefaultPort()}
 	if cfg != nil {
 		listen = Listen{
 			Host:       cfg.Host,

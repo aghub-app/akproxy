@@ -1,47 +1,190 @@
 # 命令行
 
-## 问题
+状态：Final v3 已收敛定稿。本 PRD 定义完整的命令行产品需求与兼容契约，并按阶段分批交付。**当前 PR（`feat/cli-p0a`）交付 P0a**，其余阶段（P0b / P1 / P2 / P3）均为规划阶段。各章节与验收项均显式标注阶段归属，确保文档与当前实现一致。
 
-编程工具要指向本机代理。桌面窗口能复制地址和密钥，但用户还要自己打开终端、自己导出变量。本机上应该有一条 `akproxy` 命令，选出模型后直接把 Claude Code 或 Codex 指到这个代理。
+## 分阶段交付总览
 
-## 用户
+| 阶段 | 状态 | 交付范围 |
+| :--- | :--- | :--- |
+| **P0a** | **已交付（当前 PR）** | 流分离与退出码、`desktop.AppName()`/`DefaultPort()` 开发隔离、裸 `--version`/`-v` 与长参数 `--verbose`、启动器根参数预拆分与子进程环境清理、`--client-key`、终端转义净化、双语结构化错误与诚实 `outcome`、纯只读 `source_store` 与 `usage` 偏好/直播打码、`model [get\|set\|clear]`、Windows 可回滚原子 CLI 安装、Server 二进制 CLI 分发 |
+| **P0b** | 规划中 | 统一 `Backend` 与解耦 CLI `--json` DTO、`models`、`agent [list\|inspect]` / `agents`、`status`、`doctor`（无宿主依赖 / `--offline`）、`connect`、安全 `env`、`healthcheck`、`setting validate`、`version`、`completion` |
+| **P1** | 规划中 | 宿主生命周期独占锁 `.akproxy.lock` 与 `profile.json` 所有权迁移、`init [--migrate-lock]`、最小不可变 `runtime.json` 与本机 Tier 1 控制面、`serve`、`start`/`stop`/`restart`/`port-fix`、`log`、`login` 与 `account`/`source`/`key`/`setting` 核心 CRUD |
+| **P2** | 规划中（依赖 PR `#54`/`#55`） | 仅本机 Tier 1 IPC 的 `plugin`/`plugins` 生命周期与审批门禁、统一插件账号与额度（本机实时 / 远程仅缓存）、加固远程 Tier 3 `/api/v1/*`（无口令 `403`、默认 HTTPS、远程插件二次解析拦截）与远程登录对齐 |
+| **P3** | 规划中（依赖 PR `#45` 重构） | 仅本机两步式 `import [scan\|apply]`，以及按需延后项（`log -f`、`plugin move\|prefer\|update --all`、桌面纯 UI 偏好、`app open\|quit`、`usage wait`） |
 
-使用这台电脑的一个人。命令和窗口共用应用自己的数据目录。
+## 问题与用户
 
-## 用户故事
+- **本机桌面用户**：希望在终端通过一条命令直接把 Claude Code、Codex、OpenCode、Pi 指向本机代理并注入全量模型，无需手动导出变量或改写工具原配置；同时能快速查看额度、管理默认模型与排查状态。
+- **无桌面与容器部署者**：希望在 Docker 或无界面主机上直接通过同一可执行文件执行健康检查、状态诊断、登录与代理运维，并可在可信 HTTPS 边界下通过 `--server` 管理远程实例。
+- **自动化脚本与 Agent 调用方**：要求严格的输出流分离、稳定可预测的退出码、结构化 `--json` 输出、不泄露明文凭据以及带诚实副作用声明的错误信封。
 
-- 我打开应用后，终端里就有 `akproxy`，不用自己拷贝二进制，也不用管理员权限，也不用在设置里手动开关。
-- 我直接运行 `akproxy claude`、`akproxy codex`、`akproxy opencode` 或 `akproxy pi`，无需先选模型；启动时自动从本机代理拉取全部可用模型注入对应工具原生的模型列表，我在工具内随时切换模型。我在命令后面写的参数原样传给对应的 CLI。
-- 我仍可按需运行 `akproxy model`，在终端查看可用模型 ID 或选一个作为默认启动模型。
-- 本机没有 akproxy 应用或代理没有可用模型时，命令报错，不自己把代理拉起来。
+所有本机命令与桌面或无头宿主共用同一套单人应用数据目录（`config.yaml`、`sources.json`、`auths/`、`app.json`、`client_keys.json`、`cli.json`）。
 
-## 当前交付
+## 产品原则与非目标
 
-这一步只接通命令解析、启动环境的组装、以及命令的安装。
+- **非破坏性透传启动**：`claude`、`codex`、`opencode`、`pi` 仅通过本次进程的临时参数或环境变量注入代理地址与模型列表，绝不改动 `~/.claude`、`~/.codex`、`~/.pi` 或 OpenCode 原有配置；本机缺少对应程序时只报错，不自动安装。
+- **不隐式拉起代理或后台守护进程**：代理不可达或无运行中宿主时直接报错并给出明确操作提示，绝不偷偷拉起桌面窗口或派生隐藏后台进程。
+- **透明用户密钥，弃用隐藏 CLI 密钥**：正式放弃早期「创建界面不可见的隐藏客户端密钥」构想。模型读取与启动器统一使用用户管理的客户端密钥（默认第一把，支持 `--client-key` / `AKPROXY_CLIENT_KEY` 选择）；后续破坏性密钥操作强制采用稳定 `sha256` 前缀或唯一标签，并推荐 `key add` → 切换 → `key rm` 两步零停机轮换。
+- **严格克制的命令边界（非目标）**：
+  - 不提供多用户、多租户、计费账本、预算上限、云端同步、MCP 库或会话检索。
+  - 不为 Grok、Gemini、Kimi、Devin、Meta 等订阅提供顶层品牌子命令（订阅管理统一归入 `usage` 及后续 `login` / `account`）。
+  - 安装 CLI 不弹出管理员权限提示，设置页不提供命令行开关或独立「命令行」标签。
+  - 不在远程 `--server` 暴露插件变更，不在远程 `usage` 隐式执行插件 JS，不提供 `AKPROXY_API_NO_AUTH=1` 或 `--force-offline` 绕过开关，不自动下载外部运行时。
 
-- 安装包带有当前平台的 `akproxy` 命令行程序，和桌面程序分开。
-- 命令行是内置基础能力，设置页不再提供开关或独立「命令行」标签。应用每次启动自动自检：版本一致就保留已安装的命令，对不上就删掉再装；开发版本每次只覆盖自己的命令。macOS 本地开发包使用 `akproxy-dev`，首页显示和复制的命令也使用该名称。
-- 安装失败时 toast 报错。
-- `akproxy claude`、`akproxy codex`、`akproxy opencode`、`akproxy pi` 启动时实时从本机代理拉取 `/v1/models`，把全部可用模型注入各工具原生的模型列表（不修改用户原有的 Claude、Codex、OpenCode 或 Pi 配置文件），并使用第一把客户端密钥启动对应程序；后面的参数原样传过去。本机没有那个程序时失败，不自动安装。
-- 不再要求先运行 `akproxy model`。初始默认模型依次优先采用：用户传入的 `--model`/`-m`、`cli.json` 中已保存且仍在列表中的模型、按工具偏好自动选出的首项（Claude 优先 `claude-*`，Codex 优先 `codex`/`gpt-*`，其余取列表首项）。代理不可达或模型列表为空时报错。
-- `akproxy model` 保留为可选命令：从本机代理读取模型列表，用 gum filter 的实时模糊搜索界面查看或选定默认模型并写入 `cli.json`。取消不改已有选择。服务没在听时失败，不启动代理。
-- `akproxy usage [服务] [--json]`：直接读取应用目录中已保存的订阅凭据（不要求本机代理处于运行状态），并发查询全部十家订阅账号的实时套餐、进度条百分比、重置时间与额外积分（遵循 `app.json` 中的百分比与重置时间显示偏好）；支持按服务名筛选（如 `akproxy usage copilot`）与 `--json` 机器可读输出，不暴露明文 API Key 或令牌。
+## 全局交互契约与安全边界
 
-## 之后再做
+### 1. 实例名与开发隔离 `[P0a]`
 
-- 创建并保管界面上看不到的客户端密钥。模型列表和启动出去的 CLI 都改用这把密钥。
+- 命令行与桌面构建共享构建期应用实例名（正式版 `akproxy`，开发隔离构建 `akproxy-dev`）及默认端口（`8317` / `18317`）。
+- 命令用法与帮助示例、错误提示文案、用户配置根目录、容器默认数据根（`/data/<实例名>`）、自动安装命令名（`~/.local/bin/<实例名>`）及后续补全脚本名称均由此动态派生。
 
-## 非目标
+### 2. 输出流分离、终端安全与 `--json` `[P0a]`
 
-- 命令自己启动代理。
-- 为 Grok、Gemini、Kimi、Devin、Meta 提供子命令。
-- 每个 CLI 各记一个模型。
-- 安装时弹出管理员密码。
+- `stdout` 仅输出命令结果数据（普通文本、单值或合法 UTF-8 JSON）；`stderr` 仅输出错误信息、交互提问与人类模式告警。
+- `--json` 模式下禁止交互提问与散文告警，输出 2 空格缩进且不转义 HTML 字符的 JSON。
+- `usage [服务] --json` 严格保持既有顶层 JSON 数组（`[]SubscriptionUsageEntry`）向后兼容；其他命令的 `--json` 成功输出使用独立于前端 Wails 绑定的 CLI 数据结构（`[P0a]` 覆盖 `model` 子命令，`[P0b+]` 覆盖全部新命令）。
+- 所有来自外部账号、厂商套餐、上游诊断、插件描述或日志的不可信文本在写入终端前剥离 C0/C1 控制字符及 ANSI/CSI/OSC 等转义序列，防止剪贴板注入（OSC 52）与终端伪造。
+
+### 3. 版本、详细日志与快路径 `[P0a]`
+
+- 根命令 `--version` 与 `-v` 严格输出裸 `<Version>\n`（桌面端启动时逐字比对 stdout 决定是否重装）。
+- `--verbose` 仅保留长参数，不占用 `-v`；在人类错误输出下展开脱敏后的底层诊断细节。
+- 子命令不得注册 `--version`（后续插件版本参数使用 `--plugin-version`）。
+- `-h`/`--help`、`-v`/`--version`（及 `[P0b]` 的 `version`、`completion` 与显式目标 `healthcheck`）在解析用户配置目录前即时响应，不依赖 `HOME`/`XDG_CONFIG_HOME` 且零磁盘写入。
+
+### 4. 结构化错误、双语本地化与诚实 `outcome` `[P0a]`
+
+- 命令行错误使用结构化错误码（复用应用错误模型并定义 CLI 专属 `CLI_*` 错误码）。
+- 语言按 `--lang` > `AKPROXY_LANG` > `app.json` > 系统语言 > `zh-CN` 解析；人类与 `--json` 错误的 `message` 与 `hint` 严格依据 `(code, params, fix, lang)` 渲染，英文模式下绝不透出未翻译的中文回退文本。命令名、参数名、错误码与 JSON 键保持英文/ASCII；服务名、厂商原始套餐名与外部诊断不随语言改写。
+- `--json` 失败时 `stdout` 为空，`stderr` 输出单条 JSON 错误信封：`{"error":{"code","message","detail?","params?","fix?","hint?","outcome"}}`。
+- **`outcome` 诚实反映副作用状态**，仅允许五个取值：
+  - `unchanged`：证实未修改任何磁盘文件或运行态（人类模式附加 `未做任何更改` / `: nothing was changed`）。
+  - `persisted`：配置已落盘，但运行中宿主重启或热重载失败/尚未生效。
+  - `applied`：运行态已生效但伴随次级非致命错误。
+  - `partial`：多步写入部分成功，提示检查当前状态后修复。
+  - `unknown`：发起变更请求后超时或断连，提示先确认状态再重试。
+
+### 5. 退出码 `[P0a]`
+
+| 退出码 | 语义 |
+| :--- | :--- |
+| `0` | 执行成功或目标健康 |
+| `1` | 运行时、领域或网络错误（以及 `[P0b]` `doctor` 发现异常） |
+| `2` | 用法错误、未知/冲突参数、缺少 `--yes` 或审批绑定、非交互受限、远程不支持、未初始化自定义目录（以及 `[P0b]` `doctor` 无法检测） |
+| `130` | 用户中断（`SIGINT` / `Ctrl+C`） |
+| 子进程退出码 | Coding Agent 透传启动器原样透传子进程退出码 |
+
+### 6. 全局参数与环境变量
+
+| 全局参数 | 环境变量 | 阶段 | 语义 |
+| :--- | :--- | :--- | :--- |
+| `--json` | — | `[P0a]` | 结构化 JSON 输出（启动器动词前传入时被拒绝，退出码 `2`） |
+| `--lang <zh-CN\|en\|system>` | `AKPROXY_LANG` | `[P0a]` | 覆盖输出语言 |
+| `--no-color` | `NO_COLOR` | `[P0a]` | 禁用终端着色（非 TTY 或 `TERM=dumb` 自动禁用） |
+| `--config-dir <path>` | `AKPROXY_CONFIG_DIR` | `[P0a]` | 覆盖配置根目录（按需延迟解析） |
+| `--port <1-65535>` | `AKPROXY_PORT` | `[P0a]` | 覆盖本进程目标代理端口（或 `[P1]` `serve` 监听端口），不改写配置文件 |
+| `--client-key <ref>` | `AKPROXY_CLIENT_KEY` | `[P0a]` | 选择客户端密钥（1 起始序号、`sha256` 前缀或唯一标签，默认 `1`） |
+| `--verbose` | — | `[P0a]` | 人类错误输出展示脱敏诊断细节（仅长参数） |
+| `-h`, `--help` | — | `[P0a]` | 快路径帮助（零磁盘/网络副作用） |
+| `-v`, `--version` | — | `[P0a]` | 输出裸 `<Version>\n` |
+| `--server <url>` | `AKPROXY_SERVER` | `[P2]` | 指定远程 Server 管理端地址（非回环默认要求 HTTPS） |
+| `--allow-insecure-http` | — | `[P2]` | 显式允许非回环 `--server` 使用明文 HTTP |
+| `--token-env <VAR>` / `--token-stdin` | `AKPROXY_WEB_TOKEN` | `[P2]` | 远程管理端 Basic 口令来源（不提供明文 `--token` 命令行参数） |
+| `--proxy-url <url>` | `AKPROXY_PROXY_URL` | `[P2]` | 反代场景下覆盖启动器连接的外部代理根地址 |
+| `-y`, `--yes` | — | `[P1]` | 非交互环境确认破坏性操作（`[P2]` 插件授权还须绑定审阅产物） |
+
+### 7. 敏感输入、只读边界与初始化规则
+
+- **纯只读零写入 `[P0a]`**：所有只读路径绝不创建缺失配置目录，绝不隐式把遗留 v1 `sources.json` 写回磁盘（仅内存解码为 v2 视图）；未知参数或参数校验失败一律零磁盘写入。
+- **区分无宿主依赖与纯网络离线 `[P0a/P0b]`**：`usage`、`doctor` 默认不依赖运行中宿主但会联网查询；`model get`（不带 `--effective`）、`model clear` 及 `[P0b]` 的 `doctor --offline`、`version`、`completion`、`setting validate` 等严格不访问网络。
+- **凭据输入与脱敏 `[P0a/P0b/P1]`**：启动器启动子进程前清理环境中的 `AKPROXY_WEB_TOKEN` 等管理与控制面凭据（`[P0a]`）；`usage` 遵循 `app.json` 的 `livestream` 直播打码偏好并支持 `--unredacted`（`[P0a]`）；`env` 未传 `--reveal` 时只输出 `*_BASE_URL` 并在 `stderr` 提示，绝不输出伪造遮罩占位密钥（`[P0b]`）；一切导入密钥/口令的写命令提供 `--*-stdin`、`--*-env` 或隐藏 TTY 输入，不强制明文放进命令行参数（`[P1+]`）。
+- **Day-1 初始化与防误建 `[P1]`**：以有效配置状态而非空目录存在与否判定初始化（适配 Docker 空挂载卷）；默认配置目录在参数校验通过后允许自动初始化；自定义 `--config-dir` 未初始化时以 `CONFIG_NOT_INITIALIZED`（退出码 `2`）快速失败，需显式运行 `init` 或 `serve --init`；已存在但损坏的配置拒绝静默覆盖。
+
+## 已交付能力（P0a）
+
+### 1. 桌面自动安装与 Windows 可回滚原子替换
+
+- 桌面安装包随附独立控制台命令行二进制（`akproxy-cli` / `akproxy-cli.exe`），启动时自动自检并安装至 `~/.local/bin/<实例名>`（不请求管理员权限，设置页无开关，兼容保留旧版 `app.json` 中的 `cliEnabled` 字段）。
+- 正式版比对已安装命令的 `--version` 输出，一致则保留并补齐 PATH，不一致或缺失则替换；开发版（`dev`）每次启动都覆盖安装。安装失败不阻断启动，通过 toast 报错。
+- 维持 `~/.local/bin/.<实例名>-cli` 纯文本安装标记格式，保证跨版本卸载兼容且不删除用户自有同名文件。
+- Windows 替换通过安装目录锁文件串行化，先写入并刷盘唯一暂存文件，再将可能正被运行中子进程占用的目标可执行文件重命名为 `.old` 后提升新文件；提升失败立即将 `.old` 回滚还原，残留 `.old` 在后续启动时自动清理。
+
+### 2. Server 二进制 CLI 分发
+
+- Server 模式二进制优先保留内部 `--device-login` 工作进程分支；无参数启动时运行 Wails Server 模式；传入其余参数时直接进入命令行入口执行并返回对应退出码，使容器内 `docker exec akproxy akproxy ...` 开箱可用，无需额外打包第二份命令行二进制。
+
+### 3. 非破坏性 Coding Agent 透传启动器
+
+- `claude`、`codex`、`opencode`、`pi` 启动前实时请求代理 `/v1/models`，将全量可用模型非破坏性注入各自原生模型列表：
+  - **Claude**：临时 `--settings` 写入 `modelPicker`（`replaceBuiltInOptions: true`）与本机代理 `env`，清除冲突的 `ANTHROPIC_API_KEY`。
+  - **Codex**：临时 `-c model_catalog_json=...` 叠加全量目录与 provider 配置，密钥经环境变量传递而不进入参数，不复制也不改动 `~/.codex`。
+  - **OpenCode**：通过进程环境变量 `OPENCODE_CONFIG_CONTENT` 注入全量 `models`，不写临时文件。
+  - **Pi**：通过临时 `PI_CODING_AGENT_DIR` 写入全量 `models.json` 并继承用户扩展、会话与非模型偏好（优先软链，Windows 免开发者模式时目录建 NTFS Junction、单文件优先硬链，极端不可链接时经 `--session-dir` 直指原会话目录并防环复制其余内容），退出自动清理。
+- **根参数预拆分**：仅在启动器动词**之前**解析全局根参数（如 `--config-dir`、`--port`、`--client-key`、`--lang`、`--verbose`），遇到 `--` 终止解析且不把参数值（如 `--config-dir claude`）误判为启动器；动词之后全部参数原样透传给子进程（`<实例名> claude --help` 透传给 `claude`，`<实例名> -h claude` 与 `<实例名> help claude` 展示自身帮助）；在动词前传入 `--json` 等不兼容全局参数时直接报错（退出码 `2`，`outcome: "unchanged"`）。
+- **模型选择与密钥**：不再要求先运行 `model`。默认模型优先级为：命令行显式 `--model`/`-m` > `cli.json` 中仍可用的已保存模型 > 按工具智能选首项（Claude 优先 `claude-*`，Codex 优先 `codex`/`gpt-*`，其余取首项）。客户端密钥默认第一把，可通过 `--client-key` / `AKPROXY_CLIENT_KEY` 切换。启动子进程前清理管理口令与控制面敏感环境变量。代理不可达、模型为空或找不到目标程序时报错，不自动启动代理或安装程序。
+
+### 4. 默认模型管理（`model`）
+
+- `akproxy model`（无参数）：在交互终端下读取 `/v1/models`，通过 `gum filter` 实时模糊搜索并写入 `cli.json`（取消不改动原值）；在非交互终端返回 `CLI_NON_INTERACTIVE`（退出码 `2`）；传入未识别位置参数（如 `akproxy model extra`）返回 `CLI_USAGE_ERROR`（退出码 `2`）。
+- `akproxy model get [--effective] [--agent <name>] [--json]`：默认纯离线读取 `cli.json` 中已保存的默认模型；加 `--effective` 结合实时 `/v1/models` 输出对应代理工具（默认按工具规则或指定 `--agent`）实际生效的启动模型与来源。
+- `akproxy model set <id> [--force] [--json]`：非交互写入默认模型；默认校验 `<id>` 存在于实时 `/v1/models`，传入 `--force` 可离线强制写入。
+- `akproxy model clear [--json]`：纯离线清除 `cli.json` 中保存的默认模型。
+
+### 5. 订阅实时额度查询（`usage`）
+
+- `akproxy usage [服务] [--json] [--unredacted]`：直接读取应用目录中的已保存订阅凭据（不要求代理运行，纯只读解码 `sources.json` 绝不写盘），并发查询全部十家订阅账号的实时套餐、窗口百分比、重置时间与额外积分；支持忽略大小写与首尾空白的服务筛选。
+- `--json` 原样输出顶层 `[]SubscriptionUsageEntry` 数组，不暴露明文 API Key 或令牌。
+- 人类可读输出遵循 `app.json` 中的百分比模式（剩余/已用）、重置时间模式（倒计时/具体时间）以及 `livestream` 直播打码偏好（传 `--unredacted` 可临时展示完整标识）；显式执行 `usage` 不受桌面后台轮询开关关闭影响；输出文本经终端控制字符净化。
+
+## 规划阶段能力（P0b – P3）
+
+> 以下章节记录 Final v3 已确认但**尚未在当前 P0a PR 中交付**的后续阶段需求，待对应阶段实现时同步提升稳定契约至 `docs/spec.md`。
+
+### P0b：只读发现、连接与诊断 `[规划中]`
+
+- `models [--filter <glob>] [--json]`：列出代理当前实时 `/v1/models`。
+- `agent [list|inspect <agent>]`（复数快捷 `agents`）：列出本机已安装的 Coding Agent；`inspect` 零泄漏预览启动解析链（生效模型及来源、代理地址及来源、客户端密钥引用、可执行文件路径、临时虚拟配置摘要，默认脱敏密钥，仅 `--reveal` 显式展示）。
+- `status [--json]`：展示后端连接模式、能力集（`capabilities`）、初始化状态、已绑定/已保存/对外公开地址及凭据计数。
+- `doctor [--json] [--unredacted] [--offline]`：零修改健康检查，默认脱敏账号/密钥/路径用户名/公网 IP；`--offline` 严格不联网。
+- `healthcheck [--wait] [--timeout <dur>] [--admin] [--url <u|host:port>]`：面向容器的零依赖存活探针（默认 `/healthz`，`--admin` 测 `/health`）；提供显式目标时跳过 `UserConfigDir`。
+- `connect [--client-key <ref>] [--reveal] [--curl] [--json]` 与 `env [--client-key <ref>] [--reveal] [--shell <sh|fish|pwsh|dotenv>] [--format <openai|anthropic|all>]`：输出 Base URL、OpenAPI `/docs` 入口与环境变量导出；`env` 未传 `--reveal` 时仅输出 `*_BASE_URL` 并在 `stderr` 提示，绝不导出遮罩占位密钥。
+- `setting validate`（纯只读校验配置文件完整性）、`version [--json]`（完整构建/提交/模式/平台/引擎元数据）、`completion <bash|zsh|fish|pwsh>`（按当前实例名生成补全脚本）。
+
+### P1：单写控制面、生命周期与核心 CRUD `[规划中]`
+
+- **单写并发与迁移**：所有宿主（桌面、Server、无头 `serve`）在初始化前持有 `.akproxy.lock` 独占锁直至退出，写入仅含不可变元数据的 `runtime.json` 并启动本机回环控制面（Tier 1）；无锁遗留配置在离线写入前须经 P1+ 宿主启动或 `init --migrate-lock` 完成一次性所有权协议迁移。
+- **生命周期**：`init [--host <ip>] [--migrate-lock]`、`serve [--init] [--host] [--port] [--public-url] [--drain <dur>]`（无头前台代理 + Tier 1 控制面，收到 `SIGTERM` 立即切 `/healthz` 为 `503` 并按 `--drain`/`AKPROXY_DRAIN` 排空）、`start [--wait --timeout]`、`stop [--yes]`、`restart [--wait --timeout]`、`port-fix`、`log [--path] [-n <lines>]`（复数 `logs`）。
+- **账号与登录**：`login <service>`、`account [list|show|login|reauth|refresh|rm]`（复数 `accounts [service]`），覆盖十家内置订阅的浏览器 OAuth、设备码、无浏览器回调粘贴、Key 绑定与同账号同站点重授权；`account show` 严格纯离线不触发探测或额度查询。
+- **API 来源**：`source [list|show|templates|add|refresh|rm]`（复数 `sources`），管理 `sources.json` 中的模板/手动 API 来源并保留 `config.yaml` 注释；`source show` 严格纯离线展示快照。
+- **客户端密钥**：`key [list|add|label|rotate|rm]`（复数 `keys`）；破坏性变更（`label`/`rotate`/`rm`）强制使用稳定 `sha256` 前缀或唯一标签；保留至少一把客户端密钥不变量。
+- **核心设置**：`setting [list|get|set|reset|validate]`（别名 `settings` / `config`），支持单键与多键 `set k1=v1 k2=v2`（联合校验、每文件至多一写、至多一次监听重启），覆盖 9 项核心点分键：`service.listen`、`service.port`、`service.proxy-url`、`service.routing-strategy`、`service.debug`、`app.language`、`app.livestream`、`app.usage-percent-mode`、`app.usage-reset-mode`。
+
+### P2：插件生命周期与加固远程控制面 `[规划中，依赖 PR #54/#55]`
+
+- **插件命令**：`plugin [list|search|info|review|install|enable|disable|config|update <name>|remove|forget]`（复数 `plugins`）。所有涉及插件 VM 的写操作仅通过本机 Tier 1 IPC 执行；`review` 自动刷新冷目录并输出审批产物；非交互 `install --yes` 必须提供 `--approval-file` 或 `--plugin-version`+`--integrity`+(`--host`|`--no-hosts`)；`config --host` 与 `update <name>` 扩大主机白名单时执行同一审批门禁；P2 CLI 拒绝 `RequiresLocalService == true` 插件；`remove` 保留已登录凭据，`forget` 永久删除。
+- **统一插件服务与额度**：插件账号统一纳入 `account`（`plugin:<pkg>/<provider-id>` 与逐操作 `capabilities`）、`login`（`--plugin`、`--input`、`--input-env`、`--code`）与 `usage`（本机实时查询，远程仅返回带新鲜度元数据的缓存快照）。
+- **加固远程控制面（Tier 3）**：Server 模式 `/api/v1/*` 在 `AKPROXY_WEB_TOKEN` 为空时一律返回 `403 REMOTE_API_DISABLED` JSON；非回环 `--server` 默认强制 HTTPS（`--allow-insecure-http` 显式放行）；服务端拦截 `/api/v1/plugins/*` 并在解析实体后拒绝所有间接插件变更（`403 CLI_REMOTE_UNSUPPORTED`）；容器内可通过 `docker exec` 经本机 Tier 1 回环管理 `--target plugins` 镜像插件；支持远程回调/设备码登录与 `AKPROXY_PUBLIC_URL` 接入地址对齐。
+
+### P3：本机导入与按需延后项 `[规划中，依赖 PR #45 重构]`
+
+- 仅本机两步式 `import [scan|apply]`（凭据仅在内存中暂存，扫描结果仅输出脱敏标识，绝不覆盖已有身份，远程 `--server` 拒绝）。
+- 按需延后：`log -f`、`plugin move|prefer|update --all`、桌面纯 UI 偏好（`theme`/`sound`/`pacing`/`update.*`）、`app open|quit`、`usage wait`。
 
 ## 验收
 
-1. 应用每次启动自动自检并安装/同步对应版本的命令到用户 PATH（版本一致保留，对不上或开发版覆盖安装），设置页无命令行开关。旧版 `app.json` 中的 `cliEnabled` 为 false 时也执行自检，保存其他偏好不改变该旧值。
-2. 安装失败时出现错误 toast。
-3. `akproxy model` 在服务可用时用 gum filter 列出并支持模糊搜索模型。确认后 `cli.json` 只有所选 `model.id`，并在终端打出这个 id。取消、连接失败或没有模型时不改已有选择。
-4. `akproxy claude`、`codex`、`opencode`、`pi` 无需 `cli.json` 即可启动：实时拉取模型列表并注入各工具原生模型选择器，未保存默认模型时按工具智能选首项，已保存且仍在列表时优先用 `cli.json`，额外参数原样放在后面。代理不可达、模型为空或找不到程序时失败。
-5. Claude 通过临时 `--settings` 注入 `modelPicker` 全量模型（`replaceBuiltInOptions: true`）与本机代理环境；Codex 通过临时 `-c model_catalog_json=...` 叠加全量目录和 `-c` provider（密钥不进参数，不复制也不改动 `~/.codex`）；OpenCode 通过 `OPENCODE_CONFIG_CONTENT` 注入全量 `models`；Pi 通过临时 `PI_CODING_AGENT_DIR` 写入全量 `models.json` 并继承 `~/.pi/agent` 已有扩展/会话/非模型设置（优先软链，Windows 免开发者模式时目录建 NTFS Junction、文件优先硬链，极端无法链接时用 `--session-dir` 保住会话、其余内容防环复制），退出自动清理且不改动用户原文件。
+### P0a 验收（当前 PR 门禁）
+
+1. **自动安装与 Windows 原子升级**：应用每次启动自动自检并同步 `<实例名>` 至用户 PATH（正式版版本一致保留，不一致或开发版覆盖），设置页无开关，保存其他偏好不改变旧版 `app.json` 的 `cliEnabled` 原值，安装失败弹出错误 toast。保留 `~/.local/bin/.<实例名>-cli` 纯文本标记兼容卸载。Windows 在运行中 `akproxy.exe` 占用目标文件时仍可完成替换，且提升失败时自动从 `.old` 回滚恢复原命令。
+2. **裸版本输出与快路径**：`<实例名> --version` 与 `-v` 严格输出裸 `<Version>\n`；`-h`/`--help`、`-v`/`--version` 在缺少 `HOME`/`XDG_CONFIG_HOME` 时仍成功返回且零磁盘写入；`--verbose` 不占用 `-v`。
+3. **流分离、退出码与双语错误信封**：标志解析错误、提示与报错仅写 `stderr`，绝不污染 `stdout`；全命令树传入未知参数均返回退出码 `2`、输出本地化未改动提示且零磁盘写入；`--json` 失败时 `stdout` 为空、`stderr` 为合法 JSON 错误信封且携带诚实 `outcome`；`--lang en` 下渲染的 `message`/`hint` 不含未翻译中文字符；输出中外部不可信文本的 ANSI/OSC 等控制序列被剥离。
+4. **启动器预拆分与环境清理**：`claude`、`codex`、`opencode`、`pi` 无需 `cli.json` 即可实时拉取模型并按既有方式非破坏性注入原生模型列表；动词前支持合法根参数（含 `--config-dir`、`--port`、`--client-key`、`--lang`、`--verbose`），拒绝 `--json claude`（退出码 `2`、`outcome: "unchanged"`），`--config-dir claude ...` 不误判为启动器；`claude --help` 透传给子进程，`-h claude` 与 `help claude` 显示 akproxy 帮助；启动子进程前清除 `AKPROXY_WEB_TOKEN` 等管理令牌。
+5. **`model` 交互与脚本化管理**：无参数 `model` 在 TTY 下使用 `gum filter` 模糊搜索并更新 `cli.json`（取消不改），非 TTY 返回 `CLI_NON_INTERACTIVE`（退出码 `2`），多余未知位置参数返回 `CLI_USAGE_ERROR`（退出码 `2`）；`model get` 离线读取已保存模型，`model get --effective` 实时解析生效模型；`model set <id>` 校验实时列表（`--force` 允许离线写入）；`model clear` 离线清除；均支持 `--json`。
+6. **`usage` 纯只读与偏好对齐**：对含遗留 v1 `sources.json` 的只读目录运行 `usage [服务] [--json] [--unredacted]` 产生零磁盘写入；`--json` 保持顶层 `[]SubscriptionUsageEntry` 数组向后兼容；人类输出遵循 `app.json` 的百分比、重置时间与 `livestream` 直播打码偏好（`--unredacted` 可覆盖），且不受桌面后台轮询关闭影响。
+7. **实例隔离与 Server 二进制分发**：以 `akproxy-dev` 实例名构建时，帮助文本、命令名、安装路径与默认端口（`18317`）全部同步隔离；Server 二进制保持 `--device-login` 优先分发，无参数运行 Server 模式，带其他 CLI 参数直接执行并返回对应退出码。
+
+### P0b – P3 验收（规划阶段门禁）
+
+- **`[P0b]` 只读发现与安全导出**：`status`/`doctor`/`models`/`agent inspect`/`connect`/`env`/`healthcheck`/`setting validate`/`version`/`completion` 均满足零写入与未知参数门禁；`env` 未传 `--reveal` 不输出任何占位密钥；`doctor --offline` 零网络请求。
+- **`[P1]` 单写锁、迁移与核心 CRUD**：并发宿主与离线 CLI 写操作通过 `-race` 锁测试且无 TOCTOU；遗留无锁配置拒绝直接离线写入直至经 P1+ 宿主或 `init --migrate-lock` 迁移；空 Docker 挂载卷经 `init` 或 `serve --init` 显式初始化；多键 `setting set` 单次校验并至多触发一次重启；`key rm/rotate/label` 拒绝易变序号并守住至少一把密钥不变量。
+- **`[P2]` 插件审批与远程边界**：`plugin review` 冷目录自动刷新；非交互 `plugin install --yes` 未绑定审阅产物或扩展权限未重新确认均被拒绝；P2 拒绝 `RequiresLocalService` 插件；Server 无 `AKPROXY_WEB_TOKEN` 时 `/api/v1/*` 返回 `403 REMOTE_API_DISABLED` JSON；非回环 `--server` 默认拒绝明文 HTTP；远程拒绝直接及间接插件变更且远程 `usage` 仅返回插件缓存快照；`--target plugins` 容器内 `docker exec` 走本机 Tier 1 回环成功。
+- **`[P3]` 本机导入**：`import scan` 仅输出脱敏标识，跳过 Gemini CLI，不覆盖已有凭据，远程 `--server` 拒绝。

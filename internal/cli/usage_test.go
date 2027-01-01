@@ -13,6 +13,7 @@ import (
 )
 
 func TestUsageCommandRendersPrettyAndJSON(t *testing.T) {
+	t.Setenv("AKPROXY_LANG", "zh-CN")
 	dir := t.TempDir()
 	paths := desktop.Paths{Root: dir, Config: filepath.Join(dir, "config.yaml"), Auth: filepath.Join(dir, "auths")}
 	if err := desktop.Ensure(paths); err != nil {
@@ -61,9 +62,12 @@ func TestUsageCommandRendersPrettyAndJSON(t *testing.T) {
 		}, nil
 	}
 
-	var out bytes.Buffer
-	if err := Execute(&out, paths, []string{"usage"}); err != nil {
-		t.Fatalf("usage failed: %v", err)
+	var out, errOut bytes.Buffer
+	if err := Execute(&out, &errOut, []string{"usage"}, WithPaths(paths)); err != nil {
+		t.Fatalf("usage failed: %v (stderr=%q)", err, errOut.String())
+	}
+	if errOut.Len() != 0 {
+		t.Fatalf("usage wrote unexpected stderr: %q", errOut.String())
 	}
 	text := out.String()
 	for _, want := range []string{
@@ -83,8 +87,12 @@ func TestUsageCommandRendersPrettyAndJSON(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := Execute(&out, paths, []string{"usage", "copilot", "--json"}); err != nil {
-		t.Fatalf("usage --json failed: %v", err)
+	errOut.Reset()
+	if err := Execute(&out, &errOut, []string{"usage", "copilot", "--json"}, WithPaths(paths)); err != nil {
+		t.Fatalf("usage --json failed: %v (stderr=%q)", err, errOut.String())
+	}
+	if errOut.Len() != 0 {
+		t.Fatalf("usage --json wrote unexpected stderr: %q", errOut.String())
 	}
 	if gotFilter != "copilot" {
 		t.Fatalf("filter = %q, want copilot", gotFilter)

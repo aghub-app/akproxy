@@ -46,7 +46,8 @@ type Runtime struct {
 	loginCancel context.CancelFunc
 	remote      *remoteSession
 
-	effectivePath string // guarded by editMu
+	effectivePath string               // guarded by editMu
+	legacySources *cachedLegacySources // guarded by editMu
 	catalog       *ModelsCatalog
 	modelsSync    *modelsDevSync
 	httpClient    *http.Client

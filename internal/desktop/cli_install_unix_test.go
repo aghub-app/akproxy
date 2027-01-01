@@ -153,3 +153,52 @@ func TestCLIInstallLeavesForeignCommand(t *testing.T) {
 		t.Fatalf("foreign command = %q %v", body, err)
 	}
 }
+
+func TestCLIInstallRetainsShellPathWhileOtherAppInstanceInstalled(t *testing.T) {
+	origApp := appDirName
+	t.Cleanup(func() { appDirName = origApp })
+
+	home := t.TempDir()
+	bundled := filepath.Join(t.TempDir(), "akproxy-cli")
+	if err := os.WriteFile(bundled, []byte("cli"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	appDirName = "akproxy"
+	if err := syncCLIInstall(home, bundled, true, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	appDirName = "akproxy-dev"
+	if err := syncCLIInstall(home, bundled, true, "dev"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := syncCLIInstall(home, "", false, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range shellStartupFiles(home) {
+		body, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(body), cliPathBegin) {
+			t.Fatalf("PATH block should remain in %s while akproxy is installed: %q (err=%v)", path, body, err)
+		}
+	}
+
+	// Unrelated third-party .*-cli markers must not retain the akproxy PATH block.
+	foreignBin := filepath.Join(home, ".local", "bin", "othertool")
+	if err := os.WriteFile(foreignBin, []byte("other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".local", "bin", ".othertool-cli"), []byte(foreignBin+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	appDirName = "akproxy"
+	if err := syncCLIInstall(home, "", false, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range shellStartupFiles(home) {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("PATH startup file %s should be removed once all instances are uninstalled, err=%v", path, err)
+		}
+	}
+}
