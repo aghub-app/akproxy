@@ -98,6 +98,16 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		mux:        http.NewServeMux(),
 		serveDone:  make(chan struct{}),
 	}
+	if cfg.Runtime != nil {
+		s.mux.HandleFunc(PathPlugins, s.requireMethod(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
+			items, err := cfg.Runtime.RunningPlugins()
+			if err != nil {
+				writeClassifiedError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, items)
+		}))
+	}
 	s.registerDefaultRoutes()
 	s.httpSrv = &http.Server{
 		Handler:           s.securityMiddleware(s.mux),

@@ -42,6 +42,33 @@ func (r *Runtime) Plugins() (*plugins.Service, error) {
 	return r.plugins, r.pluginErr
 }
 
+// PluginSummary deliberately excludes options, credentials and provider metadata.
+type PluginSummary struct {
+	Package string `json:"package"`
+	Version string `json:"version"`
+	Enabled bool   `json:"enabled"`
+	Loaded  bool   `json:"loaded"`
+}
+
+// RunningPlugins reads the existing snapshot without initializing a plugin VM.
+func (r *Runtime) RunningPlugins() ([]PluginSummary, error) {
+	r.mu.Lock()
+	routes, running := r.pluginRoutes, r.running
+	r.mu.Unlock()
+	if !running || routes == nil {
+		return nil, NewAppError(ErrCodeServiceNotRunning, "Proxy is not running", "", nil)
+	}
+	if routes.backend == nil {
+		return nil, NewAppError(ErrCodePlugin, "Plugin service unavailable", "", nil)
+	}
+	installed := routes.backend.List()
+	out := make([]PluginSummary, 0, len(installed))
+	for _, p := range installed {
+		out = append(out, PluginSummary{Package: p.Package, Version: p.Version, Enabled: p.Enabled, Loaded: p.Loaded})
+	}
+	return out, nil
+}
+
 type pluginRoutes struct {
 	models  *modelsDevSync
 	mu      sync.Mutex

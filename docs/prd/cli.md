@@ -239,7 +239,12 @@
 - **客户端密钥**：`key [list|add|label|rotate|rm]`（复数 `keys`）；破坏性变更（`label`/`rotate`/`rm`）强制使用稳定 `sha256` 前缀或唯一标签；保留至少一把客户端密钥不变量。
 - **核心设置**：`setting [list|get|set|reset]`（在 P0b 已交付 `validate` 基础上补全读写子命令，别名 `settings` / `config`），支持单键与多键 `set k1=v1 k2=v2`（联合校验、每文件至多一写、至多一次监听重启），覆盖 9 项核心点分键：`service.listen`、`service.port`、`service.proxy-url`、`service.routing-strategy`、`service.debug`、`app.language`、`app.livestream`、`app.usage-percent-mode`、`app.usage-reset-mode`。
 
-### P2：插件生命周期与加固远程控制面 `[规划中，依赖 PR #54/#55]`
+### P2：本机插件列表
+
+- 运行本机代理后，用户可用 `plugin list`、`plugin` 或 `plugins` 区分已加载、已停用和已启用但未加载的插件。`--json` 供脚本使用。无插件时明确提示，无法取得快照时返回错误。
+- 只查询当前实例。安装、变更权限和账号操作仍由桌面端处理。
+
+### P2：其余插件生命周期与加固远程控制面 `[规划中]`
 
 - **插件命令**：`plugin [list|search|info|review|install|enable|disable|config|update <name>|remove|forget]`（复数 `plugins`）。所有涉及插件 VM 的写操作仅通过本机 Tier 1 IPC 执行；`review` 自动刷新冷目录并输出审批产物；非交互 `install --yes` 必须提供 `--approval-file` 或 `--plugin-version`+`--integrity`+(`--host`|`--no-hosts`)；`config --host` 与 `update <name>` 扩大主机白名单时执行同一审批门禁；P2 CLI 拒绝 `RequiresLocalService == true` 插件；`remove` 保留已登录凭据，`forget` 永久删除。
 - **统一插件服务与额度**：插件账号统一纳入 `account`（`plugin:<pkg>/<provider-id>` 与逐操作 `capabilities`）、`login`（`--plugin`、`--input`、`--input-env`、`--code`）与 `usage`（本机实时查询，远程仅返回带新鲜度元数据的缓存快照）。

@@ -19,6 +19,7 @@ const (
 
 	// Tier 1 local loopback control endpoints.
 	PathStatus         = "/_akproxy/v1/status"
+	PathPlugins        = "/_akproxy/v1/plugins"
 	PathServiceStart   = "/_akproxy/v1/service/start"
 	PathServiceStop    = "/_akproxy/v1/service/stop"
 	PathServiceRestart = "/_akproxy/v1/service/restart"

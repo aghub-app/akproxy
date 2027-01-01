@@ -507,6 +507,7 @@ func newRoot(ctx *cliContext, lang Lang) *cobra.Command {
 		portFixCommand(ctx, lang),
 		logCommand(ctx, lang),
 		logsCommand(ctx, lang),
+		pluginCommand(ctx, lang),
 		modelCommand(ctx, lang),
 		modelsCommand(ctx, lang),
 		agentCommand(ctx, lang),

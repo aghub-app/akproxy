@@ -116,6 +116,8 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 - 运行中宿主在 `<root>/runtime.json` 原子创建启动期不可变发现文件，创建瞬间仅属主可读写（Unix `0600`；Windows 通过 `CreateFile` 显式属主 DACL 创建，不递归修改父目录 ACL），仅包含 `{version, protocolVersion, appName, mode, pid, host, startedAt, controlAddr, controlToken}`，退出时仅在 `{pid, startedAt, host}` 匹配自身时删除。本机 Tier 1 控制面仅监听 `127.0.0.1:0`，校验回环 `Host`，拒绝携带 `Origin`/`Referer`/`Sec-Fetch-*` 头的请求（`403`），常时校验每启动 256-bit 随机 Bearer token（`401`），并返回 `X-Akproxy-Control-Version: 1`、`X-Akproxy-Version` 与 `Cache-Control: no-store`（缺失版本头或已知端点返回 `404` 时报 `CLI_STALE_DAEMON`）。CLI 客户端禁用代理（`Proxy: nil`）与重定向；运行态通过 `GET /_akproxy/v1/status` 实时查询并由 `localIPCBackend` 无缝接入 `status`、`doctor`、`models`、`agent inspect`、启动器、`connect` 与 `env`（通配监听地址改写为 `127.0.0.1`）。
 - 生命周期与运维命令：`serve [--init] [--host <ip>] [--port <p>] [--public-url <url>] [--drain <dur>]` 运行前台无头代理与 Tier 1 控制面（无内嵌 Web 界面；自定义未初始化目录未传 `--init` 时以 `CONFIG_NOT_INITIALIZED` 退出码 `2` 拒绝；`--public-url` 复用非构建标签隔离的 `ParsePublicURL` 且错误不回显原始输入；收到 `SIGTERM` 时立即将自有 `/healthz` 切为 `503` 并按 `--drain`/`AKPROXY_DRAIN`，默认 `7s`、无隐藏环境推断排空退出；Wails Server Mode `:8080/health` 不伪造 `503` 预切）；`start [--wait] [--timeout <dur>] [--json]` 在无运行中宿主时以 `SERVICE_NOT_RUNNING` 快速失败（不隐式拉起桌面或后台守护进程）；`stop [--yes] [--json]` 在非交互终端缺少全局 `-y`/`--yes` 时返回 `CLI_CONFIRM_REQUIRED`（退出码 `2`，`outcome: "unchanged"`）；`restart [--wait] [--timeout <dur>] [--json]` 与 `port-fix [--json]` 经 Tier 1 控制面执行；`log [--path] [-n <lines>]`（复数快捷命令 `logs`）纯本机离线只读输出日志路径或经控制字符净化的最近 `N` 行日志。
 
+- `plugin list [--json]`、`plugin` 与 `plugins` 按当前本机代理的快照顺序列出已安装插件。JSON 仅含 `schemaVersion: 1` 和 `plugins` 数组，每项含 `package`、`version`、`enabled`、`loaded`。空列表为 `[]`，代理未运行或插件服务不可用时命令失败。
+
 ## System-wide constraints
 
 ### 应用更新

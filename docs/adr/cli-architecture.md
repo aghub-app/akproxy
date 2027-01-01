@@ -69,6 +69,8 @@
 
 ### 8. Tier 3 远程控制面安全边界与插件审批隔离（Q3、Q6、Q10、Q12）
 
+- **本机插件列表**：磁盘记录不能证明插件已加载。`GET /_akproxy/v1/plugins` 复用 Tier 1 鉴权，仅从运行中代理的现有插件快照投影公开字段。代理停止后不回退读盘，不为查询初始化引擎，也不把配置或账号信息传出宿主。
+
 - **Q10（无口令禁用 Tier 3 + 默认 HTTPS）**：Server 模式 `/api/v1/*` 挂载于独立控制边界并拦截浏览器跨域头；只要 `AKPROXY_WEB_TOKEN == ""`（即使监听回环或设置了 `AKPROXY_WEB_NO_AUTH=1`），始终返回确定性 `403` JSON（`REMOTE_API_DISABLED`），绝不落入 Wails SPA HTML，也不提供 `AKPROXY_API_NO_AUTH=1`。CLI 访问非回环 `--server` 默认强制 HTTPS，仅显式传 `--allow-insecure-http` 时允许明文 HTTP。
 - **Q6（带 VM 插件变更仅限本机 Tier 1 IPC）**：所有涉及 Rust/Xmas.JS 引擎的插件操作（`review`/`install`/`update`/`enable`/`disable`/`config` 写/`remove`/`forget` 以及插件 `login`/`refresh`）严格经本机 Tier 1 IPC 在宿主内执行，避免竞态破坏 `plugins.Service.disk`、确保 CPA 路由即时同步、避免短命 CLI 重复初始化 Rust VM，并守住 Windows 不从用户可写目录加载 `akplugins.dll` 的安全边界；离线仅允许只读读取 `state.json`/`catalog.json`。
 - **Q3（远程插件二次解析拦截与缓存配额）**：远程 `/api/v1/*` 封禁 `/api/v1/plugins/*`，并在解析目标实体后拦截所有间接插件变更（`login`、`account reauth|refresh|rm`）返回 `403 CLI_REMOTE_UNSUPPORTED`；远程账号响应暴露逐操作 `capabilities`；远程 `usage` 仅返回插件配额缓存快照及新鲜度元数据，绝不隐式远程执行插件 JS。同时允许在 `--target plugins` 容器内通过 `docker exec` 走本机 Tier 1 回环管理插件。

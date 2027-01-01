@@ -79,6 +79,7 @@ type Backend interface {
 	Capabilities() Capabilities
 	ListModels(ctx context.Context) (ModelsSnapshot, error)
 	ListAgents(ctx context.Context) ([]AgentInfoDTO, error)
+	ListPlugins(ctx context.Context) ([]PluginInfoDTO, error)
 	InspectAgent(ctx context.Context, agent string, opts AgentInspectOptions) (AgentInspectDTO, error)
 	Status(ctx context.Context, lang Lang) (StatusDTO, error)
 	Doctor(ctx context.Context, opts DoctorOptions) (DoctorDTO, error)
