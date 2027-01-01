@@ -52,6 +52,9 @@ func removeUserPath(home string) error {
 	return removeShellPath(home)
 }
 
+// Unix has no backup recovery outside the PATH lock.
+func acquireCLIRemovalLock(string) (func(), error) { return func() {}, nil }
+
 func recoverInstalledCLI(string) {}
 
 func cleanupStaleCLIInstall(string) {}

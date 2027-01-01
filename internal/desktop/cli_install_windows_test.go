@@ -66,6 +66,52 @@ func stubWindowsUserPath(t *testing.T) {
 	})
 }
 
+func TestWindowsCLIUninstallWaitsForRecovery(t *testing.T) {
+	stubWindowsUserPath(t)
+	home := t.TempDir()
+	dest := cliCommandPath(home)
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cliMarkerPath(home), []byte(dest+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dest+".old", []byte("backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pause recovery under its command lock just before restoring the backup.
+	origRename := cliInstallRename
+	defer func() { cliInstallRename = origRename }()
+	var removal chan error
+	cliInstallRename = func(from, to string) error {
+		removal = make(chan error, 1)
+		go func() { removal <- syncCLIInstall(home, "", false, "dev") }()
+		select {
+		case err := <-removal:
+			t.Fatalf("uninstall completed during recovery: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		err := origRename(from, to)
+		if err != nil {
+			t.Error(err)
+		}
+		return err
+	}
+	recoverInstalledCLI(home)
+	if removal == nil {
+		t.Fatal("recovery did not attempt to restore the backup")
+	}
+	if err := <-removal; err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dest, dest + ".old", cliMarkerPath(home)} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("uninstall left %s: %v", path, err)
+		}
+	}
+}
+
 func TestWindowsCLIBackupRecoveryAndCleanup(t *testing.T) {
 	home := t.TempDir()
 	dest := cliCommandPath(home)

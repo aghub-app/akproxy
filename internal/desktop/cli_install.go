@@ -215,6 +215,13 @@ func removeInstalledCLI(home string) error {
 	if dest != cliCommandPath(home) {
 		return NewAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"})
 	}
+	// Windows recovery runs before the PATH lock and can restore a backup
+	// between deleting the command and removing its marker.
+	unlock, err := acquireCLIRemovalLock(dest)
+	if err != nil {
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "lock"}, err)
+	}
+	defer unlock()
 	if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"}, err)
 	}

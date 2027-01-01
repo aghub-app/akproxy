@@ -40,6 +40,10 @@ func acquireCLIPathLock(home string) (func(), error) {
 	return acquireCLIInstallLock(cliPathLockPath(home))
 }
 
+func acquireCLIRemovalLock(dest string) (func(), error) {
+	return acquireCLIInstallLock(cliInstallLockPath(dest))
+}
+
 func acquireCLIInstallLock(lockPath string) (func(), error) {
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"akproxy/internal/plugins"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 const buildMode = "desktop"
@@ -26,6 +27,8 @@ func windowBackground(dark bool) application.RGBA {
 }
 
 func main() {
+	// The parent keeps the profile lock until the updater signals readiness.
+	updater.HandleHelperMode()
 	// The Grok device helper must run before acquiring the parent's host lock.
 	if len(os.Args) == 3 && os.Args[1] == "--device-login" {
 		if os.Args[2] != "xai" || desktop.RunDeviceWorker(os.Args[2]) != nil {
