@@ -1,6 +1,6 @@
 # ADR: 命令行整体架构、控制面与安全边界
 
-状态：已接受（Final v3，分阶段落地：P0a 在当前 PR 实施，P0b / P1 / P2 / P3 依次演进）
+状态：已接受（Final v3，分阶段落地：P0a 已交付，P0b 在当前 PR 实施，P1 / P2 / P3 依次演进）
 
 ## 背景
 
@@ -22,7 +22,7 @@
   - 当首个命令词为启动器时，拒绝未知前置标志以及 `--json` 等不兼容根标志（退出码 `2`、`outcome: "unchanged"`），解析前置根标志后将启动器动词之后的全部参数原样透传给子进程；保留 `akproxy claude --help` 透传给 `claude`，同时支持 `akproxy -h claude` 与 `akproxy help claude` 展示 `akproxy` 自身帮助。
   - 启动子进程前清理环境变量中的管理口令与控制面敏感令牌（如 `AKPROXY_WEB_TOKEN`）。
 - 为所有命令统一设置自定义 `SetFlagErrorFunc`（映射至 `CLI_USAGE_ERROR`、退出码 `2`、`outcome: "unchanged"`）和 `notFlag` 位置参数守卫（允许 `"-"` 与负数）。
-- 将路径解析移出 `cmd/akproxy/main.go` 改为按需延迟解析（`--config-dir` > `AKPROXY_CONFIG_DIR` > `desktop.Resolve()`），确保 `-h`/`--help`、`-v`/`--version`（及后续 `version`、`completion`、显式目标 `healthcheck`）走快路径，在缺少 `HOME`/`XDG_CONFIG_HOME` 的精简环境中也可无副作用执行。
+- 将路径解析移出 `cmd/akproxy/main.go` 改为按需延迟解析（`--config-dir` > `AKPROXY_CONFIG_DIR` > `desktop.Resolve()`），确保 `-h`/`--help`、`-v`/`--version`、`version`、`completion` 以及显式指定目标（`--url`/`--port`/`--admin`）的 `healthcheck` 走快路径，在缺少 `HOME`/`XDG_CONFIG_HOME` 的精简环境中也可无副作用执行。
 
 ### 2. 标志命名、开发隔离与向后兼容约束（Q5、Q7）
 
@@ -46,7 +46,7 @@
 
 ### 5. 三层 `Backend`、宿主生命周期独占锁与旧配置迁移（Q1、Q2、Q4、Q11）
 
-- **统一 `Backend` 与 `Capabilities` 接口（`P0b+`）**：所有命令面向统一 `Backend` 接口与 `Capabilities` 能力描述编程，收口三层传输模式（Tier 1 本机回环 IPC、Tier 2 本机离线后端、Tier 3 远程 Server HTTP），消除散落在命令里的条件分支。
+- **统一 `Backend` 与 `Capabilities` 接口（P0b 起落地）**：所有命令面向统一 `Backend` 接口与 `Capabilities` 能力描述编程，P0b 提供本机只读与实时探测实现，P1/P2 平滑接入 Tier 1 本机回环 IPC 与 Tier 3 远程 Server HTTP，收口三层传输模式并消除散落在命令里的条件分支。
 - **Q1（宿主生命周期独占锁 `.akproxy.lock`）**：Desktop GUI、`akproxy-server` 与 `akproxy serve` 在调用 `Ensure()` 和加载配置之前即获取 OS 级独占锁 `<root>/.akproxy.lock`（Unix `flock` / Windows `LockFileEx`），并持续持有至优雅退出释放全部资源；Tier 2 离线写命令获取同一把锁。若离线写入取锁失败且 `runtime.json` 不可达，直接返回 `CLI_DAEMON_CONFLICT`（`outcome: "unchanged"`），绝不降级直写，彻底消除 TOCTOU 竞态。跨机共享网络文件系统（NFS/SMB）明确不受支持。
 - **Q11（遗留无锁配置显式迁移协议）**：P1+ 宿主在持锁期间写入 `<root>/profile.json`（`{"ownershipProtocol": 1}`）。当离线 CLI 写入遇到已初始化但缺少 `ownershipProtocol >= 1` 的旧配置时，以 `CLI_MIGRATION_REQUIRED`（退出码 `2`、`outcome: "unchanged"`）拒绝写入，要求用户启动一次 P1+ 宿主或在确认关闭旧版宿主后运行 `akproxy init --migrate-lock` 完成一次性迁移。`/healthz` 探针仅作正向冲突提示，绝不用其失败反推「无旧宿主运行」；不提供 `--force-offline` 绕过参数。
 - **Q2（无宿主时 `start` 快速失败）**：无运行中宿主时 `start` 立即返回 `SERVICE_NOT_RUNNING` 并提示打开桌面应用或执行 `<AppName> serve`，不隐式拉起桌面或派生后台守护进程。
@@ -104,5 +104,6 @@
 
 ## 验证
 
-- **P0a 验证门禁（当前 PR）**：`internal/termsafe` 转义净化单测；`desktop.AppName()`/`DefaultPort()`/`ResolveDir()`/`ParsePublicURL()` 单测；遗留 v1 `sources.json` 只读夹具零写入测试；Windows 运行中占用可执行文件替换与 promote 失败回滚测试；`contract_test.go` 覆盖 `pflag` 预拆分全矩阵、全命令树未知参数零写入、双语 `ErrorCode` 无中文泄漏与 `internal/cli` AST 守卫；`usage --json` 与裸 `--version` 兼容测试；macOS/Windows/Linux CI 与 Server 构建检查。
-- **P0b–P3 验证门禁（后续阶段）**：`-race` 宿主与离线 CLI 并发锁测试、旧配置迁移测试、空 Docker 挂载卷 `init`/`serve --init` 测试、真实 Wails Server Mode 集成测试（无口令 `403`、Basic Auth、HTTPS 默认、远程插件二次解析拦截、远程缓存配额、`--target plugins` 容器内 `docker exec`）及冷目录/审批绑定/扩权门禁/导入不泄密测试。
+- **P0a 验证门禁（已交付）**：`internal/termsafe` 转义净化单测；`desktop.AppName()`/`DefaultPort()`/`ResolveDir()`/`ParsePublicURL()` 单测；遗留 v1 `sources.json` 只读夹具零写入测试；Windows 运行中占用可执行文件替换与 promote 失败回滚测试；`contract_test.go` 覆盖 `pflag` 预拆分全矩阵、全命令树未知参数零写入、双语 `ErrorCode` 无中文泄漏与 `internal/cli` AST 守卫；`usage --json` 与裸 `--version` 兼容测试；macOS/Windows/Linux CI 与 Server 构建检查。
+- **P0b 验证门禁（当前 PR）**：统一 `Backend`/`Capabilities` 与解耦 CLI JSON DTO 单测；`models`、`agent`/`agents`/`agent inspect`、`status`、`doctor`（`0`/`1`/`2` 退出码、默认脱敏、`--offline` 零联网）、`connect`、`env`（无 `--reveal` 不输出占位密钥与多 Shell 转义）、`healthcheck`（显式 `--url`/`--port`/`--admin` 快路径零 `UserConfigDir`、`--admin` 组合 `--port` 覆盖管理端口、`--wait`/`--timeout`）、`setting validate`、`version` 与 `completion` 契约测试；未初始化目录与遗留 v1 `sources.json` 零写入测试；全命令树未知参数零写入、`akproxy-dev` 实例隔离与双语/AST 守卫验证。
+- **P1–P3 验证门禁（后续阶段）**：`-race` 宿主与离线 CLI 并发锁测试、旧配置迁移测试、空 Docker 挂载卷 `init`/`serve --init` 测试、真实 Wails Server Mode 集成测试（无口令 `403`、Basic Auth、HTTPS 默认、远程插件二次解析拦截、远程缓存配额、`--target plugins` 容器内 `docker exec`）及冷目录/审批绑定/扩权门禁/导入不泄密测试。

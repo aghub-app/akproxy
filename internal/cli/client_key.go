@@ -1,12 +1,9 @@
 package cli
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"io"
 	"net"
 	"net/url"
 	"os"
@@ -15,8 +12,6 @@ import (
 	"strings"
 
 	"akproxy/internal/desktop"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
-	"gopkg.in/yaml.v3"
 )
 
 type clientKeyMeta struct {
@@ -36,55 +31,56 @@ type clientKeyEntry struct {
 	CreatedAt string
 }
 
+type resolvedProxyClient struct {
+	BaseURL      string
+	ProxySource  string // "--port", "AKPROXY_PORT", "config.yaml"
+	Listen       desktop.Listen
+	Key          clientKeyEntry
+	AllEntries   []clientKeyEntry
+	KeyRefSource string // "--client-key", "AKPROXY_CLIENT_KEY", "default"
+	KeyRefSafe   string
+}
+
+func (e clientKeyEntry) shortID() string {
+	if len(e.Hash) >= 8 {
+		return e.Hash[:8]
+	}
+	return e.Hash
+}
+
+// maskClientKeyForCLI masks short custom keys (<16 runes) opaquely without
+// revealing any prefix/suffix characters; longer keys delegate to desktop.MaskAPIKey.
+func maskClientKeyForCLI(key string) string {
+	if len([]rune(strings.TrimSpace(key))) < 16 {
+		return "••••••••"
+	}
+	return desktop.MaskAPIKey(key)
+}
+
+func (e clientKeyEntry) toDTO(reveal bool, source, safeRef string, allEntries []clientKeyEntry) ClientKeyDTO {
+	label := e.Label
+	if !reveal && label != "" && safeClientKeyRef(label, allEntries) == "[REDACTED]" {
+		label = "[REDACTED]"
+	}
+	dto := ClientKeyDTO{
+		Index:     e.Index,
+		ID:        e.shortID(),
+		Label:     label,
+		KeyMask:   maskClientKeyForCLI(e.Key),
+		Source:    source,
+		Ref:       safeRef,
+		CreatedAt: e.CreatedAt,
+	}
+	if reveal {
+		dto.APIKey = e.Key
+	}
+	return dto
+}
+
 func parseClientConfig(raw []byte) (desktop.Listen, []string, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	var doc yaml.Node
-	if err := dec.Decode(&doc); err != nil {
-		return desktop.Listen{}, nil, wrapWithOutcome(
-			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
-			OutcomeUnchanged,
-		)
-	}
-	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return desktop.Listen{}, nil, wrapWithOutcome(
-			desktop.NewAppError(desktop.ErrCodeConfigRead, "", "", nil),
-			OutcomeUnchanged,
-		)
-	}
-	for {
-		var extra yaml.Node
-		err := dec.Decode(&extra)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return desktop.Listen{}, nil, wrapWithOutcome(
-				desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
-				OutcomeUnchanged,
-			)
-		}
-	}
-	var cfg config.Config
-	cfg.CredentialInFlight.SnapshotInterval = "2s"
-	cfg.CredentialInFlight.StaleAfter = "10s"
-	cfg.CredentialInFlight.MaxPartBytes = 256 * 1024
-	cfg.CredentialInFlight.MaxPartCount = 64
-	cfg.CredentialInFlight.MaxRevisionBytes = 16 * 1024 * 1024
-	cfg.CredentialInFlight.MaxAggregateGroups = 100000
-	cfg.CredentialInFlight.MaxDetails = 10000
-	cfg.CredentialInFlight.MaxStringBytes = 256
-	cfg.CredentialInFlight.StagingRetention = "1m"
-	if err := doc.Content[0].Decode(&cfg); err != nil {
-		return desktop.Listen{}, nil, wrapWithOutcome(
-			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
-			OutcomeUnchanged,
-		)
-	}
-	if err := validateSDKConfig(&cfg); err != nil {
-		return desktop.Listen{}, nil, wrapWithOutcome(
-			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
-			OutcomeUnchanged,
-		)
+	cfg, err := desktop.ParseConfigBytesQuiet(raw)
+	if err != nil {
+		return desktop.Listen{}, nil, wrapWithOutcome(err, OutcomeUnchanged)
 	}
 	return desktop.Listen{
 		Host:       cfg.Host,
@@ -95,116 +91,133 @@ func parseClientConfig(raw []byte) (desktop.Listen, []string, error) {
 	}, cfg.APIKeys, nil
 }
 
-func validateSDKConfig(cfg *config.Config) error {
-	for _, raw := range cfg.TrustedProxies {
-		entry := strings.TrimSpace(raw)
-		if entry == "" {
-			return errors.New("empty trusted-proxies entry")
-		}
-		if net.ParseIP(entry) == nil {
-			if _, _, err := net.ParseCIDR(entry); err != nil {
-				return err
-			}
-		}
+func resolveProxyClient(paths desktop.Paths, portOverride int, portSet bool, keyRef string, keyRefSet bool) (string, string, error) {
+	resolved, err := resolveProxyClientDetailed(paths, portOverride, portSet, keyRef, keyRefSet)
+	if err != nil {
+		return "", "", err
 	}
-	cfg.CredentialConcurrency = cfg.CredentialConcurrency.WithDefaults()
-	if err := cfg.CredentialInFlight.Validate(); err != nil {
-		return err
-	}
-	if err := cfg.ValidateCredentialWeights(); err != nil {
-		return err
-	}
-	if err := cfg.Codex.LiveMediaRelay.Validate(); err != nil {
-		return err
-	}
-	if err := cfg.Antigravity.Validate(); err != nil {
-		return err
-	}
-	if err := cfg.Meta.Validate(); err != nil {
-		return err
-	}
-	cfg.KVStore.ThoughtSignatureTTL = strings.TrimSpace(cfg.KVStore.ThoughtSignatureTTL)
-	cfg.KVStore.SyncMode = strings.ToLower(strings.TrimSpace(cfg.KVStore.SyncMode))
-	cfg.KVStore.SyncInterval = strings.TrimSpace(cfg.KVStore.SyncInterval)
-	if err := cfg.KVStore.Validate(); err != nil {
-		return err
-	}
-	secretKey := cfg.RemoteManagement.SecretKey
-	if len(secretKey) > 72 && !strings.HasPrefix(secretKey, "$2") {
-		return errors.New("remote-management secret-key exceeds bcrypt 72-byte limit")
-	}
-	return nil
+	return resolved.BaseURL, resolved.Key.Key, nil
 }
 
-func resolveProxyClient(paths desktop.Paths, portOverride int, portSet bool, keyRef string, keyRefSet bool) (string, string, error) {
+func resolveProxyClientDetailed(paths desktop.Paths, portOverride int, portSet bool, keyRef string, keyRefSet bool) (resolvedProxyClient, error) {
 	raw, err := os.ReadFile(paths.Config)
 	if err != nil {
-		return "", "", wrapWithOutcome(
+		return resolvedProxyClient{}, wrapWithOutcome(
 			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err),
 			OutcomeUnchanged,
 		)
 	}
 	listen, rawKeys, err := parseClientConfig(raw)
 	if err != nil {
-		return "", "", err
+		return resolvedProxyClient{}, err
 	}
 
+	proxySource := "config.yaml"
 	if portSet {
 		listen.Port = portOverride
+		proxySource = "--port"
 	} else if envPort, set, envErr := desktop.EnvPort(); set {
 		if envErr != nil {
-			return "", "", usageError("invalid_port", map[string]string{
+			return resolvedProxyClient{}, usageError("invalid_port", map[string]string{
 				"env":   desktop.EnvPortKey,
 				"value": safeScalarFlagValue(os.Getenv(desktop.EnvPortKey)),
 			}, nil)
 		}
 		listen.Port = envPort
+		proxySource = desktop.EnvPortKey
 	}
 	if listen.Port < 1 || listen.Port > 65535 {
-		return "", "", wrapWithOutcome(
+		return resolvedProxyClient{}, wrapWithOutcome(
 			desktop.NewAppError(desktop.ErrCodeInvalidPort, "", desktop.FixOpenSettingsService, nil),
 			OutcomeUnchanged,
 		)
 	}
 
-	baseURL, _ := desktop.ClientURL(listen)
-	if baseURL == "" {
-		return "", "", wrapWithOutcome(
-			desktop.NewAppError(desktop.ErrCodeInvalidListenHost, "", desktop.FixOpenSettingsService, nil),
-			OutcomeUnchanged,
-		)
+	baseURL, err := clientOriginURL(listen)
+	if err != nil {
+		return resolvedProxyClient{}, err
 	}
-	baseURL = normalizeBasePort(baseURL, listen.Port)
 
 	entries := loadClientKeyEntries(paths.Root, rawKeys)
 	if len(entries) == 0 {
-		return "", "", wrapWithOutcome(
+		return resolvedProxyClient{}, wrapWithOutcome(
 			desktop.NewAppError(desktop.ErrCodeNoClientKeys, "", desktop.FixOpenSettingsKeys, nil),
 			OutcomeUnchanged,
 		)
 	}
 
 	ref := ""
+	keySource := "default"
 	if keyRefSet {
 		ref = strings.TrimSpace(keyRef)
-	} else {
-		ref = strings.TrimSpace(os.Getenv("AKPROXY_CLIENT_KEY"))
+		keySource = "--client-key"
+	} else if envRef := strings.TrimSpace(os.Getenv("AKPROXY_CLIENT_KEY")); envRef != "" {
+		ref = envRef
+		keySource = "AKPROXY_CLIENT_KEY"
 	}
 
 	selected, err := selectClientKey(entries, ref)
 	if err != nil {
-		return "", "", err
+		return resolvedProxyClient{}, err
 	}
-	return baseURL, selected.Key, nil
+	return resolvedProxyClient{
+		BaseURL:      baseURL,
+		ProxySource:  proxySource,
+		Listen:       listen,
+		Key:          selected,
+		AllEntries:   entries,
+		KeyRefSource: keySource,
+		KeyRefSafe:   safeClientKeyRef(ref, entries),
+	}, nil
 }
 
-func normalizeBasePort(baseURL string, port int) string {
-	u, err := url.Parse(baseURL)
-	if err != nil || u.Hostname() == "" || port <= 0 {
-		return baseURL
+// clientOriginURL converts a Listen tuple into a validated HTTP(S) client origin,
+// mapping wildcard bind addresses to 127.0.0.1, bracketing bare IPv6 hosts
+// (e.g. ::1 -> http://[::1]:8317), and rejecting malformed host values.
+func clientOriginURL(listen desktop.Listen) (string, error) {
+	if listen.Port < 1 || listen.Port > 65535 {
+		return "", wrapWithOutcome(
+			desktop.NewAppError(desktop.ErrCodeInvalidPort, "", desktop.FixOpenSettingsService, nil),
+			OutcomeUnchanged,
+		)
 	}
-	u.Host = net.JoinHostPort(u.Hostname(), strconv.Itoa(port))
-	return u.String()
+	invalidHost := func() error {
+		return wrapWithOutcome(
+			desktop.NewAppError(desktop.ErrCodeInvalidListenHost, "", desktop.FixOpenSettingsService, nil),
+			OutcomeUnchanged,
+		)
+	}
+	host := strings.TrimSpace(listen.Host)
+	if strings.Contains(host, "://") || strings.ContainsAny(host, " \t\r\n/@?#\\") {
+		return "", invalidHost()
+	}
+	switch host {
+	case "", "0.0.0.0", "::", "[::]":
+		host = "127.0.0.1"
+	default:
+		if strings.HasPrefix(host, "[") || strings.HasSuffix(host, "]") {
+			if !strings.HasPrefix(host, "[") || !strings.HasSuffix(host, "]") {
+				return "", invalidHost()
+			}
+			inner := host[1 : len(host)-1]
+			if !strings.Contains(inner, ":") || net.ParseIP(inner) == nil {
+				return "", invalidHost()
+			}
+			host = inner
+		} else if strings.Contains(host, ":") && net.ParseIP(host) == nil {
+			return "", invalidHost()
+		}
+	}
+	scheme := "http"
+	if listen.TLSEnabled {
+		scheme = "https"
+	}
+	origin := scheme + "://" + net.JoinHostPort(host, strconv.Itoa(listen.Port))
+	u, err := url.Parse(origin)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return "", invalidHost()
+	}
+	return origin, nil
 }
 
 func loadClientKeyEntries(root string, rawKeys []string) []clientKeyEntry {
