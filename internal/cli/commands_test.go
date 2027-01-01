@@ -95,6 +95,46 @@ func TestNoHostNeverCreatesState(t *testing.T) {
 	}
 }
 
+func TestFailedHostProbeNeverWrites(t *testing.T) {
+	for _, tc := range []struct{ name, code string }{
+		{"timeout", "SERVICE_NOT_RUNNING"},
+		{"unauthorized", "REMOTE_AUTH_FAILED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := isolatedCLI(t)
+			probe := make(chan struct{}, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != control.Prefix+"ping" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					return
+				}
+				select {
+				case probe <- struct{}{}:
+				default:
+					t.Error("repeated probe")
+				}
+				if tc.name == "timeout" {
+					<-r.Context().Done()
+					return
+				}
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			defer srv.Close()
+			raw := invoke(t, 1, "--server", srv.URL, "--json", "--lang", "en", "setting", "set", "service.port", "8888")
+			if tc.name == "timeout" && !strings.Contains(raw, "Start the desktop app") {
+				t.Fatalf("missing host startup hint: %s", raw)
+			}
+			var e desktop.AppError
+			if len(probe) != 1 || json.Unmarshal([]byte(raw), &e) != nil || string(e.Code) != tc.code {
+				t.Fatalf("expected %s after ping, got %s", tc.code, raw)
+			}
+			if _, err := os.Lstat(root); !os.IsNotExist(err) {
+				t.Fatal("failed probe created local state")
+			}
+		})
+	}
+}
+
 func TestErrorLanguageAndExitCodes(t *testing.T) {
 	isolatedCLI(t)
 	for _, tc := range []struct{ lang, part string }{{"en", "Cannot reach"}, {"zh-CN", "无法连接宿主"}} {

@@ -204,6 +204,9 @@ func (c *commandLine) connect() error {
 	defer cancel()
 	var name string
 	if err = c.client.Call(ctx, "ping", nil, &name); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return desktop.NewAppError(desktop.ErrCodeServiceNotRunning, "Host unavailable", "", map[string]string{"reason": "host"})
+		}
 		return err
 	}
 	if name == "" {
