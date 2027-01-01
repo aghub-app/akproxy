@@ -8,6 +8,7 @@
 
 ## 决定
 
+- 工具直接继承终端输入和输出。为让脚本能区分工具自身的错误和启动失败，启动器保留子进程的退出状态，跳过 CLI 错误渲染。因信号终止且无退出码时统一返回 130。
 - 四条启动命令在启动前实时请求所连宿主的代理 `/v1/models` 获取当前可用模型列表；应用未初始化或代理不可达、返回空列表时直接报错，不自己启动代理。
 - `cli.json`（`{ "model": { "id": "..." } }`）改为**可选**默认模型：若存在且仍在当前模型列表中则优先作为初始模型；否则按工具偏好自动选默认模型（Claude 优先 `claude-*` 中的 sonnet/opus，Codex 优先 `codex`/`gpt-*`，其余取列表首项）。用户显式传入 `--model`/`-m` 时不再重复前置默认模型参数。
 - **Claude**：创建临时目录（进程退出后清理），写入 `0o600` 的 `settings.json`，包含 `modelPicker`（`replaceBuiltInOptions: true` + 全量 `options`）以及 `env`（`ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_MODEL` 及按模型列表匹配的 Opus/Sonnet/Haiku 别名与子代理回退），同时设置进程环境变量并清掉 `ANTHROPIC_API_KEY`。通过 `--settings <临时文件>`（并在未显式传 `--model` 时附加 `--model <默认模型>`）启动 `claude`，既能在 `/model` 中列出全部代理模型，又能在不改 `~/.claude/settings.json` 的前提下压过用户旧的 `env`。

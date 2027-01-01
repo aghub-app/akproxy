@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -188,6 +190,43 @@ func TestConnectedConfirmationAndUsage(t *testing.T) {
 	var result []desktop.SubscriptionUsageEntry
 	if err := json.Unmarshal([]byte(invoke(t, 0, "usage", "copilot", "--json")), &result); err != nil || len(result) != 1 || result[0].Service != "copilot" {
 		t.Fatal("usage array changed", err)
+	}
+}
+
+func TestLauncherExitStatus(t *testing.T) {
+	if os.Getenv("AKPROXY_TEST_EXIT_42") == "1" {
+		os.Exit(42)
+	}
+	isolatedCLI(t)
+	serveCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(control.Access{BaseURL: "http://127.0.0.1:8317", ClientKey: "test", Models: []string{"gpt-test"}})
+	})
+	previous := start
+	t.Cleanup(func() { start = previous })
+	checkExit := func(result error, want int) {
+		t.Helper()
+		start = func(Launch) error { return result }
+		var out, diag bytes.Buffer
+		err := Execute(&out, &diag, []string{"opencode"})
+		if err != result || ExitCode(err) != want || out.Len() != 0 || diag.Len() != 0 {
+			t.Errorf("want %v passed through as %d, got %v (%d), stdout %q, stderr %q", result, want, err, ExitCode(err), out.String(), diag.String())
+		}
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestLauncherExitStatus$")
+	child.Env = append(os.Environ(), "AKPROXY_TEST_EXIT_42=1")
+	exit := child.Run()
+	checkExit(exit, 42)
+	checkExit(fmt.Errorf("agent: %w", exit), 42)
+	if runtime.GOOS != "windows" {
+		checkExit(exec.Command("/bin/sh", "-c", "kill -TERM $$").Run(), 130)
+	}
+	start = func(Launch) error { return os.ErrPermission }
+	if got := invoke(t, 1, "opencode"); !strings.Contains(got, "CLI_AGENT_FAILED") {
+		t.Error(got)
+	}
+	start = func(Launch) error { return failure("CLI_AGENT_MISSING") }
+	if got := invoke(t, 1, "opencode"); !strings.Contains(got, "CLI_AGENT_MISSING") {
+		t.Error(got)
 	}
 }
 

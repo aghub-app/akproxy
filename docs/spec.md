@@ -99,11 +99,11 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 - 命令行程序与桌面构建共享构建期应用实例名与默认端口（正式版 `akproxy` / `8317`，开发隔离构建 `akproxy-dev` / `18317`）；命令名、帮助与错误提示、补全脚本名称、用户配置根目录（含独立配置、账号和插件）、容器数据根目录（`/data/<实例名>`）以及用户 PATH 中的安装名（`~/.local/bin/<实例名>`，Windows 带 `.exe`）均由此派生。
 - 随附的命令行程序作为基础能力始终默认装进当前用户的 PATH，不请求管理员权限，设置页不提供开关。桌面应用每次启动比对已安装命令的 `--version` 输出与当前应用版本；一致则保留，对不上就替换，开发版本每次启动都覆盖安装。安装标记文件（`~/.local/bin/.<实例名>-cli`）维持纯文本目标路径格式以兼容卸载。Windows 替换经安装锁、同目录唯一暂存与 `.old` 原子轮换执行，支持运行中升级并在提升失败时自动回滚恢复原命令；安装失败时 toast 报错。详见 `docs/prd/cli.md`、`docs/adr/cli-path-install.md` 和 `docs/adr/cli-architecture.md`。
 - 桌面与 Server 共用控制面和错误码。`GET /api/v1/plugins` 仅向本机属主 IPC 和通过鉴权的 Server 管理客户端返回已安装插件的包名、版本、启用与加载状态，代理停止时仍可查询。已安装插件的启停与配置仅可经属主 IPC 或桌面原生界面交给宿主保存，远程管理端口不开放插件变更。要求请求体的操作拒绝顶层 JSON `null`。
-- 只有帮助、版本与补全在无宿主时可用。根命令 `-v` / `--version` 输出裸 `<Version>\n`。其他命令连接本机宿主或 `--server` / `AKPROXY_SERVER`，不可达时报 `SERVICE_NOT_RUNNING`、退出 1，零写入。成功退出 0，用法或缺少确认退出 2，中断退出 130。结果写 stdout，错误和提示写 stderr，错误码稳定，简体中文与英语文案和界面共用。JSON 直接输出操作结果，`usage --json` 保持顶层订阅额度数组。
+- 只有帮助、版本与补全在无宿主时可用。根命令 `-v` / `--version` 输出裸 `<Version>\n`。其他命令连接本机宿主或 `--server` / `AKPROXY_SERVER`，不可达时报 `SERVICE_NOT_RUNNING`、退出 1，零写入。CLI 自身成功退出 0，用法错误或缺少确认退出 2，中断退出 130，其他错误退出 1。结果写 stdout，错误和提示写 stderr，错误码稳定，简体中文与英语文案和界面共用。JSON 直接输出操作结果，`usage --json` 保持顶层订阅额度数组。
 - 本机控制面仅限属主访问，不开放 TCP 端口。宿主以属主权限发布 `runtime.json`，只含 `appName, mode, pid, host, startedAt, endpoint`，退出只删除自己的记录。Server 的 `/api/v1/*` 强制校验管理口令，缺少配置即使网页免登录也返回 HTTP 403 和 JSON 错误 `REMOTE_API_DISABLED`。远程非回环 HTTP 需要显式允许。口令仅接受环境变量或标准输入，不转发到子进程。
 - 代理启停独立于宿主。停机、轮换密钥和删除需确认，非交互须传 `-y` / `--yes`。修改密钥用唯一标签或 SHA-256 前缀，至少保留一把。来源与 Key 计划分开管理。重新授权保持原站点与身份。额度、实时模型和接入参数均由宿主提供。
 - 设置键为 `service.listen`、`service.port`、`service.proxy-url`、`service.routing-strategy`、`service.debug`、`app.language`、`app.livestream`、`app.usage-percent-mode`、`app.usage-reset-mode`。批量更新先整体校验，监听改变才需要重启。
-- 终端工具在本机运行，远程使用对外代理地址，本机使用实际监听地址。接入信息默认不显示明文密钥，环境变量导出不填假密钥。四种启动器透传尾部参数，注入实时模型目录，保留原生配置和 Pi 会话。终端共享一个可选默认模型，交互取消不修改选择。命令与验收见 [命令行](prd/cli.md)。
+- 终端工具在本机运行，远程使用对外代理地址，本机使用实际监听地址。接入信息默认不显示明文密钥，环境变量导出不填假密钥。四种启动器透传尾部参数，注入实时模型目录，保留原生配置和 Pi 会话。工具启动后，CLI 原样返回工具的退出码，不追加诊断。工具因信号终止且无退出码时返回 130。终端共享一个可选默认模型，交互取消不修改选择。命令与验收见 [命令行](prd/cli.md)。
 
 ## System-wide constraints
 

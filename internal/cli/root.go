@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -64,6 +65,13 @@ func ExitCode(err error) int {
 	if err == nil {
 		return 0
 	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if code := exitErr.ExitCode(); code >= 0 {
+			return code
+		}
+		return 130
+	}
 	if errors.Is(err, context.Canceled) {
 		return 130
 	}
@@ -84,8 +92,10 @@ func Execute(stdout, stderr io.Writer, args []string) error {
 	if c.client != nil {
 		c.client.Close()
 	}
-	if err == nil {
-		return nil
+	// The agent owns its diagnostics, even when an interrupt caused its exit.
+	var exitErr *exec.ExitError
+	if err == nil || errors.As(err, &exitErr) {
+		return err
 	}
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		err = failure("CLI_INTERRUPTED")

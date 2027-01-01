@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -198,9 +199,10 @@ func (c *commandLine) launch(name string, args []string) error {
 	}
 	launch.Clear = append(launch.Clear, c.tokenEnv)
 	if err = start(launch); err != nil {
+		var exitErr *exec.ExitError
 		var app *desktop.AppError
-		if errors.As(err, &app) {
-			return app
+		if errors.As(err, &exitErr) || errors.As(err, &app) {
+			return err
 		}
 		return failure("CLI_AGENT_FAILED")
 	}
