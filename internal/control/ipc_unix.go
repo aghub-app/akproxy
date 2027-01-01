@@ -25,6 +25,10 @@ func validEndpoint(root, path string) bool {
 	if path != filepath.Join(root, "control.sock") && filepath.Base(path) != "akproxy-"+rootHash(root)+".sock" {
 		return false
 	}
+	return ownedSocket(path)
+}
+
+func ownedSocket(path string) bool {
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0600 {
 		return false
@@ -57,7 +61,26 @@ func listenLocal(path string) (net.Listener, error) {
 }
 
 func dialLocal(ctx context.Context, d discovery) (net.Conn, error) {
-	return (&net.Dialer{}).DialContext(ctx, "unix", d.Endpoint)
+	if d.PID <= 0 || !ownedSocket(d.Endpoint) {
+		return nil, unavailable()
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", d.Endpoint)
+	if err != nil {
+		return nil, err
+	}
+	// File checks alone cannot authenticate a connection after a path swap.
+	raw, err := conn.(*net.UnixConn).SyscallConn()
+	verified := false
+	if err == nil {
+		err = raw.Control(func(fd uintptr) {
+			verified = matchesUnixPeer(int(fd), d.PID, os.Geteuid())
+		})
+	}
+	if err != nil || !verified {
+		conn.Close()
+		return nil, unavailable()
+	}
+	return conn, nil
 }
 
 func writePrivate(path string, data []byte) error {

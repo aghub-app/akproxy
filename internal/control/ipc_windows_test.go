@@ -6,6 +6,7 @@ import (
 	"net/http/httptrace"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,13 +19,17 @@ import (
 
 func TestNamedPipeAndDiscoveryDACL(t *testing.T) {
 	root := t.TempDir()
-	h := startIPC(t, root)
-	want := `\\.\pipe\akproxy-` + desktop.AppName() + "-" + rootHash(root)
+	h := startIPC(t, strings.ToLower(root))
+	canonical, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `\\.\pipe\akproxy-` + desktop.AppName() + "-" + rootHash(canonical)
 	if h.owner.Endpoint != want || pipeSecurity != "D:P(A;;GA;;;OW)" {
 		t.Fatal("unexpected pipe or security descriptor")
 	}
 	checkIPC(t, h)
-	checkLocalPing(t, strings.ToLower(root))
+	checkLocalPing(t, root)
 	info, err := windows.GetNamedSecurityInfo(h.file, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)
