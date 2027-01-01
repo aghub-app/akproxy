@@ -1,10 +1,8 @@
 package desktop
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/url"
 	"os"
@@ -16,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
-	"gopkg.in/yaml.v3"
 )
 
 var reYAMLBacktickScalar = regexp.MustCompile("`[^`]*`")
@@ -31,293 +28,15 @@ func sanitizeYAMLDecodeError(err error) error {
 	return errors.New(reYAMLBacktickScalar.ReplaceAllString(err.Error(), "`<redacted>`"))
 }
 
-// looksLikeBcrypt mirrors the SDK's bcrypt format check (60-char $2a$/$2b$/$2y$
-// hash with cost 04..31 and valid bcrypt base64 alphabet) without adding an
-// external dependency to go.mod.
-func looksLikeBcrypt(s string) bool {
-	if len(s) != 60 || (s[:4] != "$2a$" && s[:4] != "$2b$" && s[:4] != "$2y$") || s[6] != '$' {
-		return false
-	}
-	cost, err := strconv.Atoi(s[4:6])
-	if err != nil || cost < 4 || cost > 31 {
-		return false
-	}
-	for _, c := range s[7:] {
-		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' && c != '/' {
-			return false
-		}
-	}
-	return true
-}
-
-var flatCredentialWeightSections = map[string]bool{
-	"gemini-api-key":       true,
-	"interactions-api-key": true,
-	"claude-api-key":       true,
-	"vertex-api-key":       true,
-	"codex-api-key":        true,
-	"xai-api-key":          true,
-	"meta-api-key":         true,
-}
-
-func derefYAMLAlias(node *yaml.Node) *yaml.Node {
-	seen := map[*yaml.Node]bool{}
-	for node != nil && node.Kind == yaml.AliasNode {
-		if seen[node] || node.Alias == nil {
-			return node
-		}
-		seen[node] = true
-		node = node.Alias
-	}
-	return node
-}
-
-// validateConfigAnchors enforces single-document anchor scoping (rejecting
-// cross-document aliases retained by yaml.v3's stream Decoder).
-func validateConfigAnchors(node *yaml.Node, anchors map[string]*yaml.Node) error {
-	if node == nil {
-		return nil
-	}
-	if node.Kind == yaml.AliasNode {
-		if target, ok := anchors[node.Value]; !ok || target != node.Alias {
-			return errors.New("undefined or cross-document YAML alias")
-		}
-		return nil
-	}
-	if node.Anchor != "" {
-		anchors[node.Anchor] = node
-	}
-	for _, child := range node.Content {
-		if err := validateConfigAnchors(child, anchors); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// validateRawWeightNodes enforces SDK weight.go semantics: explicit `weight`
-// keys on credential entries must be integer scalars (`!!int`, rejecting floats,
-// strings, and `!!null`) without descending into unrelated nested maps such as
-// `headers` or `models`.
-func validateRawWeightNodes(root *yaml.Node) error {
-	root = derefYAMLAlias(root)
-	if root == nil || root.Kind != yaml.MappingNode {
-		return nil
-	}
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		keyNode := derefYAMLAlias(root.Content[i])
-		if keyNode == nil || keyNode.Kind != yaml.ScalarNode {
-			continue
-		}
-		valNode := derefYAMLAlias(root.Content[i+1])
-		switch {
-		case flatCredentialWeightSections[keyNode.Value]:
-			if err := validateWeightSequence(valNode); err != nil {
-				return err
-			}
-		case keyNode.Value == "openai-compatibility":
-			if err := validateOpenAICompatWeights(valNode); err != nil {
-				return err
-			}
-		case keyNode.Value == "api-keys":
-			if err := validateV8APIKeysWeights(valNode); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func validateWeightSequence(seq *yaml.Node) error {
-	seq = derefYAMLAlias(seq)
-	if seq == nil || seq.Kind != yaml.SequenceNode {
-		return nil
-	}
-	for _, item := range seq.Content {
-		if err := validateWeightMappingDirect(item); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateWeightMappingDirect(mapping *yaml.Node) error {
-	mapping = derefYAMLAlias(mapping)
-	if mapping == nil || mapping.Kind != yaml.MappingNode {
-		return nil
-	}
-	for i := 0; i+1 < len(mapping.Content); i += 2 {
-		keyNode := derefYAMLAlias(mapping.Content[i])
-		if keyNode == nil || keyNode.Kind != yaml.ScalarNode || keyNode.Value != "weight" {
-			continue
-		}
-		valNode := derefYAMLAlias(mapping.Content[i+1])
-		if valNode == nil || valNode.Kind != yaml.ScalarNode || valNode.Tag != "!!int" {
-			return errors.New("weight must be an integer")
-		}
-		var weight int64
-		if err := valNode.Decode(&weight); err != nil {
-			return errors.New("weight must be an integer")
-		}
-	}
-	return nil
-}
-
-func validateOpenAICompatWeights(seq *yaml.Node) error {
-	seq = derefYAMLAlias(seq)
-	if seq == nil || seq.Kind != yaml.SequenceNode {
-		return nil
-	}
-	for _, provider := range seq.Content {
-		provider = derefYAMLAlias(provider)
-		if provider == nil || provider.Kind != yaml.MappingNode {
-			continue
-		}
-		for i := 0; i+1 < len(provider.Content); i += 2 {
-			keyNode := derefYAMLAlias(provider.Content[i])
-			if keyNode != nil && keyNode.Kind == yaml.ScalarNode && keyNode.Value == "api-key-entries" {
-				if err := validateWeightSequence(provider.Content[i+1]); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
-}
-
-func validateV8APIKeysWeights(node *yaml.Node) error {
-	node = derefYAMLAlias(node)
-	if node == nil || node.Kind != yaml.MappingNode {
-		return nil
-	}
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		provSeq := derefYAMLAlias(node.Content[i+1])
-		if provSeq == nil || provSeq.Kind != yaml.SequenceNode {
-			continue
-		}
-		for _, item := range provSeq.Content {
-			item = derefYAMLAlias(item)
-			if item == nil || item.Kind != yaml.MappingNode {
-				continue
-			}
-			if err := validateWeightMappingDirect(item); err != nil {
-				return err
-			}
-			for j := 0; j+1 < len(item.Content); j += 2 {
-				subKey := derefYAMLAlias(item.Content[j])
-				if subKey != nil && subKey.Kind == yaml.ScalarNode && (subKey.Value == "keys" || subKey.Value == "api-key-entries") {
-					if err := validateWeightSequence(item.Content[j+1]); err != nil {
-						return err
-					}
-				}
-			}
-		}
-	}
-	return nil
-}
-
-// validateYAMLDocumentShape rejects cross-document anchors, duplicate mapping
-// keys, alias cycles, and invalid anchor references within a single YAML doc.
-func validateYAMLDocumentShape(doc *yaml.Node) error {
-	if err := validateConfigAnchors(doc, map[string]*yaml.Node{}); err != nil {
-		return err
-	}
-	var shape any
-	if err := doc.Decode(&shape); err != nil {
-		return sanitizeYAMLDecodeError(err)
-	}
-	return nil
-}
-
-// ParseConfigBytesQuiet parses and validates config.yaml in a single pass using
-// the SDK's multi-doc YAML and non-logging startup semantic checks, without
-// invoking config.ParseConfigBytes (which logs warnings to stderr) and without
-// mutating disk.
+// ParseConfigBytesQuiet parses and validates config.yaml via the SDK's
+// canonical parser without mutating disk, redacting raw scalar values in
+// unmarshal errors.
 func ParseConfigBytesQuiet(raw []byte) (*config.Config, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	var doc yaml.Node
-	if err := dec.Decode(&doc); err != nil {
+	cfg, err := config.ParseConfigBytes(raw)
+	if err != nil {
 		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, sanitizeYAMLDecodeError(err))
 	}
-	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, NewAppError(ErrCodeConfigRead, "配置无法读取", "", nil)
-	}
-	if err := validateYAMLDocumentShape(&doc); err != nil {
-		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
-	}
-	if err := validateRawWeightNodes(doc.Content[0]); err != nil {
-		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
-	}
-	for {
-		var extra yaml.Node
-		err := dec.Decode(&extra)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, sanitizeYAMLDecodeError(err))
-		}
-		if err := validateYAMLDocumentShape(&extra); err != nil {
-			return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
-		}
-	}
-
-	var cfg config.Config
-	// Mirror SDK validateStartupConfig defaults required by CredentialInFlight.Validate().
-	cfg.CredentialInFlight.SnapshotInterval = "2s"
-	cfg.CredentialInFlight.StaleAfter = "10s"
-	cfg.CredentialInFlight.MaxPartBytes = 256 * 1024
-	cfg.CredentialInFlight.MaxPartCount = 64
-	cfg.CredentialInFlight.MaxRevisionBytes = 16 * 1024 * 1024
-	cfg.CredentialInFlight.MaxAggregateGroups = 100000
-	cfg.CredentialInFlight.MaxDetails = 10000
-	cfg.CredentialInFlight.MaxStringBytes = 256
-	cfg.CredentialInFlight.StagingRetention = "1m"
-
-	if err := doc.Content[0].Decode(&cfg); err != nil {
-		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, sanitizeYAMLDecodeError(err))
-	}
-	for _, entry := range cfg.TrustedProxies {
-		if entry == "" || strings.TrimSpace(entry) != entry {
-			return nil, NewAppError(ErrCodeConfigRead, "配置无法读取", "", nil)
-		}
-		if net.ParseIP(entry) == nil {
-			if _, _, err := net.ParseCIDR(entry); err != nil {
-				return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
-			}
-		}
-	}
-	cfg.CredentialConcurrency = cfg.CredentialConcurrency.WithDefaults()
-	if err := cfg.CredentialInFlight.Validate(); err != nil {
-		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
-	}
-	if err := cfg.ValidateCredentialWeights(); err != nil {
-		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
-	}
-	if err := cfg.Codex.LiveMediaRelay.Validate(); err != nil {
-		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
-	}
-	if err := cfg.Antigravity.Validate(); err != nil {
-		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
-	}
-	if err := cfg.Meta.Validate(); err != nil {
-		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
-	}
-	cfg.KVStore.ThoughtSignatureTTL = strings.TrimSpace(cfg.KVStore.ThoughtSignatureTTL)
-	cfg.KVStore.SyncMode = strings.ToLower(strings.TrimSpace(cfg.KVStore.SyncMode))
-	cfg.KVStore.SyncInterval = strings.TrimSpace(cfg.KVStore.SyncInterval)
-	if err := cfg.KVStore.Validate(); err != nil {
-		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
-	}
-	if secret := cfg.RemoteManagement.SecretKey; len(secret) > 72 && !looksLikeBcrypt(secret) {
-		return nil, NewAppError(ErrCodeConfigRead, "配置无法读取", "", nil)
-	}
-	cfg.NormalizePluginsConfig()
-	cfg.NormalizeClaudeConfig()
-	if err := cfg.ResolvePluginsDir(); err != nil && cfg.Plugins.Enabled {
-		return nil, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
-	}
-	return &cfg, nil
+	return cfg, nil
 }
 
 // ValidateSavedConfig runs pure read-only desktop service and startup invariant

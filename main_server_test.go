@@ -161,12 +161,6 @@ func TestServerHostLifecycleLockAndControlPlane(t *testing.T) {
 
 	paths := app.desktop.Paths()
 
-	// profile.json must record ownershipProtocol: 1 while host holds .akproxy.lock.
-	proto, err := desktop.ReadOwnershipProtocol(paths)
-	if err != nil || proto != desktop.OwnershipProtocolVersion {
-		t.Fatalf("ReadOwnershipProtocol() = (%d, %v), want (%d, nil)", proto, err, desktop.OwnershipProtocolVersion)
-	}
-
 	// Host must hold .akproxy.lock for its entire lifetime.
 	if _, err := desktop.AcquireProfileLock(paths.Root); !errors.Is(err, desktop.ErrProfileLocked) {
 		t.Fatalf("AcquireProfileLock while server running = %v, want ErrProfileLocked", err)

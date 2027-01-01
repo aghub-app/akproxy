@@ -473,7 +473,7 @@ func TestProbeLiveAndRuntimeEndToEndControl(t *testing.T) {
 	freePort := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
 
-	if _, err := desktop.InitializeProfile(paths, "127.0.0.1"); err != nil {
+	if err := desktop.Ensure(paths); err != nil {
 		t.Fatal(err)
 	}
 	rawCfg, err := os.ReadFile(paths.Config)

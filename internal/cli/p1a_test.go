@@ -33,150 +33,6 @@ func pickFreePort(t *testing.T) int {
 	return port
 }
 
-func TestInitCommand(t *testing.T) {
-	t.Setenv("AKPROXY_LANG", "en")
-	t.Setenv("AKPROXY_PORT", "")
-	t.Setenv("AKPROXY_CONFIG_DIR", "")
-
-	// 1. Flag validation failures leave empty dir untouched (exit 2, outcome: unchanged).
-	badDir := t.TempDir()
-	badPaths := desktop.ResolveDir(badDir)
-	for _, args := range [][]string{
-		{"init", "--migrate-lock", "--host", "127.0.0.1"},
-		{"init", "--host", ""},
-		{"init", "--host", "http://127.0.0.1"},
-		{"init", "--host", "127.0.0.1:8317"},
-		{"init", "--force-offline"},
-	} {
-		var out, errOut bytes.Buffer
-		err := Execute(&out, &errOut, append([]string{"--json"}, args...), WithPaths(badPaths))
-		if err == nil || ExitCode(err) != 2 || out.Len() != 0 {
-			t.Fatalf("args=%v: err=%v exit=%d out=%q stderr=%q", args, err, ExitCode(err), out.String(), errOut.String())
-		}
-		var env errorEnvelope
-		if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Outcome != OutcomeUnchanged {
-			t.Fatalf("args=%v invalid error envelope: %v raw=%q", args, uErr, errOut.String())
-		}
-		if entries, err := os.ReadDir(badDir); err != nil || len(entries) != 0 {
-			t.Fatalf("args=%v mutated empty dir: entries=%v err=%v", args, entries, err)
-		}
-	}
-
-	// 2. Empty Docker bind mount directory -> init --host 0.0.0.0 creates valid profile + ownershipProtocol=1.
-	emptyMount := t.TempDir()
-	mountPaths := desktop.ResolveDir(emptyMount)
-	var out, errOut bytes.Buffer
-	if err := Execute(&out, &errOut, []string{"init", "--host", "0.0.0.0", "--json"}, WithPaths(mountPaths)); err != nil {
-		t.Fatalf("init on empty mount failed: %v (stderr=%q)", err, errOut.String())
-	}
-	if errOut.Len() != 0 {
-		t.Fatalf("init --json stderr = %q", errOut.String())
-	}
-	var dto InitDTO
-	if err := json.Unmarshal(out.Bytes(), &dto); err != nil {
-		t.Fatalf("decode InitDTO: %v\n%s", err, out.String())
-	}
-	if dto.SchemaVersion != 1 || !dto.Initialized || !dto.Created || dto.Migrated || dto.OwnershipProtocol != 1 || dto.Host != "0.0.0.0" {
-		t.Fatalf("unexpected InitDTO: %+v", dto)
-	}
-	cfgBefore, err := desktop.ReadConfigQuiet(mountPaths.Config)
-	if err != nil || len(cfgBefore.APIKeys) == 0 {
-		t.Fatalf("config after init invalid: cfg=%+v err=%v", cfgBefore, err)
-	}
-	origKey := cfgBefore.APIKeys[0]
-
-	// 3. Re-running init on valid profile is idempotent and preserves existing client keys.
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"init", "--json"}, WithPaths(mountPaths)); err != nil {
-		t.Fatalf("idempotent init failed: %v (stderr=%q)", err, errOut.String())
-	}
-	dto = InitDTO{}
-	if err := json.Unmarshal(out.Bytes(), &dto); err != nil || !dto.Initialized || dto.Created || dto.OwnershipProtocol != 1 {
-		t.Fatalf("idempotent InitDTO = %+v err=%v", dto, err)
-	}
-	cfgAfter, err := desktop.ReadConfigQuiet(mountPaths.Config)
-	if err != nil || len(cfgAfter.APIKeys) == 0 || cfgAfter.APIKeys[0] != origKey {
-		t.Fatalf("idempotent init altered client key!")
-	}
-
-	// 4. Corrupt config.yaml MUST NOT be overwritten; returns CONFIG_READ_FAILED (exit 1).
-	corruptRoot := t.TempDir()
-	corruptPaths := desktop.ResolveDir(corruptRoot)
-	corruptBody := ":\n  - invalid: [yaml\n"
-	if err := os.WriteFile(corruptPaths.Config, []byte(corruptBody), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out.Reset()
-	errOut.Reset()
-	err = Execute(&out, &errOut, []string{"--json", "init"}, WithPaths(corruptPaths))
-	if err == nil || ExitCode(err) != 1 || out.Len() != 0 {
-		t.Fatalf("corrupt init: err=%v exit=%d out=%q stderr=%q", err, ExitCode(err), out.String(), errOut.String())
-	}
-	var env errorEnvelope
-	if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Code != string(desktop.ErrCodeConfigRead) || env.Error.Outcome != OutcomeUnchanged {
-		t.Fatalf("corrupt init envelope = %+v err=%v raw=%q", env, uErr, errOut.String())
-	}
-	gotCorrupt, err := os.ReadFile(corruptPaths.Config)
-	if err != nil || string(gotCorrupt) != corruptBody {
-		t.Fatalf("corrupt config.yaml was modified! got=%q", gotCorrupt)
-	}
-
-	// 5. --migrate-lock on uninitialized custom dir -> CONFIG_NOT_INITIALIZED (exit 2, zero files).
-	uninitCustom := t.TempDir()
-	out.Reset()
-	errOut.Reset()
-	err = Execute(&out, &errOut, []string{"--config-dir", uninitCustom, "--json", "init", "--migrate-lock"})
-	if err == nil || ExitCode(err) != 2 || out.Len() != 0 {
-		t.Fatalf("migrate uninit: err=%v exit=%d out=%q stderr=%q", err, ExitCode(err), out.String(), errOut.String())
-	}
-	env = errorEnvelope{}
-	if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Code != string(ErrCodeConfigNotInitialized) || env.Error.Outcome != OutcomeUnchanged {
-		t.Fatalf("migrate uninit envelope = %+v raw=%q", env, errOut.String())
-	}
-	if entries, err := os.ReadDir(uninitCustom); err != nil || len(entries) != 0 {
-		t.Fatalf("migrate uninit created files: %v", entries)
-	}
-
-	// 6. --migrate-lock on legacy valid profile writes profile.json (ownershipProtocol=1).
-	legacyPaths := setupIsolatedProfile(t, 8317, []string{"sk-legacy-key-111111"}, nil)
-	if proto, err := desktop.ReadOwnershipProtocol(legacyPaths); err != nil || proto != 0 {
-		t.Fatalf("legacy profile before migrate should have proto=0, got %d err=%v", proto, err)
-	}
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"init", "--migrate-lock", "--json"}, WithPaths(legacyPaths)); err != nil {
-		t.Fatalf("init --migrate-lock failed: %v (stderr=%q)", err, errOut.String())
-	}
-	dto = InitDTO{}
-	if err := json.Unmarshal(out.Bytes(), &dto); err != nil || !dto.Migrated || dto.Created || dto.OwnershipProtocol != 1 {
-		t.Fatalf("migrate InitDTO = %+v err=%v", dto, err)
-	}
-	if proto, err := desktop.ReadOwnershipProtocol(legacyPaths); err != nil || proto != 1 {
-		t.Fatalf("legacy profile after migrate proto=%d err=%v", proto, err)
-	}
-
-	// 7. Held .akproxy.lock causes CLI_DAEMON_CONFLICT on both `init` and `init --migrate-lock`.
-	heldLock, err := desktop.AcquireProfileLock(legacyPaths.Root)
-	if err != nil {
-		t.Fatalf("acquire lock: %v", err)
-	}
-	t.Cleanup(func() { _ = heldLock.Release() })
-	for _, args := range [][]string{{"init"}, {"init", "--migrate-lock"}} {
-		out.Reset()
-		errOut.Reset()
-		err := Execute(&out, &errOut, append([]string{"--json"}, args...), WithPaths(legacyPaths))
-		if err == nil || ExitCode(err) != 1 || out.Len() != 0 {
-			t.Fatalf("locked %v: err=%v exit=%d out=%q stderr=%q", args, err, ExitCode(err), out.String(), errOut.String())
-		}
-		env = errorEnvelope{}
-		if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Code != string(ErrCodeCLIDaemonConflict) || env.Error.Outcome != OutcomeUnchanged {
-			t.Fatalf("locked %v envelope = %+v raw=%q", args, env, errOut.String())
-		}
-	}
-	_ = heldLock.Release()
-}
-
 func TestLocalIPCBackendDiscoveryAndLifecycleCommands(t *testing.T) {
 	t.Setenv("AKPROXY_LANG", "en")
 	t.Setenv("AKPROXY_PORT", "")
@@ -189,9 +45,6 @@ func TestLocalIPCBackendDiscoveryAndLifecycleCommands(t *testing.T) {
 
 	savedPort := pickFreePort(t)
 	paths := setupIsolatedProfile(t, savedPort, []string{"sk-ipc-client-key-0001"}, nil)
-	if err := desktop.WriteOwnershipProtocol(paths); err != nil {
-		t.Fatal(err)
-	}
 
 	rt, err := desktop.NewRuntimeWithOptions(desktop.RuntimeOptions{
 		Paths:              paths,
@@ -1043,47 +896,7 @@ func TestP1aMargoPolishInvariants(t *testing.T) {
 		}
 	}
 
-	// 2. init --migrate-lock idempotence: second run reports migrated: false and "already migrated";
-	//    normal init on legacy profile reports migrated: true!
-	legacy1 := setupIsolatedProfile(t, 8317, []string{"sk-mig-idemp-111111"}, nil)
-	var out, errOut bytes.Buffer
-	if err := Execute(&out, &errOut, []string{"init", "--migrate-lock", "--json"}, WithPaths(legacy1)); err != nil {
-		t.Fatalf("first migrate-lock failed: %v", err)
-	}
-	var dto InitDTO
-	if err := json.Unmarshal(out.Bytes(), &dto); err != nil || !dto.Migrated {
-		t.Fatalf("first migrate-lock DTO = %+v err=%v", dto, err)
-	}
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"init", "--migrate-lock", "--json"}, WithPaths(legacy1)); err != nil {
-		t.Fatalf("second migrate-lock failed: %v", err)
-	}
-	dto = InitDTO{}
-	if err := json.Unmarshal(out.Bytes(), &dto); err != nil || dto.Migrated || dto.OwnershipProtocol != 1 {
-		t.Fatalf("second migrate-lock DTO = %+v (want migrated=false)", dto)
-	}
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"init", "--migrate-lock"}, WithPaths(legacy1)); err != nil {
-		t.Fatalf("second migrate-lock human failed: %v", err)
-	}
-	if !strings.Contains(out.String(), "already migrated") {
-		t.Fatalf("second migrate-lock human = %q, want 'already migrated'", out.String())
-	}
-
-	legacy2 := setupIsolatedProfile(t, 8317, []string{"sk-mig-init-222222"}, nil)
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"init", "--json"}, WithPaths(legacy2)); err != nil {
-		t.Fatalf("normal init on legacy profile failed: %v", err)
-	}
-	dto = InitDTO{}
-	if err := json.Unmarshal(out.Bytes(), &dto); err != nil || dto.Created || !dto.Migrated || dto.OwnershipProtocol != 1 {
-		t.Fatalf("normal init on legacy DTO = %+v (want created=false, migrated=true)", dto)
-	}
-
-	// 3. localIPCBackend.Status honors --port and AKPROXY_PORT parity.
+	// 2. localIPCBackend.Status honors --port and AKPROXY_PORT parity.
 	healthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
 			w.WriteHeader(http.StatusOK)
@@ -1114,8 +927,7 @@ func TestP1aMargoPolishInvariants(t *testing.T) {
 	}
 
 	// --port pointing at healthy alternate server -> reports that bound address.
-	out.Reset()
-	errOut.Reset()
+	var out, errOut bytes.Buffer
 	if err := Execute(&out, &errOut, []string{"--port", strconv.Itoa(altPort), "status", "--json"}, WithPaths(ipcPaths)); err != nil {
 		t.Fatalf("ipc status --port healthy failed: %v (stderr=%q)", err, errOut.String())
 	}
@@ -1318,8 +1130,8 @@ func TestHealthcheckWaitDiscoversLateRuntimeJSONAndEnglishDetailHygiene(t *testi
 	}
 	out.Reset()
 	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"--lang", "en", "--json", "init", "--migrate-lock"}, WithPaths(badPaths)); err == nil {
-		t.Fatal("expected init --migrate-lock to fail on outside auth-dir")
+	if err := Execute(&out, &errOut, []string{"--lang", "en", "--json", "serve"}, WithPaths(badPaths)); err == nil {
+		t.Fatal("expected serve to fail on outside auth-dir")
 	}
 	var authEnv errorEnvelope
 	if uErr := json.Unmarshal(errOut.Bytes(), &authEnv); uErr != nil {

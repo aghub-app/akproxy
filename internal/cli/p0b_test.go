@@ -448,7 +448,7 @@ func TestStatusCommandReadOnlyAndLiveProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	if uninitDTO.Initialized || uninitDTO.ProxyRunning || uninitDTO.BackendMode != BackendModeLocalOffline ||
-		uninitDTO.Capabilities.CanMutateOffline || uninitDTO.AppName != desktop.AppName() {
+		uninitDTO.AppName != desktop.AppName() {
 		t.Fatalf("uninit status DTO = %+v", uninitDTO)
 	}
 	if entries, err := os.ReadDir(uninitRoot); err != nil || len(entries) != 0 {

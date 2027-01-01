@@ -418,7 +418,6 @@ func (c *runtimeController) StatusPayload(version, mode string) (*StatusPayload,
 			CanManagePlugins:      false,
 			CanRunLivePluginUsage: false,
 			CanImportLocal:        false,
-			CanMutateOffline:      false,
 			SupportsRemoteLogin:   mode == desktop.RuntimeModeServer,
 		},
 	}

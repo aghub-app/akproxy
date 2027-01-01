@@ -74,7 +74,6 @@ type Capabilities struct {
 	CanManagePlugins      bool   `json:"canManagePlugins"`
 	CanRunLivePluginUsage bool   `json:"canRunLivePluginUsage"`
 	CanImportLocal        bool   `json:"canImportLocal"`
-	CanMutateOffline      bool   `json:"canMutateOffline"`
 	SupportsRemoteLogin   bool   `json:"supportsRemoteLogin"`
 }
 

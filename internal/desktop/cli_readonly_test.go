@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 func TestReadConfigQuietMatchesSDKValidation(t *testing.T) {
@@ -97,28 +95,6 @@ func TestReadConfigQuietMatchesSDKValidation(t *testing.T) {
 	openaiNullWeight := "host: \"127.0.0.1\"\nport: 8317\napi-keys:\n  - \"sk-valid\"\nopenai-compatibility:\n  - name: p1\n    base-url: https://example.com/v1\n    api-key-entries:\n      - api-key: \"k1\"\n        weight: null\n"
 	if _, err := ParseConfigBytesQuiet([]byte(openaiNullWeight)); err == nil {
 		t.Fatal("expected openai-compatibility api-key-entries weight: null to fail")
-	}
-	// v8 api-keys mapping: headers.weight passes, direct/keys weight null or float fails.
-	for _, tc := range []struct {
-		name    string
-		raw     string
-		wantErr bool
-	}{
-		{"v8 headers weight ok", "api-keys:\n  codex:\n    - api-key: \"k1\"\n      headers:\n        weight: \"1\"\n      keys:\n        - api-key: \"k2\"\n          weight: 3\n", false},
-		{"v8 group null weight", "api-keys:\n  codex:\n    - api-key: \"k1\"\n      weight: null\n", true},
-		{"v8 keys float weight", "api-keys:\n  codex:\n    - keys:\n        - api-key: \"k2\"\n          weight: 1.5\n", true},
-	} {
-		var n yaml.Node
-		if err := yaml.Unmarshal([]byte(tc.raw), &n); err != nil {
-			t.Fatalf("%s unmarshal: %v", tc.name, err)
-		}
-		err := validateRawWeightNodes(n.Content[0])
-		if tc.wantErr && err == nil {
-			t.Fatalf("%s expected error, got nil", tc.name)
-		}
-		if !tc.wantErr && err != nil {
-			t.Fatalf("%s unexpected error: %v", tc.name, err)
-		}
 	}
 	payloadWeight := "host: \"127.0.0.1\"\nport: 8317\napi-keys:\n  - \"sk-valid\"\npayload:\n  default:\n    - models:\n        - name: \"*\"\n      params:\n        weight: 1.5\n"
 	if _, err := ParseConfigBytesQuiet([]byte(payloadWeight)); err != nil {

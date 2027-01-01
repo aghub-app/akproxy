@@ -24,168 +24,6 @@ const (
 	envPublicURLKey     = "AKPROXY_PUBLIC_URL"
 )
 
-func initCommand(ctx *cliContext, lang Lang) *cobra.Command {
-	var host string
-	var migrateLock bool
-	cmd := &cobra.Command{
-		Use:   "init",
-		Short: tr(lang, "初始化配置目录或迁移旧版锁协议", "Initialize a profile directory or migrate a legacy profile lock"),
-		Args:  noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runInit(cmd.Context(), ctx, host, cmd.Flags().Changed("host"), migrateLock)
-		},
-	}
-	cmd.Flags().StringVar(&host, "host", "", tr(lang, "首次初始化写入 config.yaml 的监听地址或 IP（默认 127.0.0.1）", "Initial listen host/IP written to config.yaml (default 127.0.0.1)"))
-	cmd.Flags().BoolVar(&migrateLock, "migrate-lock", false, tr(lang, "为已存在的旧版无锁配置写入所有权锁协议标记", "Migrate an existing legacy profile to ownership protocol v1"))
-	return cmd
-}
-
-func runInit(reqCtx context.Context, ctx *cliContext, rawHost string, hostChanged, migrateLock bool) error {
-	if reqCtx != nil && reqCtx.Err() != nil {
-		return interruptedError(reqCtx.Err())
-	}
-	if migrateLock && hostChanged {
-		return usageError("conflicting_flags", map[string]string{
-			"flag":  "--migrate-lock",
-			"other": "--host",
-		}, nil)
-	}
-
-	initialHost := ""
-	if hostChanged {
-		trimmed := strings.TrimSpace(rawHost)
-		if trimmed == "" {
-			return usageError("empty_flag", map[string]string{"flag": "--host"}, nil)
-		}
-		validHost, err := validateListenHostFlag(trimmed, "")
-		if err != nil {
-			return err
-		}
-		initialHost = validHost
-	}
-
-	paths, err := ctx.paths()
-	if err != nil {
-		return err
-	}
-	lang := ctx.lang(false, "", false, "")
-
-	prevProto, _ := desktop.ReadOwnershipProtocol(paths)
-	wasInitialized, _ := desktop.IsProfileInitialized(paths)
-
-	if migrateLock {
-		if err := desktop.MigrateProfileLock(paths); err != nil {
-			if errors.Is(err, desktop.ErrProfileLocked) {
-				return newCLIError(ErrCodeCLIDaemonConflict, OutcomeUnchanged, 1, "", nil, err)
-			}
-			if errors.Is(err, desktop.ErrProfileNotInitialized) {
-				params := map[string]string{}
-				if ctx.customConfigDir {
-					params["custom"] = "true"
-					params["dir"] = paths.Root
-				}
-				return newCLIError(ErrCodeConfigNotInitialized, OutcomeUnchanged, 2, "", params, err)
-			}
-			return wrapWithOutcome(err, OutcomeUnchanged)
-		}
-		proto, _ := desktop.ReadOwnershipProtocol(paths)
-		if proto <= 0 {
-			proto = desktop.OwnershipProtocolVersion
-		}
-		migrated := prevProto < desktop.OwnershipProtocolVersion
-		outOutcome := OutcomeUnchanged
-		if migrated {
-			outOutcome = OutcomeApplied
-		}
-		dto := InitDTO{
-			SchemaVersion:     cliSchemaVersion,
-			ConfigDir:         paths.Root,
-			ConfigPath:        paths.Config,
-			Initialized:       true,
-			Created:           false,
-			Migrated:          migrated,
-			OwnershipProtocol: proto,
-		}
-		if ctx.flags.jsonOut {
-			return wrapPostMutationOutputError(writeJSONOut(ctx.stdout, dto), outOutcome)
-		}
-		if migrated {
-			_, writeErr := fmt.Fprintln(ctx.stdout, tr(lang,
-				fmt.Sprintf("已迁移配置目录所有权协议（ownershipProtocol=%d）：%s", proto, termsafe.Line(paths.Root)),
-				fmt.Sprintf("Migrated profile ownership protocol (ownershipProtocol=%d): %s", proto, termsafe.Line(paths.Root)),
-			))
-			return wrapPostMutationOutputError(writeErr, outOutcome)
-		}
-		_, writeErr := fmt.Fprintln(ctx.stdout, tr(lang,
-			fmt.Sprintf("配置目录所有权协议已是最新（ownershipProtocol=%d）：%s", proto, termsafe.Line(paths.Root)),
-			fmt.Sprintf("Profile ownership protocol is already migrated (ownershipProtocol=%d): %s", proto, termsafe.Line(paths.Root)),
-		))
-		return wrapPostMutationOutputError(writeErr, outOutcome)
-	}
-
-	created, err := desktop.InitializeProfile(paths, initialHost)
-	if err != nil {
-		if errors.Is(err, desktop.ErrProfileLocked) {
-			return newCLIError(ErrCodeCLIDaemonConflict, OutcomeUnchanged, 1, "", nil, err)
-		}
-		return wrapWithOutcome(err, OutcomeUnchanged)
-	}
-
-	proto, _ := desktop.ReadOwnershipProtocol(paths)
-	if proto <= 0 {
-		proto = desktop.OwnershipProtocolVersion
-	}
-	savedHost := initialHost
-	if cfg, cfgErr := desktop.ReadConfigQuiet(paths.Config); cfgErr == nil && cfg != nil {
-		if strings.TrimSpace(cfg.Host) != "" {
-			savedHost = strings.TrimSpace(cfg.Host)
-		} else {
-			savedHost = "0.0.0.0"
-		}
-	}
-	if savedHost == "" {
-		savedHost = "127.0.0.1"
-	}
-
-	migrated := !created && wasInitialized && prevProto < desktop.OwnershipProtocolVersion && proto >= desktop.OwnershipProtocolVersion
-	dto := InitDTO{
-		SchemaVersion:     cliSchemaVersion,
-		ConfigDir:         paths.Root,
-		ConfigPath:        paths.Config,
-		Initialized:       true,
-		Created:           created,
-		Migrated:          migrated,
-		OwnershipProtocol: proto,
-		Host:              savedHost,
-	}
-	outOutcome := OutcomeUnchanged
-	if created || migrated {
-		outOutcome = OutcomeApplied
-	}
-	if ctx.flags.jsonOut {
-		return wrapPostMutationOutputError(writeJSONOut(ctx.stdout, dto), outOutcome)
-	}
-	if created {
-		_, writeErr := fmt.Fprintln(ctx.stdout, tr(lang,
-			fmt.Sprintf("已初始化配置目录（host=%s，ownershipProtocol=%d）：%s", termsafe.Line(savedHost), proto, termsafe.Line(paths.Root)),
-			fmt.Sprintf("Initialized profile (host=%s, ownershipProtocol=%d): %s", termsafe.Line(savedHost), proto, termsafe.Line(paths.Root)),
-		))
-		return wrapPostMutationOutputError(writeErr, outOutcome)
-	}
-	if migrated {
-		_, writeErr := fmt.Fprintln(ctx.stdout, tr(lang,
-			fmt.Sprintf("配置目录已初始化并已迁移所有权协议（ownershipProtocol=%d）：%s", proto, termsafe.Line(paths.Root)),
-			fmt.Sprintf("Profile already initialized; migrated ownership protocol (ownershipProtocol=%d): %s", proto, termsafe.Line(paths.Root)),
-		))
-		return wrapPostMutationOutputError(writeErr, outOutcome)
-	}
-	_, writeErr := fmt.Fprintln(ctx.stdout, tr(lang,
-		fmt.Sprintf("配置目录已初始化（ownershipProtocol=%d）：%s", proto, termsafe.Line(paths.Root)),
-		fmt.Sprintf("Profile already initialized (ownershipProtocol=%d): %s", proto, termsafe.Line(paths.Root)),
-	))
-	return wrapPostMutationOutputError(writeErr, outOutcome)
-}
-
 func serveCommand(ctx *cliContext, lang Lang) *cobra.Command {
 	var initFlag bool
 	var host string
@@ -316,7 +154,7 @@ func runServe(reqCtx context.Context, ctx *cliContext, opts serveOpts) error {
 	}
 	lang := ctx.lang(false, "", false, "")
 
-	// Pre-check corrupt existing config or profile.json before touching .akproxy.lock.
+	// Pre-check corrupt existing config before touching .akproxy.lock.
 	if _, statErr := os.Stat(paths.Config); statErr == nil {
 		if _, initErr := desktop.IsProfileInitialized(paths); initErr != nil {
 			return wrapWithOutcome(initErr, OutcomeUnchanged)
@@ -326,9 +164,6 @@ func runServe(reqCtx context.Context, ctx *cliContext, opts serveOpts) error {
 			desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, statErr),
 			OutcomeUnchanged,
 		)
-	}
-	if _, protoErr := desktop.ReadOwnershipProtocol(paths); protoErr != nil {
-		return wrapWithOutcome(protoErr, OutcomeUnchanged)
 	}
 
 	// Avoid creating .akproxy.lock or missing dirs when a custom --config-dir
@@ -385,17 +220,6 @@ func runServe(reqCtx context.Context, ctx *cliContext, opts serveOpts) error {
 			return wrapWithOutcome(initErr, OutcomeUnchanged)
 		}
 		if created {
-			persisted = true
-		}
-	} else {
-		proto, protoErr := desktop.ReadOwnershipProtocol(paths)
-		if protoErr != nil {
-			return wrapWithOutcome(protoErr, OutcomeUnchanged)
-		}
-		if proto < desktop.OwnershipProtocolVersion {
-			if err := desktop.WriteOwnershipProtocol(paths); err != nil {
-				return wrapWithOutcome(err, OutcomeUnchanged)
-			}
 			persisted = true
 		}
 	}

@@ -16,8 +16,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
-const offlineWriteLockTimeout = 250 * time.Millisecond
-
 var (
 	// ErrAmbiguousClientKeyRef indicates a client key prefix or label matched multiple keys.
 	ErrAmbiguousClientKeyRef = errors.New("ambiguous client key reference")
@@ -100,86 +98,6 @@ type LoginRequest struct {
 // LoginResult is returned when a subscription login or reauthorization succeeds.
 type LoginResult struct {
 	Account AccountRecord `json:"account"`
-}
-
-// WithOfflineWriteLock guards offline CLI mutations with the exclusive profile lock,
-// profile initialization gate, and legacy ownership protocol migration check.
-func WithOfflineWriteLock(ctx context.Context, paths Paths, allowDefaultAutoInit bool, fn func() error) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if strings.TrimSpace(paths.Root) == "" || strings.TrimSpace(paths.Config) == "" || strings.TrimSpace(paths.Auth) == "" {
-		return WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeConfigRead, "配置路径无效", "", nil))
-	}
-
-	// Pre-flight check when no lock file exists yet so rejected offline writes
-	// (uninitialized custom dir, corrupt config, or legacy unmigrated profile)
-	// create zero files on disk — not even .akproxy.lock.
-	lockPath := ProfileLockPath(paths.Root)
-	_, lockStatErr := os.Stat(lockPath)
-	lockFileExists := lockStatErr == nil
-	if !lockFileExists {
-		if rootInfo, err := os.Stat(paths.Root); err == nil && !rootInfo.IsDir() {
-			return WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeConfigRead, "配置目录不是文件夹", "", nil))
-		}
-		initialized, initErr := IsProfileInitialized(paths)
-		if initErr != nil {
-			return WrapOutcomeError(OutcomeUnchanged, initErr)
-		}
-		if !initialized {
-			if !allowDefaultAutoInit {
-				return WrapOutcomeError(OutcomeUnchanged, ErrProfileNotInitialized)
-			}
-		} else {
-			proto, protoErr := ReadOwnershipProtocol(paths)
-			if protoErr != nil {
-				return WrapOutcomeError(OutcomeUnchanged, protoErr)
-			}
-			if proto < OwnershipProtocolVersion {
-				return WrapOutcomeError(OutcomeUnchanged, ErrProfileMigrationRequired)
-			}
-		}
-	}
-
-	lockCtx, cancel := context.WithTimeout(ctx, offlineWriteLockTimeout)
-	defer cancel()
-	lock, err := AcquireProfileLockContext(lockCtx, paths.Root)
-	if err != nil {
-		return WrapOutcomeError(OutcomeUnchanged, err)
-	}
-	defer func() {
-		_ = lock.Release()
-	}()
-
-	// Re-verify profile state and ownership protocol while holding the exclusive lock.
-	initialized, err := IsProfileInitialized(paths)
-	if err != nil {
-		return WrapOutcomeError(OutcomeUnchanged, err)
-	}
-	if !initialized {
-		if !allowDefaultAutoInit {
-			return WrapOutcomeError(OutcomeUnchanged, ErrProfileNotInitialized)
-		}
-		if _, err := InitializeProfileLocked(lock, paths, "127.0.0.1"); err != nil {
-			return WrapOutcomeError(OutcomeUnchanged, err)
-		}
-	} else {
-		proto, err := ReadOwnershipProtocol(paths)
-		if err != nil {
-			return WrapOutcomeError(OutcomeUnchanged, err)
-		}
-		if proto < OwnershipProtocolVersion {
-			return WrapOutcomeError(OutcomeUnchanged, ErrProfileMigrationRequired)
-		}
-	}
-
-	if fn == nil {
-		return nil
-	}
-	return fn()
 }
 
 // --- Client API Keys ---
@@ -471,32 +389,11 @@ func (r *Runtime) AddClientKey(value, label string) (ClientKeyRecord, error) {
 		r.editMu.Unlock()
 		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, err)
 	}
-	rec, err := addClientKeyCore(r.paths, cfg, value, label, func(c *config.Config) error {
-		return r.persistEditedConfigLocked(c)
-	})
+	rec, err := addClientKeyCore(r.paths, cfg, value, label, r.persistEditedConfigLocked)
 	r.editMu.Unlock()
 	if err == nil && r.emit != nil {
 		r.emit("server:status", mustStatus(r))
 	}
-	return rec, err
-}
-
-// AddClientKeyOffline adds a client API key under the exclusive offline profile lock.
-func AddClientKeyOffline(ctx context.Context, paths Paths, allowDefaultAutoInit bool, value, label string) (ClientKeyRecord, error) {
-	var rec ClientKeyRecord
-	err := WithOfflineWriteLock(ctx, paths, allowDefaultAutoInit, func() error {
-		cfg, err := ReadConfigQuiet(paths.Config)
-		if err != nil {
-			return WrapOutcomeError(OutcomeUnchanged, err)
-		}
-		rec, err = addClientKeyCore(paths, cfg, value, label, func(c *config.Config) error {
-			if err := saveConfig(paths.Config, c); err != nil {
-				return WrapOutcomeError(OutcomeUnchanged, err)
-			}
-			return nil
-		})
-		return err
-	})
 	return rec, err
 }
 
@@ -551,26 +448,6 @@ func (r *Runtime) LabelClientKey(stableRef, label string, clear bool) (ClientKey
 		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, err)
 	}
 	return labelClientKeyCore(r.paths, cfg, stableRef, label, clear)
-}
-
-// LabelClientKeyOffline sets or clears a client key's label under the exclusive offline profile lock.
-func LabelClientKeyOffline(ctx context.Context, paths Paths, allowDefaultAutoInit bool, stableRef, label string, clear bool) (ClientKeyRecord, error) {
-	if strings.TrimSpace(stableRef) == "" {
-		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeNotFound, "请指定客户端密钥标识", "", map[string]string{"resource": "client_key", "reason": "invalid_ref"}))
-	}
-	if !clear && sanitizeKeyLabel(label) == "" {
-		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeConfigWrite, "标签不能为空", "", map[string]string{"resource": "client_key", "reason": "invalid_value"}))
-	}
-	var rec ClientKeyRecord
-	err := WithOfflineWriteLock(ctx, paths, allowDefaultAutoInit, func() error {
-		cfg, err := ReadConfigQuiet(paths.Config)
-		if err != nil {
-			return WrapOutcomeError(OutcomeUnchanged, err)
-		}
-		rec, err = labelClientKeyCore(paths, cfg, stableRef, label, clear)
-		return err
-	})
-	return rec, err
 }
 
 func rotateClientKeyCore(paths Paths, cfg *config.Config, stableRef string, persistConfig func(*config.Config) error) (ClientKeyRecord, error) {
@@ -647,35 +524,11 @@ func (r *Runtime) RotateClientKey(stableRef string) (ClientKeyRecord, error) {
 		r.editMu.Unlock()
 		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, err)
 	}
-	rec, err := rotateClientKeyCore(r.paths, cfg, stableRef, func(c *config.Config) error {
-		return r.persistEditedConfigLocked(c)
-	})
+	rec, err := rotateClientKeyCore(r.paths, cfg, stableRef, r.persistEditedConfigLocked)
 	r.editMu.Unlock()
 	if err == nil && r.emit != nil {
 		r.emit("server:status", mustStatus(r))
 	}
-	return rec, err
-}
-
-// RotateClientKeyOffline rotates a client API key under the exclusive offline profile lock.
-func RotateClientKeyOffline(ctx context.Context, paths Paths, allowDefaultAutoInit bool, stableRef string) (ClientKeyRecord, error) {
-	if strings.TrimSpace(stableRef) == "" {
-		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeNotFound, "请指定客户端密钥标识", "", map[string]string{"resource": "client_key", "reason": "invalid_ref"}))
-	}
-	var rec ClientKeyRecord
-	err := WithOfflineWriteLock(ctx, paths, allowDefaultAutoInit, func() error {
-		cfg, err := ReadConfigQuiet(paths.Config)
-		if err != nil {
-			return WrapOutcomeError(OutcomeUnchanged, err)
-		}
-		rec, err = rotateClientKeyCore(paths, cfg, stableRef, func(c *config.Config) error {
-			if err := saveConfig(paths.Config, c); err != nil {
-				return WrapOutcomeError(OutcomeUnchanged, err)
-			}
-			return nil
-		})
-		return err
-	})
 	return rec, err
 }
 
@@ -742,35 +595,11 @@ func (r *Runtime) DeleteClientKey(stableRef string) (ClientKeyRecord, error) {
 		r.editMu.Unlock()
 		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, err)
 	}
-	rec, err := deleteClientKeyCore(r.paths, cfg, stableRef, func(c *config.Config) error {
-		return r.persistEditedConfigLocked(c)
-	})
+	rec, err := deleteClientKeyCore(r.paths, cfg, stableRef, r.persistEditedConfigLocked)
 	r.editMu.Unlock()
 	if err == nil && r.emit != nil {
 		r.emit("server:status", mustStatus(r))
 	}
-	return rec, err
-}
-
-// DeleteClientKeyOffline removes a client API key under the exclusive offline profile lock.
-func DeleteClientKeyOffline(ctx context.Context, paths Paths, allowDefaultAutoInit bool, stableRef string) (ClientKeyRecord, error) {
-	if strings.TrimSpace(stableRef) == "" {
-		return ClientKeyRecord{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeNotFound, "请指定客户端密钥标识", "", map[string]string{"resource": "client_key", "reason": "invalid_ref"}))
-	}
-	var rec ClientKeyRecord
-	err := WithOfflineWriteLock(ctx, paths, allowDefaultAutoInit, func() error {
-		cfg, err := ReadConfigQuiet(paths.Config)
-		if err != nil {
-			return WrapOutcomeError(OutcomeUnchanged, err)
-		}
-		rec, err = deleteClientKeyCore(paths, cfg, stableRef, func(c *config.Config) error {
-			if err := saveConfig(paths.Config, c); err != nil {
-				return WrapOutcomeError(OutcomeUnchanged, err)
-			}
-			return nil
-		})
-		return err
-	})
 	return rec, err
 }
 
@@ -919,55 +748,6 @@ func (r *Runtime) ListProviderTemplates(ctx context.Context, refresh bool, searc
 	return filterProviderTemplates(templates, search), nil
 }
 
-// AddTemplateSourceOffline validates inputs, acquires the exclusive offline lock,
-// probes the template endpoint, and persists the new custom source.
-func AddTemplateSourceOffline(ctx context.Context, paths Paths, allowDefaultAutoInit bool, templateID, apiKey string) (APISource, error) {
-	templateID = strings.TrimSpace(templateID)
-	apiKey = strings.TrimSpace(apiKey)
-	if templateID == "" {
-		return APISource{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeTemplateNotSelected, "未选择提供商模板", "", nil))
-	}
-	if apiKey == "" {
-		return APISource{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeEmptyAPIKey, "API Key 不能为空", "", nil))
-	}
-	var out APISource
-	err := WithOfflineWriteLock(ctx, paths, allowDefaultAutoInit, func() error {
-		rt := newOfflineRuntime(paths)
-		defer closeOfflineRuntime(rt)
-		var addErr error
-		out, addErr = rt.AddTemplateSource(templateID, apiKey)
-		if addErr != nil {
-			return WrapOutcomeError(OutcomeUnchanged, addErr)
-		}
-		return nil
-	})
-	return out, err
-}
-
-// AddCustomSourceOffline validates URL and API key upfront, acquires the exclusive offline lock,
-// probes upstream models before committing, and persists the new custom source.
-func AddCustomSourceOffline(ctx context.Context, paths Paths, allowDefaultAutoInit bool, apiKey, rawBaseURL string) (APISource, error) {
-	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" {
-		return APISource{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeEmptyAPIKey, "API Key 不能为空", "", nil))
-	}
-	if _, err := NormalizeCustomBaseURL(rawBaseURL); err != nil {
-		return APISource{}, WrapOutcomeError(OutcomeUnchanged, err)
-	}
-	var out APISource
-	err := WithOfflineWriteLock(ctx, paths, allowDefaultAutoInit, func() error {
-		rt := newOfflineRuntime(paths)
-		defer closeOfflineRuntime(rt)
-		var addErr error
-		out, addErr = rt.AddCustomSource(apiKey, rawBaseURL)
-		if addErr != nil {
-			return WrapOutcomeError(OutcomeUnchanged, addErr)
-		}
-		return nil
-	})
-	return out, err
-}
-
 // RefreshCustomSource re-probes one custom API source and hot-reloads on a live Runtime.
 func (r *Runtime) RefreshCustomSource(id string) (APISource, error) {
 	if r == nil {
@@ -992,23 +772,6 @@ func (r *Runtime) RefreshCustomSource(id string) (APISource, error) {
 	return out, nil
 }
 
-// RefreshCustomSourceOffline re-probes one custom API source under the exclusive offline lock.
-func RefreshCustomSourceOffline(ctx context.Context, paths Paths, allowDefaultAutoInit bool, id string) (APISource, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return APISource{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeNotFound, "没有指定来源", "", map[string]string{"resource": "source"}))
-	}
-	var out APISource
-	err := WithOfflineWriteLock(ctx, paths, allowDefaultAutoInit, func() error {
-		rt := newOfflineRuntime(paths)
-		defer closeOfflineRuntime(rt)
-		var refreshErr error
-		out, refreshErr = rt.RefreshCustomSource(id)
-		return refreshErr
-	})
-	return out, err
-}
-
 // DeleteCustomSource deletes one custom API source on a live Runtime.
 func (r *Runtime) DeleteCustomSource(id string) error {
 	if r == nil {
@@ -1030,19 +793,6 @@ func (r *Runtime) DeleteCustomSource(id string) error {
 		return WrapOutcomeError(OutcomeUnchanged, err)
 	}
 	return nil
-}
-
-// DeleteCustomSourceOffline deletes one custom API source under the exclusive offline lock.
-func DeleteCustomSourceOffline(ctx context.Context, paths Paths, allowDefaultAutoInit bool, id string) error {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeNotFound, "没有指定来源", "", map[string]string{"resource": "source"}))
-	}
-	return WithOfflineWriteLock(ctx, paths, allowDefaultAutoInit, func() error {
-		rt := newOfflineRuntime(paths)
-		defer closeOfflineRuntime(rt)
-		return rt.DeleteCustomSource(id)
-	})
 }
 
 // --- Accounts & Subscriptions (10 Built-in Services) ---
@@ -1373,25 +1123,6 @@ func (r *Runtime) LoginAccount(ctx context.Context, req LoginRequest) (LoginResu
 	return LoginResult{Account: oauthAccountToRecord(svc, record, r.activeAccount(record.ID))}, nil
 }
 
-// LoginAccountOffline performs a built-in subscription login under the exclusive offline lock.
-func LoginAccountOffline(ctx context.Context, paths Paths, allowDefaultAutoInit bool, req LoginRequest) (LoginResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if _, _, err := validateLoginRequestUpfront(defaultRegistry, req); err != nil {
-		return LoginResult{}, err
-	}
-	var res LoginResult
-	err := WithOfflineWriteLock(ctx, paths, allowDefaultAutoInit, func() error {
-		rt := newOfflineRuntime(paths)
-		defer closeOfflineRuntime(rt)
-		var loginErr error
-		res, loginErr = rt.LoginAccount(ctx, req)
-		return loginErr
-	})
-	return res, err
-}
-
 // ReauthorizeAccountWithOptions reauthorizes an existing OAuth/device account in place using
 // sameAccountStore, rejecting key plans and legacy timestamp Kimi files without stable IDs.
 func (r *Runtime) ReauthorizeAccountWithOptions(ctx context.Context, id string, req LoginRequest) (LoginResult, error) {
@@ -1426,26 +1157,6 @@ func (r *Runtime) ReauthorizeAccountWithOptions(ctx context.Context, id string, 
 		return LoginResult{}, err
 	}
 	return LoginResult{Account: oauthAccountToRecord(route.service, record, r.activeAccount(record.ID))}, nil
-}
-
-// ReauthorizeAccountOffline reauthorizes an existing OAuth/device account under the exclusive offline lock.
-func ReauthorizeAccountOffline(ctx context.Context, paths Paths, allowDefaultAutoInit bool, id string, req LoginRequest) (LoginResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return LoginResult{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeInvalidAccount, "没有指定账号", "", map[string]string{"reason": "empty"}))
-	}
-	var res LoginResult
-	err := WithOfflineWriteLock(ctx, paths, allowDefaultAutoInit, func() error {
-		rt := newOfflineRuntime(paths)
-		defer closeOfflineRuntime(rt)
-		var reauthErr error
-		res, reauthErr = rt.ReauthorizeAccountWithOptions(ctx, id, req)
-		return reauthErr
-	})
-	return res, err
 }
 
 func (r *Runtime) runLoginWithRequest(parentCtx context.Context, route loginRoute, target *reauthTarget, req LoginRequest) (*coreauth.Auth, error) {
@@ -1611,23 +1322,6 @@ func (r *Runtime) RefreshAccount(id string) (AccountRecord, error) {
 	return AccountRecord{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeNotFound, "账号不存在", "", map[string]string{"resource": "account"}))
 }
 
-// RefreshAccountOffline refreshes a key-plan subscription account under the exclusive offline lock.
-func RefreshAccountOffline(ctx context.Context, paths Paths, allowDefaultAutoInit bool, id string) (AccountRecord, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return AccountRecord{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeNotFound, "账号不存在", "", map[string]string{"resource": "account"}))
-	}
-	var out AccountRecord
-	err := WithOfflineWriteLock(ctx, paths, allowDefaultAutoInit, func() error {
-		rt := newOfflineRuntime(paths)
-		defer closeOfflineRuntime(rt)
-		var refreshErr error
-		out, refreshErr = rt.RefreshAccount(id)
-		return refreshErr
-	})
-	return out, err
-}
-
 // DeleteManagedAccount deletes either a key-plan subscription record (sources.json)
 // or an OAuth/device account file (auths/) on a live Runtime.
 func (r *Runtime) DeleteManagedAccount(id string) (AccountRecord, error) {
@@ -1686,21 +1380,4 @@ func (r *Runtime) DeleteManagedAccount(id string) (AccountRecord, error) {
 	}
 
 	return AccountRecord{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeNotFound, "账号不存在", "", map[string]string{"resource": "account"}))
-}
-
-// DeleteManagedAccountOffline deletes a key-plan or OAuth/device account under the exclusive offline lock.
-func DeleteManagedAccountOffline(ctx context.Context, paths Paths, allowDefaultAutoInit bool, id string) (AccountRecord, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return AccountRecord{}, WrapOutcomeError(OutcomeUnchanged, NewAppError(ErrCodeInvalidAccount, "没有指定账号", "", map[string]string{"reason": "empty"}))
-	}
-	var deleted AccountRecord
-	err := WithOfflineWriteLock(ctx, paths, allowDefaultAutoInit, func() error {
-		rt := newOfflineRuntime(paths)
-		defer closeOfflineRuntime(rt)
-		var delErr error
-		deleted, delErr = rt.DeleteManagedAccount(id)
-		return delErr
-	})
-	return deleted, err
 }

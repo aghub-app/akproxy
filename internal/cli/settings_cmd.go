@@ -11,6 +11,7 @@ import (
 
 	"akproxy/internal/desktop"
 	"akproxy/internal/termsafe"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	"github.com/spf13/cobra"
 )
 
@@ -384,12 +385,13 @@ func buildSettingsValidation(paths desktop.Paths, lang Lang) SettingsValidateDTO
 	}
 
 	// 1. config.yaml (required for initialized profile)
-	cfgResult, initialized := validateConfigYAMLFile(paths, lang)
-	dto.Initialized = initialized
+	cfgResult, cfg := validateConfigYAMLFile(paths, lang)
+	dto.Initialized = cfg != nil && cfgResult.Valid
 	dto.Files = append(dto.Files, cfgResult)
 
 	// 2. sources.json (optional; pure read-only v1/v2 decode)
-	dto.Files = append(dto.Files, validateSourcesFile(paths, lang))
+	sourcesResult, _ := validateSourcesFile(paths, lang)
+	dto.Files = append(dto.Files, sourcesResult)
 
 	// 3. app.json (optional)
 	dto.Files = append(dto.Files, validateAppJSONFile(paths.Root, lang))
@@ -409,7 +411,7 @@ func buildSettingsValidation(paths desktop.Paths, lang Lang) SettingsValidateDTO
 	return dto
 }
 
-func validateConfigYAMLFile(paths desktop.Paths, lang Lang) (FileValidationDTO, bool) {
+func validateConfigYAMLFile(paths desktop.Paths, lang Lang) (FileValidationDTO, *config.Config) {
 	item := FileValidationDTO{
 		File: "config.yaml",
 		Path: paths.Config,
@@ -422,7 +424,7 @@ func validateConfigYAMLFile(paths desktop.Paths, lang Lang) (FileValidationDTO, 
 			item.Status = CheckFail
 			item.Code = string(ErrCodeConfigNotInitialized)
 			item.Message = tr(lang, "配置文件不存在（尚未初始化）", "Configuration file does not exist (not initialized)")
-			return item, false
+			return item, nil
 		}
 		appErr := desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err)
 		item.Exists = true
@@ -431,7 +433,7 @@ func validateConfigYAMLFile(paths desktop.Paths, lang Lang) (FileValidationDTO, 
 		item.Code = string(appErr.Code)
 		item.Message = formatErrorMessage(appErr, lang)
 		item.Detail = sanitizeErrorDetail(appErr.Detail, item.Message)
-		return item, false
+		return item, nil
 	}
 	if info.IsDir() {
 		item.Exists = true
@@ -439,7 +441,7 @@ func validateConfigYAMLFile(paths desktop.Paths, lang Lang) (FileValidationDTO, 
 		item.Status = CheckFail
 		item.Code = string(desktop.ErrCodeConfigRead)
 		item.Message = tr(lang, "config.yaml 是目录而非文件", "config.yaml is a directory, not a regular file")
-		return item, false
+		return item, nil
 	}
 	item.Exists = true
 
@@ -451,7 +453,7 @@ func validateConfigYAMLFile(paths desktop.Paths, lang Lang) (FileValidationDTO, 
 		item.Code = string(appErr.Code)
 		item.Message = formatErrorMessage(appErr, lang)
 		item.Detail = sanitizeErrorDetail(appErr.Detail, item.Message)
-		return item, false
+		return item, nil
 	}
 
 	// Semantic invariants matching desktop startup & service rules.
@@ -462,16 +464,16 @@ func validateConfigYAMLFile(paths desktop.Paths, lang Lang) (FileValidationDTO, 
 		item.Code = string(appErr.Code)
 		item.Message = formatErrorMessage(appErr, lang)
 		item.Detail = sanitizeErrorDetail(appErr.Detail, item.Message)
-		return item, false
+		return item, cfg
 	}
 
 	item.Valid = true
 	item.Status = CheckOK
 	item.Message = tr(lang, "有效", "Valid")
-	return item, true
+	return item, cfg
 }
 
-func validateSourcesFile(paths desktop.Paths, lang Lang) FileValidationDTO {
+func validateSourcesFile(paths desktop.Paths, lang Lang) (FileValidationDTO, desktop.SourcesReadOnlySnapshot) {
 	path := filepath.Join(paths.Root, "sources.json")
 	item := FileValidationDTO{
 		File: "sources.json",
@@ -486,13 +488,13 @@ func validateSourcesFile(paths desktop.Paths, lang Lang) FileValidationDTO {
 		item.Code = string(appErr.Code)
 		item.Message = formatErrorMessage(appErr, lang)
 		item.Detail = sanitizeErrorDetail(appErr.Detail, item.Message)
-		return item
+		return item, snap
 	}
 	if !snap.Present {
 		item.Valid = true
 		item.Status = CheckOK
 		item.Message = tr(lang, "未创建（可选）", "Not present (optional)")
-		return item
+		return item, snap
 	}
 	if snap.LegacyV1 {
 		item.Valid = true
@@ -501,7 +503,7 @@ func validateSourcesFile(paths desktop.Paths, lang Lang) FileValidationDTO {
 			fmt.Sprintf("遗留 v1 格式（已纯只读解码，%d 个来源）", snap.TotalCount),
 			fmt.Sprintf("Legacy v1 format (decoded read-only, %d sources)", snap.TotalCount),
 		)
-		return item
+		return item, snap
 	}
 	item.Valid = true
 	item.Status = CheckOK
@@ -509,7 +511,7 @@ func validateSourcesFile(paths desktop.Paths, lang Lang) FileValidationDTO {
 		fmt.Sprintf("有效 v2（%d 个来源）", snap.TotalCount),
 		fmt.Sprintf("Valid v2 (%d sources)", snap.TotalCount),
 	)
-	return item
+	return item, snap
 }
 
 func validateAppJSONFile(root string, lang Lang) FileValidationDTO {

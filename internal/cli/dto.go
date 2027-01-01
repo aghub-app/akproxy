@@ -220,18 +220,6 @@ type VersionDTO struct {
 	DefaultPort   int    `json:"defaultPort"`
 }
 
-// InitDTO is the CLI-owned JSON output for `init --json`.
-type InitDTO struct {
-	SchemaVersion     int    `json:"schemaVersion"`
-	ConfigDir         string `json:"configDir"`
-	ConfigPath        string `json:"configPath"`
-	Initialized       bool   `json:"initialized"`
-	Created           bool   `json:"created"`
-	Migrated          bool   `json:"migrated"`
-	OwnershipProtocol int    `json:"ownershipProtocol"`
-	Host              string `json:"host,omitempty"`
-}
-
 // ServiceActionDTO is the CLI-owned JSON output for `start`, `stop`, `restart`, and `port-fix` (`--json`).
 type ServiceActionDTO struct {
 	SchemaVersion int         `json:"schemaVersion"`

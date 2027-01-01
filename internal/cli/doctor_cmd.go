@@ -172,53 +172,21 @@ func runLocalDoctor(reqCtx context.Context, ctx *cliContext, opts DoctorOptions,
 
 func doctorConfigCheck(paths desktop.Paths, lang Lang, redact bool) (DoctorCheckDTO, *config.Config, bool, bool, bool) {
 	name := tr(lang, "主配置 (config.yaml)", "Config (config.yaml)")
-	info, err := os.Stat(paths.Config)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			appName := termsafe.Line(desktop.AppName())
-			return DoctorCheckDTO{
-				ID:      "config",
-				Name:    name,
-				Status:  CheckWarn,
-				Summary: tr(lang, "配置尚未初始化", "Profile is not initialized yet"),
-				Detail:  redactHomePath(paths.Config, redact),
-				Hint: tr(lang,
-					fmt.Sprintf("请先打开 %s 完成初始化", appName),
-					fmt.Sprintf("Open %s first to initialize configuration", appName),
-				),
-			}, nil, false, false, false
-		}
-		appErr := desktop.WrapAppError(desktop.ErrCodeConfigRead, "", "", nil, err)
+	fileRes, cfg := validateConfigYAMLFile(paths, lang)
+	if !fileRes.Exists {
+		appName := termsafe.Line(desktop.AppName())
 		return DoctorCheckDTO{
 			ID:      "config",
 			Name:    name,
-			Status:  CheckFail,
-			Summary: formatErrorMessage(appErr, lang),
-			Detail:  sanitizeErrorDetail(appErr.Detail, ""),
-		}, nil, false, true, false
+			Status:  CheckWarn,
+			Summary: tr(lang, "配置尚未初始化", "Profile is not initialized yet"),
+			Detail:  redactHomePath(paths.Config, redact),
+			Hint: tr(lang,
+				fmt.Sprintf("请先打开 %s 或运行 '%s serve' 完成初始化", appName, appName),
+				fmt.Sprintf("Open %s or run '%s serve' first to initialize configuration", appName, appName),
+			),
+		}, nil, false, false, false
 	}
-	if info.IsDir() {
-		return DoctorCheckDTO{
-			ID:      "config",
-			Name:    name,
-			Status:  CheckFail,
-			Summary: tr(lang, "config.yaml 是目录而非文件", "config.yaml is a directory instead of a file"),
-		}, nil, false, true, false
-	}
-
-	cfg, err := desktop.ReadConfigQuiet(paths.Config)
-	if err != nil {
-		appErr := desktop.ClassifyError(err)
-		return DoctorCheckDTO{
-			ID:      "config",
-			Name:    name,
-			Status:  CheckFail,
-			Summary: formatErrorMessage(appErr, lang),
-			Detail:  sanitizeErrorDetail(appErr.Detail, ""),
-		}, nil, false, true, false
-	}
-
-	fileRes, _ := validateConfigYAMLFile(paths, lang)
 	if !fileRes.Valid {
 		return DoctorCheckDTO{
 			ID:      "config",
@@ -318,44 +286,13 @@ func doctorClientKeysCheck(paths desktop.Paths, cfgFileExists, cfgParsed bool, e
 
 func doctorSourcesCheck(paths desktop.Paths, lang Lang) (DoctorCheckDTO, desktop.SourcesReadOnlySnapshot) {
 	name := tr(lang, "API 来源 (sources.json)", "API Sources (sources.json)")
-	snap, err := desktop.ReadSourcesSnapshot(paths)
-	if err != nil {
-		appErr := desktop.ClassifyError(err)
-		return DoctorCheckDTO{
-			ID:      "sources",
-			Name:    name,
-			Status:  CheckFail,
-			Summary: formatErrorMessage(appErr, lang),
-			Detail:  sanitizeErrorDetail(appErr.Detail, ""),
-		}, snap
-	}
-	if !snap.Present {
-		return DoctorCheckDTO{
-			ID:      "sources",
-			Name:    name,
-			Status:  CheckOK,
-			Summary: tr(lang, "未创建（0 个托管来源）", "Not present (0 managed sources)"),
-		}, snap
-	}
-	if snap.LegacyV1 {
-		return DoctorCheckDTO{
-			ID:     "sources",
-			Name:   name,
-			Status: CheckWarn,
-			Summary: tr(lang,
-				fmt.Sprintf("遗留 v1 格式（纯只读解码：%d 自定义，%d 密钥订阅）", snap.CustomCount, snap.KeyPlanCount),
-				fmt.Sprintf("Legacy v1 format (read-only view: %d custom, %d key-plan)", snap.CustomCount, snap.KeyPlanCount),
-			),
-		}, snap
-	}
+	res, snap := validateSourcesFile(paths, lang)
 	return DoctorCheckDTO{
-		ID:     "sources",
-		Name:   name,
-		Status: CheckOK,
-		Summary: tr(lang,
-			fmt.Sprintf("有效 v2（%d 自定义，%d 密钥订阅）", snap.CustomCount, snap.KeyPlanCount),
-			fmt.Sprintf("Valid v2 (%d custom, %d key-plan)", snap.CustomCount, snap.KeyPlanCount),
-		),
+		ID:      "sources",
+		Name:    name,
+		Status:  res.Status,
+		Summary: res.Message,
+		Detail:  res.Detail,
 	}, snap
 }
 

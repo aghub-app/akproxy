@@ -125,9 +125,6 @@ func formatCapabilitiesSummary(caps Capabilities, lang Lang) string {
 	if caps.CanImportLocal {
 		enabled = append(enabled, "import-local")
 	}
-	if caps.CanMutateOffline {
-		enabled = append(enabled, "mutate-offline")
-	}
 	if caps.SupportsRemoteLogin {
 		enabled = append(enabled, "remote-login")
 	}

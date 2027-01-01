@@ -11,13 +11,22 @@ import (
 	"testing"
 )
 
-func initMigratedTestProfile(t *testing.T) Paths {
+func newTestRuntimeForSettings(t *testing.T) (Paths, *Runtime) {
 	t.Helper()
 	paths := ResolveDir(t.TempDir())
-	if _, err := InitializeProfile(paths, "127.0.0.1"); err != nil {
-		t.Fatalf("InitializeProfile() error = %v", err)
+	if err := Ensure(paths); err != nil {
+		t.Fatalf("Ensure() error = %v", err)
 	}
-	return paths
+	rt, err := NewRuntimeWithOptions(RuntimeOptions{
+		Paths:              paths,
+		SkipEnsure:         true,
+		DisableAgentDetect: true,
+	})
+	if err != nil {
+		t.Fatalf("NewRuntimeWithOptions() error = %v", err)
+	}
+	t.Cleanup(func() { rt.Shutdown() })
+	return paths, rt
 }
 
 func TestCanonicalSettingKeysAndSuggestions(t *testing.T) {
@@ -80,19 +89,19 @@ func TestListAndGetSettingsReadOnlyZeroWritesAndProxyRedaction(t *testing.T) {
 	}
 
 	// 2. Proxy URL credentials must be redacted on Get and List.
-	paths := initMigratedTestProfile(t)
-	res, err := ApplySettingsOffline(paths, map[string]string{
+	paths, rt := newTestRuntimeForSettings(t)
+	res, err := rt.ApplySettings(map[string]string{
 		"service.proxy-url": "socks5h://alice:supersecretpass@127.0.0.1:7890",
-	}, false)
+	})
 	if err != nil {
-		t.Fatalf("ApplySettingsOffline(proxy-url) error = %v", err)
+		t.Fatalf("ApplySettings(proxy-url) error = %v", err)
 	}
 	if res.Outcome != OutcomeApplied {
 		t.Fatalf("Outcome = %q, want %q", res.Outcome, OutcomeApplied)
 	}
 	for _, v := range res.Values {
 		if strings.Contains(v.Value, "supersecretpass") || strings.Contains(v.Value, "alice") {
-			t.Fatalf("proxy credentials leaked in ApplySettingsOffline result: %+v", v)
+			t.Fatalf("proxy credentials leaked in ApplySettings result: %+v", v)
 		}
 		if v.Key == "service.proxy-url" {
 			if v.Value != "socks5h://[REDACTED]@127.0.0.1:7890" || !v.Redacted {
@@ -110,9 +119,9 @@ func TestListAndGetSettingsReadOnlyZeroWritesAndProxyRedaction(t *testing.T) {
 	}
 
 	// Resetting service.proxy-url clears it back to "system".
-	resetRes, err := ResetSettingOffline(paths, "service.proxy-url", false)
+	resetRes, err := rt.ResetSetting("service.proxy-url")
 	if err != nil {
-		t.Fatalf("ResetSettingOffline() error = %v", err)
+		t.Fatalf("ResetSetting() error = %v", err)
 	}
 	if resetRes.Outcome != OutcomeApplied || !slices.Equal(resetRes.ChangedKeys, []string{"service.proxy-url"}) {
 		t.Fatalf("resetRes = %+v", resetRes)
@@ -126,19 +135,19 @@ func TestListAndGetSettingsReadOnlyZeroWritesAndProxyRedaction(t *testing.T) {
 	}
 }
 
-func TestApplySettingsOfflineValidationZeroWritesMultiKeyAndPartialOutcome(t *testing.T) {
-	paths := initMigratedTestProfile(t)
+func TestApplySettingsValidationZeroWritesMultiKeyAndNoop(t *testing.T) {
+	paths, rt := newTestRuntimeForSettings(t)
 	origCfg, err := os.ReadFile(paths.Config)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// 1. Mixed valid + invalid update must fail upfront with Outcome="unchanged" and zero disk writes.
-	res, err := ApplySettingsOffline(paths, map[string]string{
+	res, err := rt.ApplySettings(map[string]string{
 		"service.debug": "on",
 		"service.port":  "70000",
 		"app.language":  "en",
-	}, false)
+	})
 	if err == nil {
 		t.Fatal("expected invalid port error")
 	}
@@ -157,9 +166,9 @@ func TestApplySettingsOfflineValidationZeroWritesMultiKeyAndPartialOutcome(t *te
 	}
 
 	// Unknown key returns suggestion and zero writes.
-	res, err = ApplySettingsOffline(paths, map[string]string{
+	res, err = rt.ApplySettings(map[string]string{
 		"service.prot": "9000",
-	}, false)
+	})
 	if !errors.Is(err, ErrUnknownSettingKey) {
 		t.Fatalf("unknown key err = %v, want ErrUnknownSettingKey", err)
 	}
@@ -172,7 +181,7 @@ func TestApplySettingsOfflineValidationZeroWritesMultiKeyAndPartialOutcome(t *te
 	}
 
 	// 2. Valid multi-key update across both config.yaml and app.json preserves YAML comments.
-	res, err = ApplySettingsOffline(paths, map[string]string{
+	res, err = rt.ApplySettings(map[string]string{
 		"service.listen":           "all",
 		"service.port":             "9317",
 		"service.routing-strategy": "fill-first",
@@ -181,9 +190,9 @@ func TestApplySettingsOfflineValidationZeroWritesMultiKeyAndPartialOutcome(t *te
 		"app.livestream":           "on",
 		"app.usage-percent-mode":   "used",
 		"app.usage-reset-mode":     "exact",
-	}, false)
+	})
 	if err != nil {
-		t.Fatalf("multi-key ApplySettingsOffline() error = %v", err)
+		t.Fatalf("multi-key ApplySettings() error = %v", err)
 	}
 	if res.Outcome != OutcomeApplied || res.Restarted {
 		t.Fatalf("unexpected apply result: %+v", res)
@@ -192,15 +201,15 @@ func TestApplySettingsOfflineValidationZeroWritesMultiKeyAndPartialOutcome(t *te
 		t.Fatalf("ChangedKeys = %v, want 8 keys", res.ChangedKeys)
 	}
 	// Re-applying identical values is a no-op with Outcome="unchanged".
-	noopRes, err := ApplySettingsOffline(paths, map[string]string{
+	noopRes, err := rt.ApplySettings(map[string]string{
 		"service.port": "9317",
 		"app.language": "en",
-	}, false)
+	})
 	if err != nil {
-		t.Fatalf("no-op ApplySettingsOffline() error = %v", err)
+		t.Fatalf("no-op ApplySettings() error = %v", err)
 	}
 	if noopRes.Outcome != OutcomeUnchanged || len(noopRes.ChangedKeys) != 0 || noopRes.Restarted {
-		t.Fatalf("no-op ApplySettingsOffline() = %+v, want outcome=unchanged & 0 changedKeys", noopRes)
+		t.Fatalf("no-op ApplySettings() = %+v, want outcome=unchanged & 0 changedKeys", noopRes)
 	}
 	updatedRaw, err := os.ReadFile(paths.Config)
 	if err != nil {
@@ -210,18 +219,15 @@ func TestApplySettingsOfflineValidationZeroWritesMultiKeyAndPartialOutcome(t *te
 		t.Fatalf("config.yaml header comment was lost:\n%s", string(updatedRaw))
 	}
 
-	// 3. Partial outcome: config.yaml succeeds, app.json fails (directory blocking app.json).
-	partialPaths := initMigratedTestProfile(t)
+	// 3. Upfront failure when app.json is a directory leaves disk unchanged.
+	partialPaths, partialRT := newTestRuntimeForSettings(t)
 	if err := os.Mkdir(filepath.Join(partialPaths.Root, "app.json"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Make app.json unreadable as a file? ValidateAppPrefsFile would fail before config write if app.json is a dir.
-	// Instead, test partial failure on a live or offline write by verifying that when app.json is unreadable upfront,
-	// zero writes happen (Outcome="unchanged").
-	res, err = ApplySettingsOffline(partialPaths, map[string]string{
+	res, err = partialRT.ApplySettings(map[string]string{
 		"service.debug": "on",
 		"app.language":  "en",
-	}, false)
+	})
 	if err == nil {
 		t.Fatal("expected error when app.json is a directory")
 	}
@@ -231,7 +237,7 @@ func TestApplySettingsOfflineValidationZeroWritesMultiKeyAndPartialOutcome(t *te
 }
 
 func TestLiveRuntimeApplySettingsSingleRestartAndPersistedOnPortInUse(t *testing.T) {
-	paths := initMigratedTestProfile(t)
+	paths, rt := newTestRuntimeForSettings(t)
 
 	// Pick two free ports and one occupied port.
 	freePort1 := reserveFreePort(t)
@@ -243,21 +249,11 @@ func TestLiveRuntimeApplySettingsSingleRestartAndPersistedOnPortInUse(t *testing
 	defer busyLn.Close()
 	busyPort := busyLn.Addr().(*net.TCPAddr).Port
 
-	if _, err := ApplySettingsOffline(paths, map[string]string{
+	if _, err := rt.ApplySettings(map[string]string{
 		"service.port": strconv.Itoa(freePort1),
-	}, false); err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
-
-	rt, err := NewRuntimeWithOptions(RuntimeOptions{
-		Paths:              paths,
-		SkipEnsure:         true,
-		DisableAgentDetect: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { rt.Shutdown() })
 
 	if err := rt.Start(); err != nil {
 		t.Fatalf("rt.Start() error = %v", err)

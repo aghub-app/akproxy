@@ -512,7 +512,6 @@ func newRoot(ctx *cliContext, lang Lang) *cobra.Command {
 	})
 
 	root.AddCommand(
-		initCommand(ctx, lang),
 		serveCommand(ctx, lang),
 		startCommand(ctx, lang),
 		stopCommand(ctx, lang),

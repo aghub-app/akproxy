@@ -17,13 +17,50 @@ import (
 	"akproxy/internal/desktop"
 )
 
-func setupMigratedProfile(t *testing.T, port int, keys []string, labels map[string]string) desktop.Paths {
+// startLiveControlHost boots an isolated Runtime + Tier 1 control plane for
+// Single-Writer CLI CRUD tests (no offline file mutations).
+func startLiveControlHost(t *testing.T, port int, keys []string, labels map[string]string, setup func(desktop.Paths)) (desktop.Paths, *desktop.Runtime) {
 	t.Helper()
 	paths := setupIsolatedProfile(t, port, keys, labels)
-	if err := desktop.WriteOwnershipProtocol(paths); err != nil {
-		t.Fatalf("WriteOwnershipProtocol: %v", err)
+	if setup != nil {
+		setup(paths)
 	}
-	return paths
+	rt, err := desktop.NewRuntimeWithOptions(desktop.RuntimeOptions{
+		Paths:              paths,
+		SkipEnsure:         true,
+		DisableAgentDetect: true,
+	})
+	if err != nil {
+		t.Fatalf("NewRuntimeWithOptions: %v", err)
+	}
+	ctrlSrv, err := control.NewServer(control.ServerConfig{
+		Version: "1.9.0",
+		Mode:    desktop.RuntimeModeHeadless,
+		Runtime: rt,
+	})
+	if err != nil {
+		rt.Shutdown()
+		t.Fatalf("control.NewServer: %v", err)
+	}
+	disc, err := ctrlSrv.Discovery()
+	if err != nil {
+		_ = ctrlSrv.Close(context.Background())
+		rt.Shutdown()
+		t.Fatal(err)
+	}
+	if err := desktop.WriteRuntimeDiscovery(paths, disc); err != nil {
+		_ = ctrlSrv.Close(context.Background())
+		rt.Shutdown()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = ctrlSrv.Close(closeCtx)
+		_ = desktop.RemoveRuntimeDiscoveryIfMine(paths, disc)
+		rt.Shutdown()
+	})
+	return paths, rt
 }
 
 func startMockOpenAIUpstream(t *testing.T, models []string, hits *atomic.Int32) *httptest.Server {
@@ -59,7 +96,7 @@ func TestP1bSettingsCommands(t *testing.T) {
 	t.Setenv("AKPROXY_PORT", "")
 	t.Setenv("AKPROXY_CONFIG_DIR", "")
 
-	paths := setupMigratedProfile(t, 8317, []string{"sk-settings-test-key-0001"}, nil)
+	paths, _ := startLiveControlHost(t, pickFreePort(t), []string{"sk-settings-test-key-0001"}, nil, nil)
 
 	// 1. setting list --json returns all 9 canonical keys.
 	var out, errOut bytes.Buffer
@@ -205,18 +242,18 @@ func TestP1bClientKeyCommands(t *testing.T) {
 
 	shortKey := "short-key-12" // <16 runes -> must be masked opaquely as "••••••••"
 	longKey := "sk-long-primary-key-1234567890"
-	paths := setupMigratedProfile(t, 8317, []string{shortKey, longKey}, map[string]string{
-		longKey: "primary",
-	})
-	// Inject a YAML comment to verify key writes preserve config.yaml comments.
-	rawCfg, err := os.ReadFile(paths.Config)
-	if err != nil {
-		t.Fatal(err)
-	}
 	commentMarker := "# keep-this-user-comment"
-	if err := os.WriteFile(paths.Config, append([]byte(commentMarker+"\n"), rawCfg...), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	paths, _ := startLiveControlHost(t, pickFreePort(t), []string{shortKey, longKey}, map[string]string{
+		longKey: "primary",
+	}, func(p desktop.Paths) {
+		rawCfg, err := os.ReadFile(p.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p.Config, append([]byte(commentMarker+"\n"), rawCfg...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	// 1. key list & thin plural keys mask by default; short key <16 runes is opaque "••••••••".
 	for _, cmdArgs := range [][]string{{"key", "list", "--json"}, {"keys", "--json"}, {"key", "--json"}} {
@@ -260,7 +297,7 @@ func TestP1bClientKeyCommands(t *testing.T) {
 	// 4. key add via --value-stdin and --value-env; conflicting flags rejected.
 	out.Reset()
 	errOut.Reset()
-	err = Execute(&out, &errOut, []string{"--json", "key", "add", "--value-stdin", "--value-env", "MY_KEY"}, WithPaths(paths))
+	err := Execute(&out, &errOut, []string{"--json", "key", "add", "--value-stdin", "--value-env", "MY_KEY"}, WithPaths(paths))
 	if err == nil || ExitCode(err) != 2 {
 		t.Fatalf("conflicting value flags expected exit 2: err=%v exit=%d", err, ExitCode(err))
 	}
@@ -394,15 +431,43 @@ func TestP1bSourceCommands(t *testing.T) {
 	t.Setenv("AKPROXY_PORT", "")
 	t.Setenv("AKPROXY_CONFIG_DIR", "")
 
-	paths := setupMigratedProfile(t, 8317, []string{"sk-source-test-key-0001"}, nil)
-	rawCfg, err := os.ReadFile(paths.Config)
+	commentMarker := "# preserve-source-comment"
+	cachePayload := desktop.ModelsCatalogCache{
+		FetchedAt:        time.Now().UTC().Format(time.RFC3339),
+		TemplatesVersion: 1,
+		Providers: map[string]desktop.CatalogProvider{
+			"deepseek": {
+				ID:   "deepseek",
+				Name: "DeepSeek",
+				API:  "https://api.deepseek.com/v1",
+				NPM:  "@ai-sdk/openai-compatible",
+				Models: []desktop.CatalogModel{
+					{
+						ID:               "deepseek-chat",
+						Name:             "DeepSeek Chat",
+						InputModalities:  []string{"text"},
+						OutputModalities: []string{"text"},
+					},
+				},
+			},
+		},
+	}
+	cacheBytes, err := json.Marshal(cachePayload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	commentMarker := "# preserve-source-comment"
-	if err := os.WriteFile(paths.Config, append([]byte(commentMarker+"\n"), rawCfg...), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	paths, _ := startLiveControlHost(t, pickFreePort(t), []string{"sk-source-test-key-0001"}, nil, func(p desktop.Paths) {
+		rawCfg, err := os.ReadFile(p.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p.Config, append([]byte(commentMarker+"\n"), rawCfg...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p.Root, "models-dev-cache.json"), cacheBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	var hits atomic.Int32
 	upstream := startMockOpenAIUpstream(t, []string{"gpt-custom-1", "gpt-custom-2"}, &hits)
@@ -546,34 +611,7 @@ func TestP1bSourceCommands(t *testing.T) {
 		t.Fatalf("source refresh did not probe upstream")
 	}
 
-	// 6. source templates reads warm local desktop.ModelsCatalogCache cleanly offline.
-	cachePayload := desktop.ModelsCatalogCache{
-		FetchedAt:        time.Now().UTC().Format(time.RFC3339),
-		TemplatesVersion: 1,
-		Providers: map[string]desktop.CatalogProvider{
-			"deepseek": {
-				ID:   "deepseek",
-				Name: "DeepSeek",
-				API:  "https://api.deepseek.com/v1",
-				NPM:  "@ai-sdk/openai-compatible",
-				Models: []desktop.CatalogModel{
-					{
-						ID:               "deepseek-chat",
-						Name:             "DeepSeek Chat",
-						InputModalities:  []string{"text"},
-						OutputModalities: []string{"text"},
-					},
-				},
-			},
-		},
-	}
-	cacheBytes, err := json.Marshal(cachePayload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(paths.Root, "models-dev-cache.json"), cacheBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// 6. source templates reads warm local desktop.ModelsCatalogCache cleanly.
 	out.Reset()
 	errOut.Reset()
 	if err := Execute(&out, &errOut, []string{"source", "templates", "--search", "deep", "--json"}, WithPaths(paths)); err != nil {
@@ -614,33 +652,33 @@ func TestP1bAccountAndLoginCommands(t *testing.T) {
 	t.Setenv("AKPROXY_PORT", "")
 	t.Setenv("AKPROXY_CONFIG_DIR", "")
 
-	paths := setupMigratedProfile(t, 8317, []string{"sk-account-test-key-0001"}, nil)
-
-	// Seed an OAuth codex account, a legacy timestamp Kimi account, and a key-plan opencode-go account.
-	codexAuth := `{"type":"codex","email":"alice@example.com","access_token":"tok-1","refresh_token":"ref-1"}`
-	if err := os.WriteFile(filepath.Join(paths.Auth, "codex-alice.json"), []byte(codexAuth), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	legacyKimiAuth := `{"type":"kimi","email":"old@kimi.cn","access_token":"tok-k"}`
-	if err := os.WriteFile(filepath.Join(paths.Auth, "kimi-1700000000.json"), []byte(legacyKimiAuth), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	sourcesBody := `{
-		"version": 2,
-		"sources": [{
-			"id": "plan-ocg-1",
-			"page": "opencode-go",
-			"label": "OpenCode Go",
-			"apiKey": "sk-ocg-secret-key-9999",
-			"baseUrl": "https://opencode.example/v1",
-			"protocol": "openai",
-			"endpoints": [{"family": "openai", "name": "akproxy-opencode-go-1", "baseUrl": "https://opencode.example/v1", "models": [{"name": "ocg-pro", "alias": "ocg-pro"}]}],
-			"updatedAt": "2026-01-01T00:00:00Z"
-		}]
-	}`
-	if err := os.WriteFile(filepath.Join(paths.Root, "sources.json"), []byte(sourcesBody), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	paths, _ := startLiveControlHost(t, pickFreePort(t), []string{"sk-account-test-key-0001"}, nil, func(p desktop.Paths) {
+		// Seed an OAuth codex account, a legacy timestamp Kimi account, and a key-plan opencode-go account.
+		codexAuth := `{"type":"codex","email":"alice@example.com","access_token":"tok-1","refresh_token":"ref-1"}`
+		if err := os.WriteFile(filepath.Join(p.Auth, "codex-alice.json"), []byte(codexAuth), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		legacyKimiAuth := `{"type":"kimi","email":"old@kimi.cn","access_token":"tok-k"}`
+		if err := os.WriteFile(filepath.Join(p.Auth, "kimi-1700000000.json"), []byte(legacyKimiAuth), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sourcesBody := `{
+			"version": 2,
+			"sources": [{
+				"id": "plan-ocg-1",
+				"page": "opencode-go",
+				"label": "OpenCode Go",
+				"apiKey": "sk-ocg-secret-key-9999",
+				"baseUrl": "https://opencode.example/v1",
+				"protocol": "openai",
+				"endpoints": [{"family": "openai", "name": "akproxy-opencode-go-1", "baseUrl": "https://opencode.example/v1", "models": [{"name": "ocg-pro", "alias": "ocg-pro"}]}],
+				"updatedAt": "2026-01-01T00:00:00Z"
+			}]
+		}`
+		if err := os.WriteFile(filepath.Join(p.Root, "sources.json"), []byte(sourcesBody), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	// 1. account list & accounts include OAuth + key-plan with per-op capabilities, and honor livestream redaction.
 	prefs := desktop.DefaultAppPrefs()
@@ -805,108 +843,101 @@ func TestP1bAccountAndLoginCommands(t *testing.T) {
 	}
 }
 
-func TestP1bOfflineWriteGateAndMigrationRequired(t *testing.T) {
+func TestP1bSingleWriterBlocksOfflineMutations(t *testing.T) {
 	t.Setenv("AKPROXY_LANG", "en")
 	t.Setenv("AKPROXY_PORT", "")
 	t.Setenv("AKPROXY_CONFIG_DIR", "")
 
-	// 1. Legacy pre-lock profile (no profile.json -> ownershipProtocol=0) blocks ALL offline writes with CLI_MIGRATION_REQUIRED (exit 2, unchanged, zero .akproxy.lock created!)
-	//    and reports canMutateOffline=false in `status --json`.
-	legacyPaths := setupIsolatedProfile(t, 8317, []string{"sk-legacy-key-00000001"}, nil)
-	lockFile := desktop.ProfileLockPath(legacyPaths.Root)
-	var legacyStOut, legacyStErr bytes.Buffer
-	if err := Execute(&legacyStOut, &legacyStErr, []string{"status", "--json"}, WithPaths(legacyPaths)); err != nil {
-		t.Fatalf("legacy status --json failed: %v", err)
+	// 1. With no running host, EVERY mutating CLI command MUST fail fast with
+	//    SERVICE_NOT_RUNNING (exit 1, outcome: unchanged) and perform ZERO disk writes.
+	paths := setupIsolatedProfile(t, 8317, []string{"sk-offline-readonly-0001"}, nil)
+	origCfg, err := os.ReadFile(paths.Config)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var legacyStatus StatusDTO
-	if err := json.Unmarshal(legacyStOut.Bytes(), &legacyStatus); err != nil || legacyStatus.Capabilities.CanMutateOffline {
-		t.Fatalf("legacy profile status expected canMutateOffline=false, got %+v err=%v", legacyStatus.Capabilities, err)
-	}
+	lockFile := desktop.ProfileLockPath(paths.Root)
 
 	for _, args := range [][]string{
 		{"setting", "set", "service.debug=on"},
 		{"setting", "reset", "service.debug"},
 		{"key", "add", "--label", "new"},
+		{"key", "label", "deadbeef", "lbl"},
+		{"key", "rotate", "deadbeef", "-y"},
+		{"key", "rm", "deadbeef", "-y"},
+		{"source", "add", "--url", "https://api.example.com/v1", "--api-key-env", "AKPROXY_TEST_OFFLINE_KEY"},
+		{"source", "refresh", "missing-id"},
 		{"source", "rm", "missing-id", "-y"},
+		{"login", "opencode-go", "--api-key-env", "AKPROXY_TEST_OFFLINE_KEY"},
+		{"account", "reauth", "codex-alice.json"},
+		{"account", "refresh", "missing-id"},
 		{"account", "rm", "missing-id", "-y"},
+		{"start"},
+		{"stop", "-y"},
+		{"restart"},
+		{"port-fix"},
 	} {
+		t.Setenv("AKPROXY_TEST_OFFLINE_KEY", "sk-never-written")
 		var out, errOut bytes.Buffer
-		err := Execute(&out, &errOut, append([]string{"--json", "--lang", "en"}, args...), WithPaths(legacyPaths))
-		if err == nil || ExitCode(err) != 2 || out.Len() != 0 {
-			t.Fatalf("legacy %v expected exit 2: err=%v exit=%d out=%q stderr=%q", args, err, ExitCode(err), out.String(), errOut.String())
+		err := Execute(&out, &errOut, append([]string{"--json", "--lang", "en"}, args...), WithPaths(paths))
+		if err == nil || ExitCode(err) != 1 || out.Len() != 0 {
+			t.Fatalf("offline %v expected exit 1: err=%v exit=%d out=%q stderr=%q", args, err, ExitCode(err), out.String(), errOut.String())
 		}
 		var env errorEnvelope
-		if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Code != string(ErrCodeCLIMigrationRequired) || env.Error.Outcome != OutcomeUnchanged {
-			t.Fatalf("legacy %v envelope = %+v raw=%q", args, env, errOut.String())
-		}
-		if !strings.Contains(env.Error.Hint, "init --migrate-lock") {
-			t.Fatalf("legacy %v missing migrate-lock hint: %+v", args, env.Error)
+		if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Code != string(desktop.ErrCodeServiceNotRunning) || env.Error.Outcome != OutcomeUnchanged {
+			t.Fatalf("offline %v envelope = %+v raw=%q", args, env, errOut.String())
 		}
 		if _, statErr := os.Stat(lockFile); !os.IsNotExist(statErr) {
-			t.Fatalf("legacy %v created .akproxy.lock!", args)
+			t.Fatalf("offline %v created .akproxy.lock!", args)
 		}
 	}
+	afterCfg, err := os.ReadFile(paths.Config)
+	if err != nil || string(afterCfg) != string(origCfg) {
+		t.Fatalf("config.yaml was mutated while offline!")
+	}
+	if _, statErr := os.Stat(filepath.Join(paths.Root, "app.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("app.json was created while offline!")
+	}
 
-	// 2. Uninitialized custom --config-dir blocks offline writes with CONFIG_NOT_INITIALIZED (exit 2, unchanged, zero files!).
+	// 2. Uninitialized directory creates ZERO files on rejected offline writes.
 	uninitCustom := t.TempDir()
 	var out, errOut bytes.Buffer
-	err := Execute(&out, &errOut, []string{"--config-dir", uninitCustom, "--json", "setting", "set", "service.debug=on"})
-	if err == nil || ExitCode(err) != 2 || out.Len() != 0 {
-		t.Fatalf("uninit custom dir expected exit 2: err=%v exit=%d out=%q", err, ExitCode(err), out.String())
-	}
-	var env errorEnvelope
-	if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Code != string(ErrCodeConfigNotInitialized) || env.Error.Outcome != OutcomeUnchanged {
-		t.Fatalf("uninit custom envelope = %+v raw=%q", env, errOut.String())
+	err = Execute(&out, &errOut, []string{"--config-dir", uninitCustom, "--json", "setting", "set", "service.debug=on"})
+	if err == nil || ExitCode(err) != 1 || out.Len() != 0 {
+		t.Fatalf("uninit offline write expected exit 1: err=%v exit=%d out=%q", err, ExitCode(err), out.String())
 	}
 	if entries, err := os.ReadDir(uninitCustom); err != nil || len(entries) != 0 {
 		t.Fatalf("uninit custom dir was mutated: %v", entries)
 	}
 
-	// 3. Uninitialized default root (WithPaths -> allowDefaultAutoInit=true):
-	//    invalid args create ZERO files; valid write auto-initializes.
-	defaultRoot := t.TempDir()
-	defaultPaths := desktop.ResolveDir(defaultRoot)
-	out.Reset()
-	errOut.Reset()
-	err = Execute(&out, &errOut, []string{"--json", "setting", "set", "service.port=99999"}, WithPaths(defaultPaths))
-	if err == nil || ExitCode(err) != 2 {
-		t.Fatalf("invalid default write expected exit 2: err=%v exit=%d", err, ExitCode(err))
-	}
-	if entries, err := os.ReadDir(defaultRoot); err != nil || len(entries) != 0 {
-		t.Fatalf("invalid write on uninit default dir created files: %v", entries)
-	}
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"setting", "set", "app.language=en", "--json"}, WithPaths(defaultPaths)); err != nil {
-		t.Fatalf("valid write on uninit default dir should auto-init: %v (stderr=%q)", err, errOut.String())
-	}
-	if ok, err := desktop.IsProfileInitialized(defaultPaths); err != nil || !ok {
-		t.Fatalf("default profile was not auto-initialized: ok=%v err=%v", ok, err)
-	}
-	// Migrated/initialized offline profile reports canMutateOffline=true in `status --json`.
-	out.Reset()
-	errOut.Reset()
-	if err := Execute(&out, &errOut, []string{"status", "--json"}, WithPaths(defaultPaths)); err != nil {
-		t.Fatalf("migrated status --json failed: %v", err)
-	}
-	var migratedStatus StatusDTO
-	if err := json.Unmarshal(out.Bytes(), &migratedStatus); err != nil || !migratedStatus.Capabilities.CanMutateOffline {
-		t.Fatalf("migrated profile status expected canMutateOffline=true, got %+v err=%v", migratedStatus.Capabilities, err)
+	// 3. Read-only inspection commands still work cleanly offline with zero writes.
+	for _, readArgs := range [][]string{
+		{"status", "--json"},
+		{"setting", "list", "--json"},
+		{"setting", "get", "service.port", "--json"},
+		{"keys", "--json"},
+		{"sources", "--json"},
+		{"accounts", "--json"},
+	} {
+		out.Reset()
+		errOut.Reset()
+		if err := Execute(&out, &errOut, readArgs, WithPaths(paths)); err != nil {
+			t.Fatalf("offline read %v failed: %v (stderr=%q)", readArgs, err, errOut.String())
+		}
 	}
 
 	// 4. Held lock without live control plane -> CLI_DAEMON_CONFLICT (exit 1, unchanged).
-	heldLock, err := desktop.AcquireProfileLock(defaultPaths.Root)
+	heldLock, err := desktop.AcquireProfileLock(paths.Root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = heldLock.Release() })
 	out.Reset()
 	errOut.Reset()
-	err = Execute(&out, &errOut, []string{"--json", "setting", "set", "service.debug=on"}, WithPaths(defaultPaths))
+	err = Execute(&out, &errOut, []string{"--json", "setting", "set", "service.debug=on"}, WithPaths(paths))
 	if err == nil || ExitCode(err) != 1 || out.Len() != 0 {
 		t.Fatalf("locked write expected exit 1: err=%v exit=%d out=%q stderr=%q", err, ExitCode(err), out.String(), errOut.String())
 	}
-	env = errorEnvelope{}
+	var env errorEnvelope
 	if uErr := json.Unmarshal(errOut.Bytes(), &env); uErr != nil || env.Error.Code != string(ErrCodeCLIDaemonConflict) || env.Error.Outcome != OutcomeUnchanged {
 		t.Fatalf("locked write envelope = %+v raw=%q", env, errOut.String())
 	}
@@ -923,7 +954,7 @@ func TestP1bLiveTier1IPCCRUDRoundTrip(t *testing.T) {
 
 	port := pickFreePort(t)
 	shortIPCKey := "short-key-12"
-	paths := setupMigratedProfile(t, port, []string{shortIPCKey, "sk-ipc-primary-key-0001"}, nil)
+	paths := setupIsolatedProfile(t, port, []string{shortIPCKey, "sk-ipc-primary-key-0001"}, nil)
 	if err := os.WriteFile(filepath.Join(paths.Auth, "codex-live.json"), []byte(`{"type":"codex","email":"live@example.com","access_token":"tok"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

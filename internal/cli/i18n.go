@@ -222,7 +222,6 @@ func allKnownErrorCodes() []desktop.ErrorCode {
 		ErrCodeCLIRemoteUnsupported,
 		ErrCodeRemoteAPIDisabled,
 		ErrCodeConfigNotInitialized,
-		ErrCodeCLIMigrationRequired,
 		ErrCodeCLIDaemonConflict,
 		ErrCodeCLIStaleDaemon,
 		ErrCodeCLIInterrupted,
@@ -275,8 +274,6 @@ func formatErrorMessage(appErr *desktop.AppError, lang Lang) string {
 			return tr(lang, "指定的配置目录尚未初始化", "Configuration directory is not initialized")
 		}
 		return tr(lang, fmt.Sprintf("配置尚未初始化，请先打开 %s", appName), fmt.Sprintf("Configuration is not initialized; open %s first", appName))
-	case ErrCodeCLIMigrationRequired:
-		return tr(lang, "旧版配置目录需要先完成锁协议迁移", "Legacy configuration profile requires ownership lock migration first")
 	case ErrCodeCLIDaemonConflict:
 		return tr(lang, "配置目录正被其他进程占用且控制面不可达", "Configuration directory is locked by another process and its control plane is unreachable")
 	case ErrCodeCLIStaleDaemon:
@@ -317,6 +314,9 @@ func formatErrorMessage(appErr *desktop.AppError, lang Lang) string {
 	case desktop.ErrCodeInvalidAuthDir:
 		return tr(lang, "账号目录必须留在这个应用里", "Account directory must belong to this app")
 	case desktop.ErrCodeServiceNotRunning:
+		if paramSafe(p, "reason") == "no_host" {
+			return tr(lang, fmt.Sprintf("%s 宿主未运行", appName), fmt.Sprintf("No running %s host", appName))
+		}
 		return tr(lang, "本机代理尚未启动", "Local proxy is not running")
 	case desktop.ErrCodeServiceAlreadyUp:
 		return tr(lang, "本机代理已经在运行", "Local proxy is already running")
@@ -883,13 +883,13 @@ func formatErrorHint(appErr *desktop.AppError, outcome Outcome, lang Lang) strin
 	case ErrCodeConfigNotInitialized:
 		if paramSafe(p, "custom") == "true" {
 			return tr(lang,
-				fmt.Sprintf("请确认 --config-dir / AKPROXY_CONFIG_DIR 路径，或运行 '%s init'（或 '%s serve --init'）初始化", appName, appName),
-				fmt.Sprintf("Check --config-dir / AKPROXY_CONFIG_DIR, or run '%s init' (or '%s serve --init')", appName, appName),
+				fmt.Sprintf("请确认 --config-dir / AKPROXY_CONFIG_DIR 路径，或运行 '%s serve --init' 初始化并启动", appName),
+				fmt.Sprintf("Check --config-dir / AKPROXY_CONFIG_DIR, or run '%s serve --init' to initialize and start", appName),
 			)
 		}
 		return tr(lang,
-			fmt.Sprintf("请先打开 %s 或运行 '%s init' 完成初始化", appName, appName),
-			fmt.Sprintf("Open %s or run '%s init' first to initialize configuration", appName, appName),
+			fmt.Sprintf("请先打开 %s 或运行 '%s serve' 完成初始化", appName, appName),
+			fmt.Sprintf("Open %s or run '%s serve' first to initialize configuration", appName, appName),
 		)
 	case ErrCodeCLIConfirmRequired:
 		return tr(lang,
@@ -905,11 +905,6 @@ func formatErrorHint(appErr *desktop.AppError, outcome Outcome, lang Lang) strin
 		return tr(lang,
 			fmt.Sprintf("请重启正在运行的 %s 宿主以匹配当前 CLI 版本", appName),
 			fmt.Sprintf("Restart the running %s host so it matches this CLI version", appName),
-		)
-	case ErrCodeCLIMigrationRequired:
-		return tr(lang,
-			fmt.Sprintf("请启动一次 %s 或运行 '%s init --migrate-lock' 完成锁协议迁移", appName, appName),
-			fmt.Sprintf("Start %s once or run '%s init --migrate-lock' to upgrade profile ownership", appName, appName),
 		)
 	case desktop.ErrCodeServiceNotRunning:
 		return tr(lang,

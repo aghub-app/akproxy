@@ -255,13 +255,6 @@ func (a *App) prepareRuntime() error {
 		}
 		return err
 	}
-	if err := desktop.WriteOwnershipProtocol(service.Paths()); err != nil {
-		service.Shutdown()
-		if acquiredHere {
-			a.releaseHostLock()
-		}
-		return err
-	}
 	if err := a.startHostControl(service); err != nil {
 		service.Shutdown()
 		if acquiredHere {

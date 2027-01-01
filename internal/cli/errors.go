@@ -28,7 +28,6 @@ const (
 	ErrCodeCLIRemoteUnsupported desktop.ErrorCode = "CLI_REMOTE_UNSUPPORTED"
 	ErrCodeRemoteAPIDisabled    desktop.ErrorCode = "REMOTE_API_DISABLED"
 	ErrCodeConfigNotInitialized desktop.ErrorCode = "CONFIG_NOT_INITIALIZED"
-	ErrCodeCLIMigrationRequired desktop.ErrorCode = "CLI_MIGRATION_REQUIRED"
 	ErrCodeCLIDaemonConflict    desktop.ErrorCode = "CLI_DAEMON_CONFLICT"
 	ErrCodeCLIStaleDaemon       desktop.ErrorCode = "CLI_STALE_DAEMON"
 	ErrCodeCLIInterrupted       desktop.ErrorCode = "CLI_INTERRUPTED"
@@ -253,8 +252,7 @@ func exitCodeForErrorCode(code desktop.ErrorCode) int {
 		ErrCodeCLIConfirmRequired,
 		ErrCodeCLIRemoteUnsupported,
 		ErrCodeRemoteAPIDisabled,
-		ErrCodeConfigNotInitialized,
-		ErrCodeCLIMigrationRequired:
+		ErrCodeConfigNotInitialized:
 		return 2
 	case ErrCodeCLIInterrupted:
 		return 130

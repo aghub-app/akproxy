@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -702,92 +701,6 @@ func GetSettingReadOnly(paths Paths, key string) (SettingValue, error) {
 		}
 	}
 	return SettingValue{}, unknownSettingError(key)
-}
-
-// ApplySettingsOffline validates all requested settings upfront (zero disk writes on failure),
-// acquires the exclusive profile lock with offline ownership/migration checks, and performs
-// at most ONE write to config.yaml and at most ONE write to app.json.
-func ApplySettingsOffline(paths Paths, updates map[string]string, allowDefaultAutoInit bool) (SettingsApplyResult, error) {
-	parsed, err := validateAllSettingUpdates(updates)
-	if err != nil {
-		return SettingsApplyResult{Outcome: OutcomeUnchanged}, err
-	}
-
-	result := SettingsApplyResult{
-		ChangedKeys: []string{},
-		Outcome:     OutcomeUnchanged,
-	}
-
-	lockErr := WithOfflineWriteLock(context.Background(), paths, allowDefaultAutoInit, func() error {
-		cfg, err := ReadConfigQuiet(paths.Config)
-		if err != nil {
-			return WrapOutcomeError(OutcomeUnchanged, err)
-		}
-		_, prefs, err := ValidateAppPrefsFile(paths.Root)
-		if err != nil {
-			return WrapOutcomeError(OutcomeUnchanged, err)
-		}
-
-		svc := ReadService(cfg)
-		changedKeys, needConfig, needPrefs, _ := applyParsedUpdatesInMemory(&svc, &prefs, parsed)
-
-		configWritten := false
-		if needConfig {
-			if err := ApplyService(cfg, svc, paths.Auth); err != nil {
-				return WrapOutcomeError(OutcomeUnchanged, err)
-			}
-			if err := atLeastOneClientKey(cfg.APIKeys); err != nil {
-				return WrapOutcomeError(OutcomeUnchanged, err)
-			}
-			if err := saveConfig(paths.Config, cfg); err != nil {
-				return WrapOutcomeError(OutcomeUnchanged, err)
-			}
-			configWritten = true
-		}
-
-		if needPrefs {
-			if err := WriteAppPrefs(paths.Root, prefs); err != nil {
-				outcome := OutcomeUnchanged
-				if configWritten {
-					outcome = OutcomePartial
-				}
-				result.Values = buildSettingValues(ReadService(cfg), ReadAppPrefs(paths.Root))
-				result.ChangedKeys = changedKeys
-				result.Outcome = outcome
-				return WrapOutcomeError(outcome, err)
-			}
-		}
-
-		result.Values = buildSettingValues(ReadService(cfg), NormalizeAppPrefs(prefs))
-		result.ChangedKeys = changedKeys
-		result.Restarted = false
-		if len(changedKeys) == 0 {
-			result.Outcome = OutcomeUnchanged
-		} else {
-			result.Outcome = OutcomeApplied
-		}
-		return nil
-	})
-	if lockErr != nil {
-		if result.Outcome == "" {
-			if o := ErrorOutcome(lockErr); o != "" {
-				result.Outcome = o
-			} else {
-				result.Outcome = OutcomeUnchanged
-			}
-		}
-		return result, WrapOutcomeError(result.Outcome, lockErr)
-	}
-	return result, nil
-}
-
-// ResetSettingOffline restores a single canonical setting to its default value offline.
-func ResetSettingOffline(paths Paths, key string, allowDefaultAutoInit bool) (SettingsApplyResult, error) {
-	spec, ok := lookupSettingSpec(key)
-	if !ok {
-		return SettingsApplyResult{Outcome: OutcomeUnchanged}, unknownSettingError(key)
-	}
-	return ApplySettingsOffline(paths, map[string]string{spec.Key: spec.Default}, allowDefaultAutoInit)
 }
 
 // ApplySettings validates all requested settings upfront (zero disk writes on failure),

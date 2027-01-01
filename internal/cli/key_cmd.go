@@ -282,7 +282,10 @@ func runKeyLabel(reqCtx context.Context, ctx *cliContext, args []string, clear b
 		}
 	}
 
-	ref := args[0]
+	ref := strings.TrimSpace(args[0])
+	if isAllDigits(ref) && len(ref) < 6 {
+		return usageError("client_key_numeric_index", nil, nil)
+	}
 	label := ""
 	if !clear {
 		label = args[1]
@@ -326,6 +329,9 @@ func runKeyRotate(reqCtx context.Context, ctx *cliContext, stableRef string) err
 	}
 	if reqCtx.Err() != nil {
 		return interruptedError(reqCtx.Err())
+	}
+	if trimmed := strings.TrimSpace(stableRef); isAllDigits(trimmed) && len(trimmed) < 6 {
+		return usageError("client_key_numeric_index", nil, nil)
 	}
 	if err := requireInteractiveOrYes(ctx, "key rotate"); err != nil {
 		return err
@@ -383,6 +389,9 @@ func runKeyRm(reqCtx context.Context, ctx *cliContext, stableRef string) error {
 	}
 	if reqCtx.Err() != nil {
 		return interruptedError(reqCtx.Err())
+	}
+	if trimmed := strings.TrimSpace(stableRef); isAllDigits(trimmed) && len(trimmed) < 6 {
+		return usageError("client_key_numeric_index", nil, nil)
 	}
 	if err := requireInteractiveOrYes(ctx, "key rm"); err != nil {
 		return err

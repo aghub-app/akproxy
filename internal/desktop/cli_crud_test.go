@@ -17,91 +17,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 )
 
-func TestWithOfflineWriteLockGates(t *testing.T) {
-	// 1. Uninitialized custom root (allowDefaultAutoInit=false) -> ErrProfileNotInitialized with ZERO files created.
-	customRoot := filepath.Join(t.TempDir(), "custom-empty")
-	customPaths := ResolveDir(customRoot)
-	called := false
-	err := WithOfflineWriteLock(context.Background(), customPaths, false, func() error {
-		called = true
-		return nil
-	})
-	if !errors.Is(err, ErrProfileNotInitialized) || called {
-		t.Fatalf("uninitialized custom root = (%v, called=%v), want ErrProfileNotInitialized", err, called)
-	}
-	if _, statErr := os.Stat(customRoot); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("uninitialized custom root was created on disk: %v", statErr)
-	}
-
-	// 2. Uninitialized default root (allowDefaultAutoInit=true) -> auto-initializes with ownershipProtocol >= 1.
-	defaultPaths := ResolveDir(filepath.Join(t.TempDir(), "default-root"))
-	err = WithOfflineWriteLock(context.Background(), defaultPaths, true, func() error {
-		called = true
-		return nil
-	})
-	if err != nil || !called {
-		t.Fatalf("default auto-init = (%v, called=%v)", err, called)
-	}
-	if proto, err := ReadOwnershipProtocol(defaultPaths); err != nil || proto < OwnershipProtocolVersion {
-		t.Fatalf("ownership protocol after auto-init = (%d, %v)", proto, err)
-	}
-
-	// 3. Legacy profile (initialized config.yaml, missing profile.json) -> ErrProfileMigrationRequired, zero writes.
-	legacyPaths := ResolveDir(t.TempDir())
-	if err := Ensure(legacyPaths); err != nil {
-		t.Fatal(err)
-	}
-	called = false
-	err = WithOfflineWriteLock(context.Background(), legacyPaths, false, func() error {
-		called = true
-		return nil
-	})
-	if !errors.Is(err, ErrProfileMigrationRequired) || called {
-		t.Fatalf("legacy profile = (%v, called=%v), want ErrProfileMigrationRequired", err, called)
-	}
-	if _, statErr := os.Stat(ProfileLockPath(legacyPaths.Root)); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("legacy profile rejection created lock file: %v", statErr)
-	}
-	if _, statErr := os.Stat(ProfileMetaPath(legacyPaths.Root)); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("legacy profile rejection created profile.json: %v", statErr)
-	}
-
-	// 4. Corrupt config.yaml -> ErrCodeConfigRead, zero writes.
-	corruptPaths := ResolveDir(t.TempDir())
-	if err := os.WriteFile(corruptPaths.Config, []byte("port: [corrupt"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	err = WithOfflineWriteLock(context.Background(), corruptPaths, true, func() error {
-		called = true
-		return nil
-	})
-	var appErr *AppError
-	if !errors.As(err, &appErr) || appErr.Code != ErrCodeConfigRead || called {
-		t.Fatalf("corrupt config = (%#v, called=%v), want CONFIG_READ_FAILED", err, called)
-	}
-
-	// 5. Exclusive lock held by live host -> bounded 250ms wait -> ErrProfileLocked.
-	livePaths := initMigratedTestProfile(t)
-	heldLock, err := AcquireProfileLock(livePaths.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = heldLock.Release() }()
-
-	start := time.Now()
-	err = WithOfflineWriteLock(context.Background(), livePaths, false, func() error {
-		called = true
-		return nil
-	})
-	elapsed := time.Since(start)
-	if !errors.Is(err, ErrProfileLocked) || called {
-		t.Fatalf("held lock = (%v, called=%v), want ErrProfileLocked", err, called)
-	}
-	if elapsed < 150*time.Millisecond || elapsed > 3*time.Second {
-		t.Fatalf("lock wait elapsed = %v, expected ~250ms bounded wait", elapsed)
-	}
-}
-
 func TestResolveStableClientKeyRules(t *testing.T) {
 	k1 := "sk-111111111111111111111111111111111111111111111111"
 	k2 := "sk-222222222222222222222222222222222222222222222222"
@@ -151,8 +66,8 @@ func TestResolveStableClientKeyRules(t *testing.T) {
 	}
 }
 
-func TestClientKeyCRUDOfflinePreservesCommentsAndLastKeyInvariant(t *testing.T) {
-	paths := initMigratedTestProfile(t)
+func TestClientKeyCRUDLivePreservesCommentsAndLastKeyInvariant(t *testing.T) {
+	paths, rt := newTestRuntimeForSettings(t)
 
 	// List masked by default (PlainKey empty), revealed only when reveal=true.
 	masked, err := ListClientKeysReadOnly(paths, false)
@@ -165,7 +80,7 @@ func TestClientKeyCRUDOfflinePreservesCommentsAndLastKeyInvariant(t *testing.T) 
 	}
 
 	// Deleting the last key MUST fail with ErrCodeNoClientKeys.
-	if _, err := DeleteClientKeyOffline(context.Background(), paths, false, masked[0].ID); err == nil {
+	if _, err := rt.DeleteClientKey(masked[0].ID); err == nil {
 		t.Fatal("expected deleting last key to fail")
 	} else {
 		var appErr *AppError
@@ -175,45 +90,45 @@ func TestClientKeyCRUDOfflinePreservesCommentsAndLastKeyInvariant(t *testing.T) 
 	}
 
 	// Add key (auto-generated) with label.
-	added, err := AddClientKeyOffline(context.Background(), paths, false, "", "ci-runner")
+	added, err := rt.AddClientKey("", "ci-runner")
 	if err != nil {
-		t.Fatalf("AddClientKeyOffline() error = %v", err)
+		t.Fatalf("AddClientKey() error = %v", err)
 	}
 	if !strings.HasPrefix(added.PlainKey, "sk-") || len(added.PlainKey) != 51 || added.Label != "ci-runner" || added.Index != 2 {
 		t.Fatalf("added key = %+v", added)
 	}
 
 	// Label update by unique label, then clear by sha256 prefix.
-	relabeled, err := LabelClientKeyOffline(context.Background(), paths, false, "ci-runner", "prod-runner", false)
+	relabeled, err := rt.LabelClientKey("ci-runner", "prod-runner", false)
 	if err != nil || relabeled.Label != "prod-runner" || relabeled.PlainKey != "" {
-		t.Fatalf("LabelClientKeyOffline(set) = %+v, %v", relabeled, err)
+		t.Fatalf("LabelClientKey(set) = %+v, %v", relabeled, err)
 	}
 
 	// Rotate preserves label and changes key value & ID.
-	rotated, err := RotateClientKeyOffline(context.Background(), paths, false, "prod-runner")
+	rotated, err := rt.RotateClientKey("prod-runner")
 	if err != nil {
-		t.Fatalf("RotateClientKeyOffline() error = %v", err)
+		t.Fatalf("RotateClientKey() error = %v", err)
 	}
 	if rotated.PlainKey == "" || rotated.PlainKey == added.PlainKey || rotated.ID == added.ID || rotated.Label != "prod-runner" {
 		t.Fatalf("rotated key = %+v (prev %+v)", rotated, added)
 	}
 
 	// Clear label using sha256 prefix.
-	cleared, err := LabelClientKeyOffline(context.Background(), paths, false, "sha256:"+rotated.ID, "", true)
+	cleared, err := rt.LabelClientKey("sha256:"+rotated.ID, "", true)
 	if err != nil || cleared.Label != "" {
-		t.Fatalf("LabelClientKeyOffline(clear) = %+v, %v", cleared, err)
+		t.Fatalf("LabelClientKey(clear) = %+v, %v", cleared, err)
 	}
 
 	// Delete the rotated key by ID; initial key remains.
-	deleted, err := DeleteClientKeyOffline(context.Background(), paths, false, rotated.ID)
+	deleted, err := rt.DeleteClientKey(rotated.ID)
 	if err != nil || deleted.ID != rotated.ID || deleted.PlainKey != "" {
-		t.Fatalf("DeleteClientKeyOffline() = %+v, %v", deleted, err)
+		t.Fatalf("DeleteClientKey() = %+v, %v", deleted, err)
 	}
 
 	// Short (<16-rune) custom key must be masked completely opaquely across add/list/label/delete.
-	shortAdded, err := AddClientKeyOffline(context.Background(), paths, false, "short-key-12", "short")
+	shortAdded, err := rt.AddClientKey("short-key-12", "short")
 	if err != nil {
-		t.Fatalf("AddClientKeyOffline(short) error = %v", err)
+		t.Fatalf("AddClientKey(short) error = %v", err)
 	}
 	if shortAdded.KeyMask != "••••••••" || shortAdded.PlainKey != "short-key-12" {
 		t.Fatalf("short added key = %+v, want opaque KeyMask", shortAdded)
@@ -222,11 +137,11 @@ func TestClientKeyCRUDOfflinePreservesCommentsAndLastKeyInvariant(t *testing.T) 
 	if err != nil || len(shortList) != 2 || shortList[1].KeyMask != "••••••••" || shortList[1].PlainKey != "" {
 		t.Fatalf("short listed key = %+v, %v, want opaque KeyMask and empty PlainKey", shortList, err)
 	}
-	shortLabeled, err := LabelClientKeyOffline(context.Background(), paths, false, shortAdded.ID, "short-v2", false)
+	shortLabeled, err := rt.LabelClientKey(shortAdded.ID, "short-v2", false)
 	if err != nil || shortLabeled.KeyMask != "••••••••" || shortLabeled.PlainKey != "" {
 		t.Fatalf("short labeled key = %+v, %v", shortLabeled, err)
 	}
-	shortDeleted, err := DeleteClientKeyOffline(context.Background(), paths, false, shortAdded.ID)
+	shortDeleted, err := rt.DeleteClientKey(shortAdded.ID)
 	if err != nil || shortDeleted.KeyMask != "••••••••" || shortDeleted.PlainKey != "" {
 		t.Fatalf("short deleted key = %+v, %v", shortDeleted, err)
 	}
@@ -246,8 +161,8 @@ func TestClientKeyCRUDOfflinePreservesCommentsAndLastKeyInvariant(t *testing.T) 
 	}
 }
 
-func TestCustomSourcesCRUDOfflineAndReadOnly(t *testing.T) {
-	paths := initMigratedTestProfile(t)
+func TestCustomSourcesCRUDLiveAndReadOnly(t *testing.T) {
+	paths, rt := newTestRuntimeForSettings(t)
 
 	// Local OpenAI-compatible mock upstream serving /v1/models.
 	models := []string{"gpt-4.1-mini", "o4-mini"}
@@ -268,10 +183,10 @@ func TestCustomSourcesCRUDOfflineAndReadOnly(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	// Add custom source offline (probes upstream before committing).
-	src, err := AddCustomSourceOffline(context.Background(), paths, false, "sk-upstream-secret", upstream.URL)
+	// Add custom source via live runtime (probes upstream before committing).
+	src, err := rt.AddCustomSource("sk-upstream-secret", upstream.URL)
 	if err != nil {
-		t.Fatalf("AddCustomSourceOffline() error = %v", err)
+		t.Fatalf("AddCustomSource() error = %v", err)
 	}
 	if src.ID == "" || src.Page != pageCustom || src.ModelCount != 2 || strings.Contains(src.KeyMask, "upstream-secret") {
 		t.Fatalf("added source = %+v", src)
@@ -295,14 +210,14 @@ func TestCustomSourcesCRUDOfflineAndReadOnly(t *testing.T) {
 	}
 
 	// Refresh re-probes upstream and picks up the 3rd model.
-	refreshed, err := RefreshCustomSourceOffline(context.Background(), paths, false, src.ID)
+	refreshed, err := rt.RefreshCustomSource(src.ID)
 	if err != nil || refreshed.ModelCount != 3 {
-		t.Fatalf("RefreshCustomSourceOffline() = %+v, %v", refreshed, err)
+		t.Fatalf("RefreshCustomSource() = %+v, %v", refreshed, err)
 	}
 
 	// Delete custom source.
-	if err := DeleteCustomSourceOffline(context.Background(), paths, false, src.ID); err != nil {
-		t.Fatalf("DeleteCustomSourceOffline() error = %v", err)
+	if err := rt.DeleteCustomSource(src.ID); err != nil {
+		t.Fatalf("DeleteCustomSource() error = %v", err)
 	}
 	afterDel, err := ListCustomSourcesReadOnly(paths, "")
 	if err != nil || len(afterDel) != 0 {
@@ -347,7 +262,7 @@ func TestListProviderTemplatesReadOnlyZeroWrites(t *testing.T) {
 }
 
 func TestAccountsUnifiedListShowKeyPlanLoginReauthAndDelete(t *testing.T) {
-	paths := initMigratedTestProfile(t)
+	paths, rt := newTestRuntimeForSettings(t)
 
 	// Seed one Codex OAuth file and one legacy timestamp Kimi file.
 	if err := os.WriteFile(filepath.Join(paths.Auth, "codex-alice.json"), []byte(`{"type":"codex","email":"alice@example.test"}`), 0o600); err != nil {
@@ -393,14 +308,15 @@ func TestAccountsUnifiedListShowKeyPlanLoginReauthAndDelete(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(paths.Root, modelsCatalogCacheFilename), cacheRaw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	rt.catalog.loadFromDisk()
 
 	// Key-plan login via alias "opencode" -> "opencode-go".
-	loginRes, err := LoginAccountOffline(context.Background(), paths, false, LoginRequest{
+	loginRes, err := rt.LoginAccount(context.Background(), LoginRequest{
 		Service: "opencode",
 		APIKey:  "sk-opencode-key",
 	})
 	if err != nil {
-		t.Fatalf("LoginAccountOffline(opencode-go) error = %v", err)
+		t.Fatalf("LoginAccount(opencode-go) error = %v", err)
 	}
 	kpID := loginRes.Account.ID
 	if loginRes.Account.Service != pageOpenCodeGo || loginRes.Account.AuthKind != "api-key" ||
@@ -445,8 +361,8 @@ func TestAccountsUnifiedListShowKeyPlanLoginReauthAndDelete(t *testing.T) {
 		t.Fatalf("ShowAccountReadOnly(oauth) = %+v, %v", oauthDetail, err)
 	}
 
-	// Legacy timestamp Kimi file MUST be rejected upfront by ReauthorizeAccountOffline.
-	if _, err := ReauthorizeAccountOffline(context.Background(), paths, false, "kimi-1735550000000.json", LoginRequest{}); err == nil {
+	// Legacy timestamp Kimi file MUST be rejected upfront by ReauthorizeAccountWithOptions.
+	if _, err := rt.ReauthorizeAccountWithOptions(context.Background(), "kimi-1735550000000.json", LoginRequest{}); err == nil {
 		t.Fatal("expected legacy timestamp Kimi reauth to be rejected")
 	} else {
 		var appErr *AppError
@@ -456,19 +372,19 @@ func TestAccountsUnifiedListShowKeyPlanLoginReauthAndDelete(t *testing.T) {
 	}
 
 	// RefreshAccount works for key-plan, rejects OAuth account cleanly.
-	if _, err := RefreshAccountOffline(context.Background(), paths, false, kpID); err != nil {
-		t.Fatalf("RefreshAccountOffline(key-plan) error = %v", err)
+	if _, err := rt.RefreshAccount(kpID); err != nil {
+		t.Fatalf("RefreshAccount(key-plan) error = %v", err)
 	}
-	if _, err := RefreshAccountOffline(context.Background(), paths, false, "codex-alice.json"); err == nil {
-		t.Fatal("expected RefreshAccountOffline(oauth) to fail")
+	if _, err := rt.RefreshAccount("codex-alice.json"); err == nil {
+		t.Fatal("expected RefreshAccount(oauth) to fail")
 	}
 
 	// DeleteManagedAccount deletes both key-plan records and OAuth files.
-	if _, err := DeleteManagedAccountOffline(context.Background(), paths, false, kpID); err != nil {
-		t.Fatalf("DeleteManagedAccountOffline(key-plan) error = %v", err)
+	if _, err := rt.DeleteManagedAccount(kpID); err != nil {
+		t.Fatalf("DeleteManagedAccount(key-plan) error = %v", err)
 	}
-	if _, err := DeleteManagedAccountOffline(context.Background(), paths, false, "codex-alice.json"); err != nil {
-		t.Fatalf("DeleteManagedAccountOffline(oauth) error = %v", err)
+	if _, err := rt.DeleteManagedAccount("codex-alice.json"); err != nil {
+		t.Fatalf("DeleteManagedAccount(oauth) error = %v", err)
 	}
 	remaining, err := ListAccountsReadOnly(paths, "")
 	if err != nil || len(remaining) != 1 || remaining[0].ID != "kimi-1735550000000.json" {
@@ -543,7 +459,7 @@ func (f fixtureLoginWithOpts) Login(ctx context.Context, _ *config.Config, opts 
 }
 
 func TestClientKeyMetadataFailureLeavesConfigUnchanged(t *testing.T) {
-	paths := initMigratedTestProfile(t)
+	paths, rt := newTestRuntimeForSettings(t)
 	origCfg, err := os.ReadFile(paths.Config)
 	if err != nil {
 		t.Fatal(err)
@@ -560,16 +476,16 @@ func TestClientKeyMetadataFailureLeavesConfigUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := AddClientKeyOffline(context.Background(), paths, false, "", "blocked"); err == nil {
-		t.Fatal("expected AddClientKeyOffline to fail when client_keys.json is a directory")
+	if _, err := rt.AddClientKey("", "blocked"); err == nil {
+		t.Fatal("expected AddClientKey to fail when client_keys.json is a directory")
 	} else if ErrorOutcome(err) != OutcomeUnchanged {
-		t.Fatalf("AddClientKeyOffline outcome = %q, want unchanged", ErrorOutcome(err))
+		t.Fatalf("AddClientKey outcome = %q, want unchanged", ErrorOutcome(err))
 	}
 
-	if _, err := RotateClientKeyOffline(context.Background(), paths, false, masked[0].ID); err == nil {
-		t.Fatal("expected RotateClientKeyOffline to fail when client_keys.json is a directory")
+	if _, err := rt.RotateClientKey(masked[0].ID); err == nil {
+		t.Fatal("expected RotateClientKey to fail when client_keys.json is a directory")
 	} else if ErrorOutcome(err) != OutcomeUnchanged {
-		t.Fatalf("RotateClientKeyOffline outcome = %q, want unchanged", ErrorOutcome(err))
+		t.Fatalf("RotateClientKey outcome = %q, want unchanged", ErrorOutcome(err))
 	}
 
 	afterCfg, err := os.ReadFile(paths.Config)

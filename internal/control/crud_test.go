@@ -21,14 +21,8 @@ import (
 func newTestCRUDServer(t *testing.T) (desktop.Paths, *desktop.Runtime, *Server, *Client) {
 	t.Helper()
 	paths := desktop.ResolveDir(t.TempDir())
-	if _, err := desktop.InitializeProfile(paths, "127.0.0.1"); err != nil {
-		t.Fatalf("InitializeProfile() error = %v", err)
-	}
-	freePort := reserveTestPort(t)
-	if _, err := desktop.ApplySettingsOffline(paths, map[string]string{
-		"service.port": strconv.Itoa(freePort),
-	}, false); err != nil {
-		t.Fatalf("ApplySettingsOffline(port) error = %v", err)
+	if err := desktop.Ensure(paths); err != nil {
+		t.Fatalf("Ensure() error = %v", err)
 	}
 
 	rt, err := desktop.NewRuntimeWithOptions(desktop.RuntimeOptions{
@@ -40,6 +34,13 @@ func newTestCRUDServer(t *testing.T) (desktop.Paths, *desktop.Runtime, *Server, 
 		t.Fatalf("NewRuntimeWithOptions() error = %v", err)
 	}
 	t.Cleanup(func() { rt.Shutdown() })
+
+	freePort := reserveTestPort(t)
+	if _, err := rt.ApplySettings(map[string]string{
+		"service.port": strconv.Itoa(freePort),
+	}); err != nil {
+		t.Fatalf("ApplySettings(port) error = %v", err)
+	}
 
 	srv, err := NewServer(ServerConfig{
 		Version: "1.0.5",

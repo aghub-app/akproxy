@@ -244,7 +244,7 @@ func TestRuntimeDrainAndStopRespectsContextDeadline(t *testing.T) {
 func TestRuntimeShutdownHooksOrder(t *testing.T) {
 	root := t.TempDir()
 	paths := ResolveDir(root)
-	if _, err := InitializeProfile(paths, "127.0.0.1"); err != nil {
+	if err := Ensure(paths); err != nil {
 		t.Fatal(err)
 	}
 	rt, err := NewRuntimeWithOptions(RuntimeOptions{

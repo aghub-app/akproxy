@@ -188,7 +188,17 @@ func TestProfileLockCrossProcessContentionAndContextWait(t *testing.T) {
 	_ = cmd.Wait()
 }
 
-func TestIsProfileInitializedAndInitializeProfile(t *testing.T) {
+func initProfileWithLock(t *testing.T, paths Paths, host string) (bool, error) {
+	t.Helper()
+	lock, err := AcquireProfileLock(paths.Root)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = lock.Release() }()
+	return InitializeProfileLocked(lock, paths, host)
+}
+
+func TestIsProfileInitializedAndInitializeProfileLocked(t *testing.T) {
 	t.Run("missing dir is uninitialized with zero writes", func(t *testing.T) {
 		root := filepath.Join(t.TempDir(), "does-not-exist")
 		paths := ResolveDir(root)
@@ -210,19 +220,14 @@ func TestIsProfileInitializedAndInitializeProfile(t *testing.T) {
 			t.Fatalf("IsProfileInitialized(empty dir) = (%v, %v), want (false, nil)", ok, err)
 		}
 
-		created, err := InitializeProfile(paths, "0.0.0.0")
+		created, err := initProfileWithLock(t, paths, "0.0.0.0")
 		if err != nil || !created {
-			t.Fatalf("InitializeProfile(empty dir) = (%v, %v), want (true, nil)", created, err)
+			t.Fatalf("InitializeProfileLocked(empty dir) = (%v, %v), want (true, nil)", created, err)
 		}
 
 		ok, err = IsProfileInitialized(paths)
 		if err != nil || !ok {
 			t.Fatalf("IsProfileInitialized(after init) = (%v, %v), want (true, nil)", ok, err)
-		}
-
-		proto, err := ReadOwnershipProtocol(paths)
-		if err != nil || proto != OwnershipProtocolVersion {
-			t.Fatalf("ReadOwnershipProtocol() = (%d, %v), want (%d, nil)", proto, err, OwnershipProtocolVersion)
 		}
 
 		cfgBefore, err := os.ReadFile(paths.Config)
@@ -234,16 +239,16 @@ func TestIsProfileInitializedAndInitializeProfile(t *testing.T) {
 		}
 
 		// Second call must be idempotent and preserve existing config.yaml verbatim.
-		created2, err := InitializeProfile(paths, "127.0.0.1")
+		created2, err := initProfileWithLock(t, paths, "127.0.0.1")
 		if err != nil || created2 {
-			t.Fatalf("second InitializeProfile() = (%v, %v), want (false, nil)", created2, err)
+			t.Fatalf("second InitializeProfileLocked() = (%v, %v), want (false, nil)", created2, err)
 		}
 		cfgAfter, err := os.ReadFile(paths.Config)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if string(cfgBefore) != string(cfgAfter) {
-			t.Fatalf("idempotent InitializeProfile modified existing config.yaml")
+			t.Fatalf("idempotent InitializeProfileLocked modified existing config.yaml")
 		}
 	})
 
@@ -263,12 +268,12 @@ func TestIsProfileInitializedAndInitializeProfile(t *testing.T) {
 			t.Fatalf("error code = %q, want %q", ClassifyError(err).Code, ErrCodeConfigRead)
 		}
 
-		created, err := InitializeProfile(paths, "127.0.0.1")
+		created, err := initProfileWithLock(t, paths, "127.0.0.1")
 		if created || err == nil {
-			t.Fatalf("InitializeProfile(corrupt) = (%v, %v), want (false, error)", created, err)
+			t.Fatalf("InitializeProfileLocked(corrupt) = (%v, %v), want (false, error)", created, err)
 		}
 		if ClassifyError(err).Code != ErrCodeConfigRead {
-			t.Fatalf("InitializeProfile(corrupt) code = %q, want %q", ClassifyError(err).Code, ErrCodeConfigRead)
+			t.Fatalf("InitializeProfileLocked(corrupt) code = %q, want %q", ClassifyError(err).Code, ErrCodeConfigRead)
 		}
 		got, err := os.ReadFile(paths.Config)
 		if err != nil {
@@ -276,9 +281,6 @@ func TestIsProfileInitializedAndInitializeProfile(t *testing.T) {
 		}
 		if string(got) != string(corrupt) {
 			t.Fatalf("corrupt config.yaml was overwritten")
-		}
-		if _, statErr := os.Stat(ProfileLockPath(root)); !os.IsNotExist(statErr) {
-			t.Fatalf("corrupt profile check should not create .akproxy.lock")
 		}
 	})
 
@@ -294,9 +296,9 @@ func TestIsProfileInitializedAndInitializeProfile(t *testing.T) {
 		if ok || err == nil || ClassifyError(err).Code != ErrCodeConfigRead {
 			t.Fatalf("IsProfileInitialized(incomplete) = (%v, %v)", ok, err)
 		}
-		created, err := InitializeProfile(paths, "")
+		created, err := initProfileWithLock(t, paths, "")
 		if created || err == nil {
-			t.Fatalf("InitializeProfile(incomplete) = (%v, %v), want error", created, err)
+			t.Fatalf("InitializeProfileLocked(incomplete) = (%v, %v), want error", created, err)
 		}
 		got, _ := os.ReadFile(paths.Config)
 		if string(got) != string(incomplete) {
@@ -304,23 +306,19 @@ func TestIsProfileInitializedAndInitializeProfile(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid initialHost fails before creating directories", func(t *testing.T) {
-		root := filepath.Join(t.TempDir(), "should-not-exist")
-		paths := ResolveDir(root)
-		if created, err := InitializeProfile(paths, "http://127.0.0.1"); created || err == nil {
-			t.Fatalf("InitializeProfile(invalid host) = (%v, %v), want error", created, err)
-		}
-		if _, err := os.Stat(root); !os.IsNotExist(err) {
-			t.Fatalf("invalid host should not create directory %s", root)
+	t.Run("requires holding lock for target root", func(t *testing.T) {
+		paths := ResolveDir(t.TempDir())
+		if created, err := InitializeProfileLocked(nil, paths, "127.0.0.1"); created || err == nil {
+			t.Fatalf("InitializeProfileLocked(nil lock) = (%v, %v), want error", created, err)
 		}
 	})
 
 	t.Run("IPv6 initialHost is bracketed for SDK compatibility", func(t *testing.T) {
 		root := t.TempDir()
 		paths := ResolveDir(root)
-		created, err := InitializeProfile(paths, "::1")
+		created, err := initProfileWithLock(t, paths, "::1")
 		if err != nil || !created {
-			t.Fatalf("InitializeProfile(::1) = (%v, %v)", created, err)
+			t.Fatalf("InitializeProfileLocked(::1) = (%v, %v)", created, err)
 		}
 		ok, err := IsProfileInitialized(paths)
 		if err != nil || !ok {
@@ -331,9 +329,9 @@ func TestIsProfileInitializedAndInitializeProfile(t *testing.T) {
 	t.Run("IPv6 wildcard :: normalizes to [::] and starts cleanly", func(t *testing.T) {
 		root := t.TempDir()
 		paths := ResolveDir(root)
-		created, err := InitializeProfile(paths, "::")
+		created, err := initProfileWithLock(t, paths, "::")
 		if err != nil || !created {
-			t.Fatalf("InitializeProfile(::) = (%v, %v)", created, err)
+			t.Fatalf("InitializeProfileLocked(::) = (%v, %v)", created, err)
 		}
 		raw, err := os.ReadFile(paths.Config)
 		if err != nil {
@@ -379,73 +377,6 @@ func TestIsProfileInitializedAndInitializeProfile(t *testing.T) {
 		st, err := rt.Status()
 		if err != nil || !st.Running || !st.AllInterfaces || st.Address != "http://127.0.0.1:"+strconv.Itoa(freePort) {
 			t.Fatalf("Status() with host [::] = (%+v, %v)", st, err)
-		}
-	})
-}
-
-func TestMigrateProfileLock(t *testing.T) {
-	t.Run("uninitialized dir fails with ErrProfileNotInitialized and zero writes", func(t *testing.T) {
-		root := t.TempDir()
-		paths := ResolveDir(root)
-		err := MigrateProfileLock(paths)
-		if !errors.Is(err, ErrProfileNotInitialized) {
-			t.Fatalf("MigrateProfileLock(empty) = %v, want ErrProfileNotInitialized", err)
-		}
-		entries, _ := os.ReadDir(root)
-		if len(entries) != 0 {
-			t.Fatalf("MigrateProfileLock(empty) created unexpected files: %v", entries)
-		}
-	})
-
-	t.Run("migrates valid legacy profile without profile.json", func(t *testing.T) {
-		root := t.TempDir()
-		paths := ResolveDir(root)
-		if err := Ensure(paths); err != nil {
-			t.Fatal(err)
-		}
-		proto, err := ReadOwnershipProtocol(paths)
-		if err != nil || proto != 0 {
-			t.Fatalf("pre-migration ReadOwnershipProtocol() = (%d, %v), want (0, nil)", proto, err)
-		}
-
-		if err := MigrateProfileLock(paths); err != nil {
-			t.Fatalf("MigrateProfileLock() error = %v", err)
-		}
-		proto, err = ReadOwnershipProtocol(paths)
-		if err != nil || proto != OwnershipProtocolVersion {
-			t.Fatalf("post-migration ReadOwnershipProtocol() = (%d, %v), want (%d, nil)", proto, err, OwnershipProtocolVersion)
-		}
-	})
-
-	t.Run("fails fast when profile lock is already held", func(t *testing.T) {
-		root := t.TempDir()
-		paths := ResolveDir(root)
-		if err := Ensure(paths); err != nil {
-			t.Fatal(err)
-		}
-		lock, err := AcquireProfileLock(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = lock.Release() }()
-
-		if err := MigrateProfileLock(paths); !errors.Is(err, ErrProfileLocked) {
-			t.Fatalf("MigrateProfileLock while locked = %v, want ErrProfileLocked", err)
-		}
-	})
-
-	t.Run("WriteOwnershipProtocol does not downgrade newer version", func(t *testing.T) {
-		root := t.TempDir()
-		paths := ResolveDir(root)
-		if err := os.WriteFile(ProfileMetaPath(root), []byte(`{"ownershipProtocol": 3}`+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := WriteOwnershipProtocol(paths); err != nil {
-			t.Fatalf("WriteOwnershipProtocol() error = %v", err)
-		}
-		proto, err := ReadOwnershipProtocol(paths)
-		if err != nil || proto != 3 {
-			t.Fatalf("ReadOwnershipProtocol() = (%d, %v), want (3, nil)", proto, err)
 		}
 	})
 }

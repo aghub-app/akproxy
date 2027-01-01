@@ -41,7 +41,6 @@ type Capabilities struct {
 	CanManagePlugins      bool        `json:"canManagePlugins"`
 	CanRunLivePluginUsage bool        `json:"canRunLivePluginUsage"`
 	CanImportLocal        bool        `json:"canImportLocal"`
-	CanMutateOffline      bool        `json:"canMutateOffline"`
 	SupportsRemoteLogin   bool        `json:"supportsRemoteLogin"`
 }
 
@@ -138,23 +137,12 @@ func newLocalOfflineBackend(ctx *cliContext) Backend {
 }
 
 func (b *localOfflineBackend) Capabilities() Capabilities {
-	canMutate := false
-	if b != nil && b.ctx != nil {
-		if paths, err := b.ctx.paths(); err == nil {
-			if initialized, initErr := desktop.IsProfileInitialized(paths); initErr == nil && initialized {
-				if proto, protoErr := desktop.ReadOwnershipProtocol(paths); protoErr == nil && proto >= desktop.OwnershipProtocolVersion {
-					canMutate = true
-				}
-			}
-		}
-	}
 	return Capabilities{
 		Mode:                  BackendModeLocalOffline,
 		CanControlService:     false,
 		CanManagePlugins:      false,
 		CanRunLivePluginUsage: false,
 		CanImportLocal:        false,
-		CanMutateOffline:      canMutate,
 		SupportsRemoteLogin:   false,
 	}
 }
@@ -641,11 +629,8 @@ func (b *localOfflineBackend) PortFix(_ context.Context) (*control.StatusPayload
 	return nil, b.noLiveHostError()
 }
 
-// --- P1b localOfflineBackend CRUD ---
-
-func (b *localOfflineBackend) allowDefaultAutoInit() bool {
-	return !b.ctx.customConfigDir
-}
+// --- Read-only offline queries + Single-Writer mutation guards ---
+// All write operations require a running host control plane (desktop, server, or `akproxy serve`).
 
 func (b *localOfflineBackend) ListSettings(reqCtx context.Context) ([]desktop.SettingValue, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
@@ -677,34 +662,18 @@ func (b *localOfflineBackend) GetSetting(reqCtx context.Context, key string) (de
 	return val, nil
 }
 
-func (b *localOfflineBackend) ApplySettings(reqCtx context.Context, updates map[string]string) (desktop.SettingsApplyResult, error) {
+func (b *localOfflineBackend) ApplySettings(reqCtx context.Context, _ map[string]string) (desktop.SettingsApplyResult, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.SettingsApplyResult{Outcome: string(OutcomeUnchanged)}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.SettingsApplyResult{Outcome: string(OutcomeUnchanged)}, err
-	}
-	res, err := desktop.ApplySettingsOffline(paths, updates, b.allowDefaultAutoInit())
-	if err != nil {
-		return res, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	return res, nil
+	return desktop.SettingsApplyResult{Outcome: string(OutcomeUnchanged)}, b.noLiveHostError()
 }
 
-func (b *localOfflineBackend) ResetSetting(reqCtx context.Context, key string) (desktop.SettingsApplyResult, error) {
+func (b *localOfflineBackend) ResetSetting(reqCtx context.Context, _ string) (desktop.SettingsApplyResult, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.SettingsApplyResult{Outcome: string(OutcomeUnchanged)}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.SettingsApplyResult{Outcome: string(OutcomeUnchanged)}, err
-	}
-	res, err := desktop.ResetSettingOffline(paths, key, b.allowDefaultAutoInit())
-	if err != nil {
-		return res, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	return res, nil
+	return desktop.SettingsApplyResult{Outcome: string(OutcomeUnchanged)}, b.noLiveHostError()
 }
 
 func (b *localOfflineBackend) ListClientKeys(reqCtx context.Context, reveal bool) ([]desktop.ClientKeyRecord, error) {
@@ -732,72 +701,32 @@ func (b *localOfflineBackend) ListClientKeys(reqCtx context.Context, reveal bool
 	return records, nil
 }
 
-func (b *localOfflineBackend) AddClientKey(reqCtx context.Context, value, label string) (desktop.ClientKeyRecord, error) {
+func (b *localOfflineBackend) AddClientKey(reqCtx context.Context, _, _ string) (desktop.ClientKeyRecord, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.ClientKeyRecord{}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.ClientKeyRecord{}, err
-	}
-	rec, err := desktop.AddClientKeyOffline(reqCtx, paths, b.allowDefaultAutoInit(), value, label)
-	if err != nil {
-		return desktop.ClientKeyRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	if rec.PlainKey != "" {
-		rec.KeyMask = maskClientKeyForCLI(rec.PlainKey)
-	}
-	return rec, nil
+	return desktop.ClientKeyRecord{}, b.noLiveHostError()
 }
 
-func (b *localOfflineBackend) LabelClientKey(reqCtx context.Context, ref, label string, clear bool) (desktop.ClientKeyRecord, error) {
+func (b *localOfflineBackend) LabelClientKey(reqCtx context.Context, _, _ string, _ bool) (desktop.ClientKeyRecord, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.ClientKeyRecord{}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.ClientKeyRecord{}, err
-	}
-	rec, err := desktop.LabelClientKeyOffline(reqCtx, paths, b.allowDefaultAutoInit(), ref, label, clear)
-	if err != nil {
-		return desktop.ClientKeyRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	rec.KeyMask = sanitizeKeyMaskForCLI(rec)
-	return rec, nil
+	return desktop.ClientKeyRecord{}, b.noLiveHostError()
 }
 
-func (b *localOfflineBackend) RotateClientKey(reqCtx context.Context, ref string) (desktop.ClientKeyRecord, error) {
+func (b *localOfflineBackend) RotateClientKey(reqCtx context.Context, _ string) (desktop.ClientKeyRecord, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.ClientKeyRecord{}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.ClientKeyRecord{}, err
-	}
-	rec, err := desktop.RotateClientKeyOffline(reqCtx, paths, b.allowDefaultAutoInit(), ref)
-	if err != nil {
-		return desktop.ClientKeyRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	if rec.PlainKey != "" {
-		rec.KeyMask = maskClientKeyForCLI(rec.PlainKey)
-	}
-	return rec, nil
+	return desktop.ClientKeyRecord{}, b.noLiveHostError()
 }
 
-func (b *localOfflineBackend) DeleteClientKey(reqCtx context.Context, ref string) (desktop.ClientKeyRecord, error) {
+func (b *localOfflineBackend) DeleteClientKey(reqCtx context.Context, _ string) (desktop.ClientKeyRecord, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.ClientKeyRecord{}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.ClientKeyRecord{}, err
-	}
-	rec, err := desktop.DeleteClientKeyOffline(reqCtx, paths, b.allowDefaultAutoInit(), ref)
-	if err != nil {
-		return desktop.ClientKeyRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	rec.KeyMask = sanitizeKeyMaskForCLI(rec)
-	return rec, nil
+	return desktop.ClientKeyRecord{}, b.noLiveHostError()
 }
 
 func (b *localOfflineBackend) ListCustomSources(reqCtx context.Context, search string) ([]desktop.APISource, error) {
@@ -845,63 +774,32 @@ func (b *localOfflineBackend) ListProviderTemplates(reqCtx context.Context, refr
 	return templates, nil
 }
 
-func (b *localOfflineBackend) AddTemplateSource(reqCtx context.Context, templateID, apiKey string) (desktop.APISource, error) {
+func (b *localOfflineBackend) AddTemplateSource(reqCtx context.Context, _, _ string) (desktop.APISource, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.APISource{}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.APISource{}, err
-	}
-	src, err := desktop.AddTemplateSourceOffline(reqCtx, paths, b.allowDefaultAutoInit(), templateID, apiKey)
-	if err != nil {
-		return desktop.APISource{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	return src, nil
+	return desktop.APISource{}, b.noLiveHostError()
 }
 
-func (b *localOfflineBackend) AddCustomSource(reqCtx context.Context, apiKey, rawBaseURL string) (desktop.APISource, error) {
+func (b *localOfflineBackend) AddCustomSource(reqCtx context.Context, _, _ string) (desktop.APISource, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.APISource{}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.APISource{}, err
-	}
-	src, err := desktop.AddCustomSourceOffline(reqCtx, paths, b.allowDefaultAutoInit(), apiKey, rawBaseURL)
-	if err != nil {
-		return desktop.APISource{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	return src, nil
+	return desktop.APISource{}, b.noLiveHostError()
 }
 
-func (b *localOfflineBackend) RefreshCustomSource(reqCtx context.Context, id string) (desktop.APISource, error) {
+func (b *localOfflineBackend) RefreshCustomSource(reqCtx context.Context, _ string) (desktop.APISource, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.APISource{}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.APISource{}, err
-	}
-	src, err := desktop.RefreshCustomSourceOffline(reqCtx, paths, b.allowDefaultAutoInit(), id)
-	if err != nil {
-		return desktop.APISource{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	return src, nil
+	return desktop.APISource{}, b.noLiveHostError()
 }
 
-func (b *localOfflineBackend) DeleteCustomSource(reqCtx context.Context, id string) error {
+func (b *localOfflineBackend) DeleteCustomSource(reqCtx context.Context, _ string) error {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return err
-	}
-	if err := desktop.DeleteCustomSourceOffline(reqCtx, paths, b.allowDefaultAutoInit(), id); err != nil {
-		return mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	return nil
+	return b.noLiveHostError()
 }
 
 func (b *localOfflineBackend) ListAccounts(reqCtx context.Context, serviceFilter string) ([]desktop.AccountRecord, error) {
@@ -934,64 +832,32 @@ func (b *localOfflineBackend) ShowAccount(reqCtx context.Context, id string) (de
 	return detail, nil
 }
 
-func (b *localOfflineBackend) LoginAccount(reqCtx context.Context, req desktop.LoginRequest) (desktop.LoginResult, error) {
+func (b *localOfflineBackend) LoginAccount(reqCtx context.Context, _ desktop.LoginRequest) (desktop.LoginResult, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.LoginResult{}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.LoginResult{}, err
-	}
-	res, err := desktop.LoginAccountOffline(reqCtx, paths, b.allowDefaultAutoInit(), req)
-	if err != nil {
-		return desktop.LoginResult{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	return res, nil
+	return desktop.LoginResult{}, b.noLiveHostError()
 }
 
-func (b *localOfflineBackend) ReauthorizeAccount(reqCtx context.Context, id string, req desktop.LoginRequest) (desktop.LoginResult, error) {
+func (b *localOfflineBackend) ReauthorizeAccount(reqCtx context.Context, _ string, _ desktop.LoginRequest) (desktop.LoginResult, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.LoginResult{}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.LoginResult{}, err
-	}
-	res, err := desktop.ReauthorizeAccountOffline(reqCtx, paths, b.allowDefaultAutoInit(), id, req)
-	if err != nil {
-		return desktop.LoginResult{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	return res, nil
+	return desktop.LoginResult{}, b.noLiveHostError()
 }
 
-func (b *localOfflineBackend) RefreshAccount(reqCtx context.Context, id string) (desktop.AccountRecord, error) {
+func (b *localOfflineBackend) RefreshAccount(reqCtx context.Context, _ string) (desktop.AccountRecord, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.AccountRecord{}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.AccountRecord{}, err
-	}
-	rec, err := desktop.RefreshAccountOffline(reqCtx, paths, b.allowDefaultAutoInit(), id)
-	if err != nil {
-		return desktop.AccountRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	return rec, nil
+	return desktop.AccountRecord{}, b.noLiveHostError()
 }
 
-func (b *localOfflineBackend) DeleteAccount(reqCtx context.Context, id string) (desktop.AccountRecord, error) {
+func (b *localOfflineBackend) DeleteAccount(reqCtx context.Context, _ string) (desktop.AccountRecord, error) {
 	if reqCtx != nil && reqCtx.Err() != nil {
 		return desktop.AccountRecord{}, interruptedError(reqCtx.Err())
 	}
-	paths, err := b.ctx.paths()
-	if err != nil {
-		return desktop.AccountRecord{}, err
-	}
-	rec, err := desktop.DeleteManagedAccountOffline(reqCtx, paths, b.allowDefaultAutoInit(), id)
-	if err != nil {
-		return desktop.AccountRecord{}, mapBackendError(reqCtx, b.ctx, paths, err, OutcomeUnchanged)
-	}
-	return rec, nil
+	return desktop.AccountRecord{}, b.noLiveHostError()
 }
 
 // --- Tier 1 local loopback IPC backend ---
@@ -1029,7 +895,6 @@ func (b *localIPCBackend) Capabilities() Capabilities {
 		CanManagePlugins:      c.CanManagePlugins,
 		CanRunLivePluginUsage: c.CanRunLivePluginUsage,
 		CanImportLocal:        c.CanImportLocal,
-		CanMutateOffline:      c.CanMutateOffline,
 		SupportsRemoteLogin:   c.SupportsRemoteLogin,
 	}
 }
@@ -1497,9 +1362,6 @@ func mapBackendError(reqCtx context.Context, ctx *cliContext, paths desktop.Path
 	}
 	if errors.Is(err, control.ErrStaleDaemon) {
 		return newCLIError(ErrCodeCLIStaleDaemon, OutcomeUnchanged, 1, "", nil, err)
-	}
-	if errors.Is(err, desktop.ErrProfileMigrationRequired) {
-		return newCLIError(ErrCodeCLIMigrationRequired, OutcomeUnchanged, 2, "", nil, err)
 	}
 	if errors.Is(err, desktop.ErrProfileNotInitialized) {
 		params := map[string]string{}
