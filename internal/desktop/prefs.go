@@ -27,7 +27,21 @@ type AppPrefs struct {
 	SoundEnabled          bool      `json:"soundEnabled"`
 	CLIEnabled            bool      `json:"cliEnabled"`
 	// Base is the caller's pre-edit snapshot. Never persist it or return it in status.
-	Base *AppPrefs `json:"base,omitempty"`
+	Base *AppPrefs `json:"-"`
+}
+
+// Decode the edit baseline only on input. Keep defaults for omitted app.json fields.
+func (p *AppPrefs) UnmarshalJSON(data []byte) error {
+	type prefs AppPrefs
+	in := struct {
+		*prefs
+		Base *prefs `json:"base"`
+	}{prefs: (*prefs)(p)}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	p.Base = (*AppPrefs)(in.Base)
+	return nil
 }
 
 const (

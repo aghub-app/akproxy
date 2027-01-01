@@ -94,11 +94,6 @@ export interface AppPrefs {
     "livestream": boolean;
     "soundEnabled": boolean;
     "cliEnabled": boolean;
-
-    /**
-     * Base is the caller's pre-edit snapshot. Never persist it or return it in status.
-     */
-    "base"?: AppPrefs | null;
 }
 
 /**
@@ -254,7 +249,6 @@ export interface ServiceSettings {
     "port": number;
     "clientApiKeys": string[] | null;
     "clientKeyEntries": ClientKeyEntry[] | null;
-    "baseKeys"?: ClientKeyEntry[] | null;
     "proxyMode": string;
     "proxyUrl": string;
     "routingStrategy": string;

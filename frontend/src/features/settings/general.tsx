@@ -14,7 +14,7 @@ export const GeneralSettings: FC = () => {
   const client = useQueryClient();
   const status = useQuery({ queryKey: ["update-prefs"], queryFn: api.updatePrefStatus });
   const save = useMutation({
-    mutationFn: (prefs: AppPrefs) => api.saveUpdatePrefs(prefs),
+    mutationFn: api.saveUpdatePrefs,
     onMutate: async ({ base: _base, ...prefs }) => {
       await client.cancelQueries({ queryKey: ["update-prefs"] });
       const previous = client.getQueryData<UpdatePrefsStatus>(["update-prefs"]);

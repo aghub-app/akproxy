@@ -1,9 +1,34 @@
 package desktop
 
 import (
+	"bytes"
+	"encoding/json"
 	"slices"
 	"testing"
 )
+
+func TestSettingsBaselinesAreInputOnly(t *testing.T) {
+	prefs := DefaultAppPrefs()
+	if err := json.Unmarshal([]byte(`{"language":"en","base":{"language":"system"}}`), &prefs); err != nil {
+		t.Fatal(err)
+	}
+	if prefs.Base == nil || prefs.Base.Language != "system" || prefs.Language != "en" || !prefs.UsageEnabled {
+		t.Fatal("lost the preference baseline, edit or existing defaults")
+	}
+	var svc ServiceSettings
+	if err := json.Unmarshal([]byte(`{"port":9000,"baseKeys":[{"key":"revoked"}]}`), &svc); err != nil {
+		t.Fatal(err)
+	}
+	if svc.Port != 9000 || len(svc.BaseKeys) != 1 || svc.BaseKeys[0].Key != "revoked" {
+		t.Fatal("lost the service edit or key baseline")
+	}
+	for _, value := range []any{prefs, svc} {
+		data, err := json.Marshal(value)
+		if err != nil || bytes.Contains(data, []byte(`"base`)) || bytes.Contains(data, []byte("revoked")) {
+			t.Errorf("%T exposed a write-only snapshot or failed to encode: %v", value, err)
+		}
+	}
+}
 
 func TestServiceDraftConcurrentKeys(t *testing.T) {
 	r := fixtureRuntime(t)
