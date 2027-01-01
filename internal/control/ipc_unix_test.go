@@ -25,8 +25,14 @@ func TestSocketLocationAndPermissions(t *testing.T) {
 				t.Fatal(err)
 			}
 			expected := filepath.Join(root, "control.sock")
+			var privateDir string
 			if len(expected) > 100 {
-				expected = filepath.Join(tmp, "akproxy-"+rootHash(root)+".sock")
+				privateDir = filepath.Dir(h.owner.Endpoint)
+				info, err := os.Lstat(privateDir)
+				if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || filepath.Dir(privateDir) != tmp {
+					t.Fatalf("expected isolated socket directory, got %s: %v", privateDir, err)
+				}
+				expected = filepath.Join(privateDir, rootHash(root)+".sock")
 			}
 			if h.owner.Endpoint != expected {
 				t.Fatalf("endpoint %s", h.owner.Endpoint)
@@ -39,6 +45,19 @@ func TestSocketLocationAndPermissions(t *testing.T) {
 			}
 			checkIPC(t, h)
 			h.Close()
+			if privateDir != "" {
+				if _, err := os.Stat(privateDir); !os.IsNotExist(err) {
+					t.Fatal("private socket directory not cleaned up")
+				}
+				listener, err := listenLocal(localEndpoint(root))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer listener.Close()
+				if filepath.Dir(listener.Addr().String()) == privateDir {
+					t.Fatal("reused a predictable temporary directory")
+				}
+			}
 			for _, path := range []string{expected, h.file} {
 				if _, err := os.Stat(path); !os.IsNotExist(err) {
 					t.Errorf("left %s", path)
@@ -53,7 +72,7 @@ func TestDoNotReplaceUnexpectedSocketFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("unrelated"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if l, err := listenLocal(path); err == nil {
+	if l, err := bindSocket(path); err == nil {
 		l.Close()
 		t.Fatal("replaced regular file")
 	}

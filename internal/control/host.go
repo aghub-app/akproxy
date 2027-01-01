@@ -69,6 +69,9 @@ func (h *Host) Serve(handler http.Handler) error {
 	if err != nil {
 		return err
 	}
+	if listener.Addr().Network() == "unix" {
+		h.owner.Endpoint = listener.Addr().String()
+	}
 	data, err := json.Marshal(h.owner)
 	if err == nil {
 		tmp := h.file + "." + rand.Text()

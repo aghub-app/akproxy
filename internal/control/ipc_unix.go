@@ -8,24 +8,32 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
+const maxSocketPath = 100
+
 func localEndpoint(root string) string {
-	path := filepath.Join(root, "control.sock")
-	if len(path) > 100 {
-		return filepath.Join(os.TempDir(), "akproxy-"+rootHash(root)+".sock")
-	}
-	return path
+	return filepath.Join(root, "control.sock")
 }
 
-// A stale record in a shared temporary directory must never send secrets
-// to a replacement socket owned by another user.
 func validEndpoint(root, path string) bool {
-	if path != filepath.Join(root, "control.sock") && filepath.Base(path) != "akproxy-"+rootHash(root)+".sock" {
+	if len(localEndpoint(root)) <= maxSocketPath {
+		return path == localEndpoint(root) && ownedSocket(path)
+	}
+	// The host and CLI may have different TMPDIR values. The private directory
+	// and the profile-specific socket name are both recorded in discovery.
+	dir := filepath.Dir(path)
+	if !filepath.IsAbs(path) || !strings.HasPrefix(filepath.Base(dir), "akp-") || filepath.Base(path) != rootHash(root)+".sock" {
 		return false
 	}
-	return ownedSocket(path)
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(stat.Uid) == os.Geteuid() && ownedSocket(path)
 }
 
 func ownedSocket(path string) bool {
@@ -37,10 +45,63 @@ func ownedSocket(path string) bool {
 	return ok && int(stat.Uid) == os.Geteuid()
 }
 
+type ownerListener struct {
+	net.Listener
+	privateDir string
+}
+
+func (l *ownerListener) Close() error {
+	err := l.Listener.Close()
+	if l.privateDir != "" && err == nil {
+		return os.Remove(l.privateDir)
+	}
+	return err
+}
+
+// A connection can be queued before chmod. Check every accepted peer before
+// handing the stream to HTTP, including connections on short profile paths.
+func (l *ownerListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if verifiedUnixConn(conn, 0) {
+			return conn, nil
+		}
+		conn.Close()
+	}
+}
+
 func listenLocal(path string) (net.Listener, error) {
+	var dir string
+	if len(path) > maxSocketPath {
+		tmp := os.TempDir()
+		// Reserve space for the random directory, separators and socket name.
+		if !filepath.IsAbs(tmp) || len(tmp) > maxSocketPath-36 {
+			tmp = "/tmp"
+		}
+		var err error
+		dir, err = os.MkdirTemp(tmp, "akp-")
+		if err != nil {
+			return nil, err
+		}
+		path = filepath.Join(dir, rootHash(filepath.Dir(path))+".sock")
+	}
+	l, err := bindSocket(path)
+	if err != nil {
+		if dir != "" {
+			_ = os.Remove(dir)
+		}
+		return nil, err
+	}
+	return &ownerListener{Listener: l, privateDir: dir}, nil
+}
+
+func bindSocket(path string) (net.Listener, error) {
 	// The caller holds the profile lock. Never unlink a regular file or symlink.
-	if info, err := os.Lstat(path); err == nil {
-		if info.Mode()&os.ModeSocket == 0 {
+	if _, err := os.Lstat(path); err == nil {
+		if !ownedSocket(path) {
 			return nil, os.ErrExist
 		}
 		if err = os.Remove(path); err != nil {
@@ -69,18 +130,24 @@ func dialLocal(ctx context.Context, d discovery) (net.Conn, error) {
 		return nil, err
 	}
 	// File checks alone cannot authenticate a connection after a path swap.
-	raw, err := conn.(*net.UnixConn).SyscallConn()
-	verified := false
-	if err == nil {
-		err = raw.Control(func(fd uintptr) {
-			verified = matchesUnixPeer(int(fd), d.PID, os.Geteuid())
-		})
-	}
-	if err != nil || !verified {
+	if !verifiedUnixConn(conn, d.PID) {
 		conn.Close()
 		return nil, unavailable()
 	}
 	return conn, nil
+}
+
+// A server accepts any process of the same user. Clients additionally pin the
+// host PID from runtime.json before sending credentials.
+func verifiedUnixConn(conn net.Conn, pid int) bool {
+	raw, err := conn.(*net.UnixConn).SyscallConn()
+	verified := false
+	if err == nil {
+		err = raw.Control(func(fd uintptr) {
+			verified = matchesUnixPeer(int(fd), pid, os.Geteuid())
+		})
+	}
+	return err == nil && verified
 }
 
 func writePrivate(path string, data []byte) error {
