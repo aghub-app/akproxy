@@ -32,7 +32,7 @@ func Local(root string) (*Client, error) {
 		return nil, unavailable()
 	}
 	return newClient("http://local", "", &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return dialLocal(ctx, d.Endpoint)
+		return dialLocal(ctx, d)
 	}}), nil
 }
 

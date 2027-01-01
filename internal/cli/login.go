@@ -102,6 +102,9 @@ func (c *commandLine) waitLogin(ctx context.Context, session, callback string) e
 			}
 			submit := control.Login{Session: session, Callback: callback}
 			if err := c.client.Call(ctx, "login/complete", submit, nil); err != nil {
+				if ctx.Err() == context.DeadlineExceeded {
+					return failure(desktop.ErrCodeLoginExpired)
+				}
 				return err
 			}
 		case "complete":

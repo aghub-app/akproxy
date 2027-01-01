@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"time"
 	"unsafe"
 
 	"akproxy/internal/desktop"
@@ -24,8 +25,50 @@ func listenLocal(path string) (net.Listener, error) {
 	return winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: pipeSecurity})
 }
 
-func dialLocal(ctx context.Context, path string) (net.Conn, error) {
-	return winio.DialPipeContext(ctx, path)
+func dialLocal(ctx context.Context, d discovery) (net.Conn, error) {
+	conn, err := winio.DialPipeContext(ctx, d.Endpoint)
+	if err != nil {
+		return nil, err
+	}
+	// Verify this exact connection before net/http can write even the headers.
+	pipe, ok := conn.(interface{ Fd() uintptr })
+	if !ok || !matchesHost(windows.Handle(pipe.Fd()), d) {
+		conn.Close()
+		return nil, unavailable()
+	}
+	return conn, nil
+}
+
+func matchesHost(pipe windows.Handle, d discovery) bool {
+	var pid uint32
+	if windows.GetNamedPipeServerProcessId(pipe, &pid) != nil || pid == 0 || int(pid) != d.PID || d.StartedAt.IsZero() {
+		return false
+	}
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, pid)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(process)
+	// A recycled PID belongs to a process born after discovery was published.
+	var created, exited, kernel, user windows.Filetime
+	if windows.GetProcessTimes(process, &created, &exited, &kernel, &user) != nil || time.Unix(0, created.Nanoseconds()).After(d.StartedAt) {
+		return false
+	}
+	var token windows.Token
+	if windows.OpenProcessToken(process, windows.TOKEN_QUERY, &token) != nil {
+		return false
+	}
+	defer token.Close()
+	peer, err := token.GetTokenUser()
+	if err != nil {
+		return false
+	}
+	self, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil || !peer.User.Sid.Equals(self.User.Sid) {
+		return false
+	}
+	state, err := windows.WaitForSingleObject(process, 0)
+	return err == nil && state == uint32(windows.WAIT_TIMEOUT)
 }
 
 // Apply the user DACL at creation, before any discovery data is written.

@@ -56,8 +56,8 @@ func listenLocal(path string) (net.Listener, error) {
 	return l, nil
 }
 
-func dialLocal(ctx context.Context, path string) (net.Conn, error) {
-	return (&net.Dialer{}).DialContext(ctx, "unix", path)
+func dialLocal(ctx context.Context, d discovery) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, "unix", d.Endpoint)
 }
 
 func writePrivate(path string, data []byte) error {
