@@ -3,7 +3,9 @@
 package main
 
 import (
+	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -13,8 +15,10 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"akproxy/internal/cli"
+	"akproxy/internal/control"
 	"akproxy/internal/desktop"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -28,20 +32,29 @@ func main() {
 		}
 		return
 	}
-	opts, err := serverOptions()
-	if err != nil {
+	if err := runServer(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func runServer() error {
+	service := NewApp()
+	opts, err := serverOptionsForApp(service)
+	if err != nil {
+		return err
 	}
 	// Wails 3.2 constructs host:port with Sprintf, including env overrides.
 	if ip := net.ParseIP(os.Getenv("WAILS_SERVER_HOST")); ip != nil && strings.Contains(os.Getenv("WAILS_SERVER_HOST"), ":") {
 		if err := os.Setenv("WAILS_SERVER_HOST", "["+ip.String()+"]"); err != nil {
-			log.Fatal(err)
+			return err
 		}
 	}
-	// Wails' server loop handles SIGINT/SIGTERM and runs ServiceShutdown.
-	if err := application.New(opts).Run(); err != nil {
-		log.Fatal(err)
+	if err := service.acquireHostLock(); err != nil {
+		return err
 	}
+	defer service.cleanupHost()
+	// Wails' server loop handles SIGINT/SIGTERM and runs ServiceShutdown.
+	return application.New(opts).Run()
 }
 
 func dispatchServerArgs(args []string, stdout, stderr io.Writer, runDeviceWorker func(string) error) (bool, int) {
@@ -66,6 +79,10 @@ func dispatchServerArgs(args []string, stdout, stderr io.Writer, runDeviceWorker
 }
 
 func serverOptions() (application.Options, error) {
+	return serverOptionsForApp(NewApp())
+}
+
+func serverOptionsForApp(service *App) (application.Options, error) {
 	host := os.Getenv("WAILS_SERVER_HOST")
 	token := os.Getenv("AKPROXY_WEB_TOKEN")
 	if strings.TrimSpace(token) == "" {
@@ -82,7 +99,7 @@ func serverOptions() (application.Options, error) {
 		}
 	}
 	opts := application.Options{
-		Name: "akproxy", Services: []application.Service{appService(NewApp())},
+		Name: "akproxy", Services: []application.Service{appService(service)},
 		Assets:       application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		Server:       application.ServerOptions{WebSocketOriginPatterns: origins},
 		MarshalError: desktop.MarshalAppError,
@@ -108,19 +125,152 @@ func basicAuth(token string) func(http.Handler) http.Handler {
 	}
 }
 
-type platformState struct{ prefsMu sync.Mutex }
+type platformState struct {
+	prefsMu    sync.Mutex
+	hostMu     sync.Mutex
+	hostLock   *desktop.ProfileLock
+	controlSrv *control.Server
+	discovery  desktop.RuntimeDiscovery
+	hostPaths  desktop.Paths
+}
 
-func (a *App) prepareRuntime() error {
-	service, err := desktop.NewServerRuntime(func(event string, _ any) {
-		// The event socket is outside AssetOptions.Middleware. Invalidate only.
-		switch event {
-		case "server:status", "login:done", "plugins:status":
-			application.Get().Event.Emit(event)
+func (a *App) acquireHostLock() error {
+	a.hostMu.Lock()
+	if a.hostLock != nil {
+		a.hostMu.Unlock()
+		return nil
+	}
+	a.hostMu.Unlock()
+
+	paths, err := desktop.Resolve()
+	if err != nil {
+		return err
+	}
+	lockCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	lock, err := desktop.AcquireProfileLockContext(lockCtx, paths.Root)
+	if err != nil {
+		if errors.Is(err, desktop.ErrProfileLocked) {
+			return fmt.Errorf("another %s instance already owns profile %s", desktop.AppName(), paths.Root)
 		}
+		return err
+	}
+
+	a.hostMu.Lock()
+	if a.hostLock != nil {
+		a.hostMu.Unlock()
+		_ = lock.Release()
+		return nil
+	}
+	a.hostLock = lock
+	a.hostPaths = paths
+	a.hostMu.Unlock()
+	return nil
+}
+
+func (a *App) startHostControl(service *desktop.Runtime) error {
+	srv, err := control.NewServer(control.ServerConfig{
+		Version: version,
+		Mode:    buildMode,
+		Runtime: service,
 	})
 	if err != nil {
 		return err
 	}
+	disc, err := srv.Discovery()
+	if err != nil {
+		_ = srv.Close(context.Background())
+		return err
+	}
+	if err := desktop.WriteRuntimeDiscovery(service.Paths(), disc); err != nil {
+		_ = srv.Close(context.Background())
+		return err
+	}
+	a.hostMu.Lock()
+	a.controlSrv = srv
+	a.discovery = disc
+	a.hostPaths = service.Paths()
+	a.hostMu.Unlock()
+	return nil
+}
+
+func (a *App) stopHostControl() {
+	a.hostMu.Lock()
+	srv := a.controlSrv
+	disc := a.discovery
+	paths := a.hostPaths
+	a.controlSrv = nil
+	a.discovery = desktop.RuntimeDiscovery{}
+	a.hostMu.Unlock()
+
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = srv.Close(ctx)
+		cancel()
+	}
+	if disc.PID > 0 && paths.Root != "" {
+		_ = desktop.RemoveRuntimeDiscoveryIfMine(paths, disc)
+	}
+}
+
+func (a *App) releaseHostLock() {
+	a.hostMu.Lock()
+	lock := a.hostLock
+	a.hostLock = nil
+	a.hostMu.Unlock()
+	if lock != nil {
+		_ = lock.Release()
+	}
+}
+
+func (a *App) cleanupHost() {
+	a.stopHostControl()
+	a.releaseHostLock()
+}
+
+func (a *App) prepareRuntime() error {
+	a.hostMu.Lock()
+	alreadyLocked := a.hostLock != nil
+	a.hostMu.Unlock()
+	acquiredHere := false
+	if !alreadyLocked {
+		if err := a.acquireHostLock(); err != nil {
+			return err
+		}
+		acquiredHere = true
+	}
+
+	service, err := desktop.NewServerRuntime(func(event string, _ any) {
+		// The event socket is outside AssetOptions.Middleware. Invalidate only.
+		switch event {
+		case "server:status", "login:done", "plugins:status":
+			if app := application.Get(); app != nil {
+				app.Event.Emit(event)
+			}
+		}
+	})
+	if err != nil {
+		if acquiredHere {
+			a.releaseHostLock()
+		}
+		return err
+	}
+	if err := desktop.WriteOwnershipProtocol(service.Paths()); err != nil {
+		service.Shutdown()
+		if acquiredHere {
+			a.releaseHostLock()
+		}
+		return err
+	}
+	if err := a.startHostControl(service); err != nil {
+		service.Shutdown()
+		if acquiredHere {
+			a.releaseHostLock()
+		}
+		return err
+	}
+	service.OnBeforeShutdown(a.stopHostControl)
+	service.OnAfterShutdown(a.releaseHostLock)
 	a.desktop = service
 	return nil
 }

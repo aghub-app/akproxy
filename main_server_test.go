@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,8 @@ import (
 	"testing"
 
 	"akproxy/internal/cli"
+	"akproxy/internal/control"
+	"akproxy/internal/desktop"
 )
 
 func TestServerManagementAccess(t *testing.T) {
@@ -140,4 +143,85 @@ func TestServerCLIDispatch(t *testing.T) {
 	if !strings.Contains(stdout.String(), `"mode": "server"`) || !strings.Contains(stdout.String(), `"commit": "deadbeef1234"`) || !strings.Contains(stdout.String(), `"version": "2.3.4"`) {
 		t.Fatalf("version --json unexpected output:\n%s", stdout.String())
 	}
+}
+
+func TestServerHostLifecycleLockAndControlPlane(t *testing.T) {
+	cfgBase := t.TempDir()
+	for _, env := range []string{"HOME", "XDG_CONFIG_HOME", "AppData", "APPDATA"} {
+		t.Setenv(env, cfgBase)
+	}
+	t.Setenv("AKPROXY_HOST", "127.0.0.1")
+	t.Setenv("AKPROXY_PUBLIC_URL", "https://proxy.example.test/api/v1")
+
+	app := NewApp()
+	if err := app.prepareRuntime(); err != nil {
+		t.Fatalf("prepareRuntime() error = %v", err)
+	}
+	t.Cleanup(func() { _ = app.ServiceShutdown() })
+
+	paths := app.desktop.Paths()
+
+	// profile.json must record ownershipProtocol: 1 while host holds .akproxy.lock.
+	proto, err := desktop.ReadOwnershipProtocol(paths)
+	if err != nil || proto != desktop.OwnershipProtocolVersion {
+		t.Fatalf("ReadOwnershipProtocol() = (%d, %v), want (%d, nil)", proto, err, desktop.OwnershipProtocolVersion)
+	}
+
+	// Host must hold .akproxy.lock for its entire lifetime.
+	if _, err := desktop.AcquireProfileLock(paths.Root); !errors.Is(err, desktop.ErrProfileLocked) {
+		t.Fatalf("AcquireProfileLock while server running = %v, want ErrProfileLocked", err)
+	}
+
+	// A second server host must fail cleanly on lock acquisition.
+	second := NewApp()
+	if err := second.prepareRuntime(); err == nil {
+		_ = second.ServiceShutdown()
+		t.Fatal("expected second server host prepareRuntime() to fail while first holds .akproxy.lock")
+	}
+
+	// --device-login and CLI dispatch MUST still run unaffected while the host holds .akproxy.lock.
+	var stdout, stderr bytes.Buffer
+	handled, code := dispatchServerArgs([]string{"--device-login", "codex"}, &stdout, &stderr, func(p string) error {
+		if p != "codex" {
+			t.Fatalf("unexpected worker provider %q", p)
+		}
+		return nil
+	})
+	if !handled || code != 0 {
+		t.Fatalf("dispatchServerArgs(--device-login) while locked = (%v, %d)", handled, code)
+	}
+	handled, code = dispatchServerArgs([]string{"--version"}, &stdout, &stderr, func(string) error { return nil })
+	if !handled || code != 0 || strings.TrimSpace(stdout.String()) == "" {
+		t.Fatalf("dispatchServerArgs(--version) while locked = (%v, %d, %q)", handled, code, stdout.String())
+	}
+
+	// Tier 1 control plane and runtime.json must be live and discoverable via ProbeLive.
+	disc, exists, err := desktop.ReadRuntimeDiscovery(paths)
+	if err != nil || !exists || disc.Mode != desktop.RuntimeModeServer {
+		t.Fatalf("ReadRuntimeDiscovery() = (%+v, exists=%v, err=%v), want mode=server", disc, exists, err)
+	}
+	client, status, err := control.ProbeLive(context.Background(), paths)
+	if err != nil {
+		t.Fatalf("control.ProbeLive() error = %v", err)
+	}
+	defer client.CloseIdleConnections()
+	if status.Mode != desktop.RuntimeModeServer || status.PublicURL != "https://proxy.example.test/api" || !status.Capabilities.SupportsRemoteLogin {
+		t.Fatalf("unexpected server Tier 1 status: %+v", status)
+	}
+
+	// Graceful shutdown must stop control server, remove runtime.json, and release .akproxy.lock.
+	if err := app.ServiceShutdown(); err != nil {
+		t.Fatalf("ServiceShutdown() error = %v", err)
+	}
+	if _, exists, err := desktop.ReadRuntimeDiscovery(paths); err != nil || exists {
+		t.Fatalf("runtime.json still present after shutdown: exists=%v err=%v", exists, err)
+	}
+	if _, _, err := control.ProbeLive(context.Background(), paths); !errors.Is(err, control.ErrControlUnavailable) {
+		t.Fatalf("ProbeLive after shutdown = %v, want ErrControlUnavailable", err)
+	}
+	lock, err := desktop.AcquireProfileLock(paths.Root)
+	if err != nil {
+		t.Fatalf("AcquireProfileLock after shutdown failed: %v", err)
+	}
+	_ = lock.Release()
 }

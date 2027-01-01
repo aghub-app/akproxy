@@ -219,3 +219,41 @@ type VersionDTO struct {
 	GoVersion     string `json:"goVersion"`
 	DefaultPort   int    `json:"defaultPort"`
 }
+
+// InitDTO is the CLI-owned JSON output for `init --json`.
+type InitDTO struct {
+	SchemaVersion     int    `json:"schemaVersion"`
+	ConfigDir         string `json:"configDir"`
+	ConfigPath        string `json:"configPath"`
+	Initialized       bool   `json:"initialized"`
+	Created           bool   `json:"created"`
+	Migrated          bool   `json:"migrated"`
+	OwnershipProtocol int    `json:"ownershipProtocol"`
+	Host              string `json:"host,omitempty"`
+}
+
+// ServiceActionDTO is the CLI-owned JSON output for `start`, `stop`, `restart`, and `port-fix` (`--json`).
+type ServiceActionDTO struct {
+	SchemaVersion int         `json:"schemaVersion"`
+	Action        string      `json:"action"` // "start", "stop", "restart", "port-fix"
+	BackendMode   BackendMode `json:"backendMode"`
+	Running       bool        `json:"running"`
+	BoundAddress  string      `json:"boundAddress,omitempty"`
+	SavedAddress  string      `json:"savedAddress,omitempty"`
+	PublicURL     string      `json:"publicUrl,omitempty"`
+	Port          int         `json:"port,omitempty"`
+	Waited        bool        `json:"waited,omitempty"`
+	Healthy       *bool       `json:"healthy,omitempty"`
+	ElapsedMs     int64       `json:"elapsedMs,omitempty"`
+}
+
+// LogDTO is the CLI-owned JSON output for `log --json` and `logs --json`.
+type LogDTO struct {
+	SchemaVersion  int      `json:"schemaVersion"`
+	Path           string   `json:"path"`
+	Exists         bool     `json:"exists"`
+	PathOnly       bool     `json:"pathOnly,omitempty"`
+	LinesRequested int      `json:"linesRequested,omitempty"`
+	Count          int      `json:"count,omitempty"`
+	Lines          []string `json:"lines,omitempty"`
+}

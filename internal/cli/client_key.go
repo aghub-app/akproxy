@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"akproxy/internal/control"
 	"akproxy/internal/desktop"
 )
 
@@ -100,6 +101,10 @@ func resolveProxyClient(paths desktop.Paths, portOverride int, portSet bool, key
 }
 
 func resolveProxyClientDetailed(paths desktop.Paths, portOverride int, portSet bool, keyRef string, keyRefSet bool) (resolvedProxyClient, error) {
+	return resolveProxyClientWithLive(paths, nil, portOverride, portSet, keyRef, keyRefSet)
+}
+
+func resolveProxyClientWithLive(paths desktop.Paths, live *control.StatusPayload, portOverride int, portSet bool, keyRef string, keyRefSet bool) (resolvedProxyClient, error) {
 	raw, err := os.ReadFile(paths.Config)
 	if err != nil {
 		return resolvedProxyClient{}, wrapWithOutcome(
@@ -112,10 +117,18 @@ func resolveProxyClientDetailed(paths desktop.Paths, portOverride int, portSet b
 		return resolvedProxyClient{}, err
 	}
 
+	var baseURL string
 	proxySource := "config.yaml"
 	if portSet {
+		if live != nil && live.ProxyRunning {
+			listen.TLSEnabled = live.ProxyTLS
+		}
 		listen.Port = portOverride
 		proxySource = "--port"
+		baseURL, err = clientOriginURL(listen)
+		if err != nil {
+			return resolvedProxyClient{}, err
+		}
 	} else if envPort, set, envErr := desktop.EnvPort(); set {
 		if envErr != nil {
 			return resolvedProxyClient{}, usageError("invalid_port", map[string]string{
@@ -123,19 +136,37 @@ func resolveProxyClientDetailed(paths desktop.Paths, portOverride int, portSet b
 				"value": safeScalarFlagValue(os.Getenv(desktop.EnvPortKey)),
 			}, nil)
 		}
+		if live != nil && live.ProxyRunning {
+			listen.TLSEnabled = live.ProxyTLS
+		}
 		listen.Port = envPort
 		proxySource = desktop.EnvPortKey
-	}
-	if listen.Port < 1 || listen.Port > 65535 {
-		return resolvedProxyClient{}, wrapWithOutcome(
-			desktop.NewAppError(desktop.ErrCodeInvalidPort, "", desktop.FixOpenSettingsService, nil),
-			OutcomeUnchanged,
-		)
+		baseURL, err = clientOriginURL(listen)
+		if err != nil {
+			return resolvedProxyClient{}, err
+		}
+	} else if live != nil && live.ProxyRunning && strings.TrimSpace(live.ProxyAddr) != "" {
+		normOrigin, normListen, normErr := normalizeLiveProxyOrigin(live.ProxyAddr, live.ProxyTLS)
+		if normErr == nil && normOrigin != "" {
+			baseURL = normOrigin
+			listen.Host = normListen.Host
+			listen.Port = normListen.Port
+			listen.TLSEnabled = normListen.TLSEnabled
+			proxySource = "local-ipc"
+		}
 	}
 
-	baseURL, err := clientOriginURL(listen)
-	if err != nil {
-		return resolvedProxyClient{}, err
+	if baseURL == "" {
+		if listen.Port < 1 || listen.Port > 65535 {
+			return resolvedProxyClient{}, wrapWithOutcome(
+				desktop.NewAppError(desktop.ErrCodeInvalidPort, "", desktop.FixOpenSettingsService, nil),
+				OutcomeUnchanged,
+			)
+		}
+		baseURL, err = clientOriginURL(listen)
+		if err != nil {
+			return resolvedProxyClient{}, err
+		}
 	}
 
 	entries := loadClientKeyEntries(paths.Root, rawKeys)
@@ -169,6 +200,33 @@ func resolveProxyClientDetailed(paths desktop.Paths, portOverride int, portSet b
 		KeyRefSource: keySource,
 		KeyRefSafe:   safeClientKeyRef(ref, entries),
 	}, nil
+}
+
+// normalizeLiveProxyOrigin validates and normalizes a live proxy origin reported
+// over Tier 1 IPC, mapping wildcard hosts (0.0.0.0 / :: / empty) to 127.0.0.1.
+func normalizeLiveProxyOrigin(raw string, tlsHint bool) (string, desktop.Listen, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", desktop.Listen{}, desktop.NewAppError(desktop.ErrCodeInvalidListenHost, "", desktop.FixOpenSettingsService, nil)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return "", desktop.Listen{}, desktop.NewAppError(desktop.ErrCodeInvalidListenHost, "", desktop.FixOpenSettingsService, nil)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1 || port > 65535 {
+		return "", desktop.Listen{}, desktop.NewAppError(desktop.ErrCodeInvalidPort, "", desktop.FixOpenSettingsService, nil)
+	}
+	listen := desktop.Listen{
+		Host:       u.Hostname(),
+		Port:       port,
+		TLSEnabled: u.Scheme == "https" || tlsHint,
+	}
+	origin, err := clientOriginURL(listen)
+	if err != nil {
+		return "", desktop.Listen{}, err
+	}
+	return origin, listen, nil
 }
 
 // clientOriginURL converts a Listen tuple into a validated HTTP(S) client origin,

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"akproxy/internal/control"
 	"akproxy/internal/desktop"
 	"akproxy/internal/termsafe"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -45,7 +46,11 @@ func runDoctor(reqCtx context.Context, ctx *cliContext, opts DoctorOptions) erro
 		return interruptedError(reqCtx.Err())
 	}
 	opts.Lang = ctx.lang(false, "", false, "")
-	dto, err := ctx.backend().Doctor(reqCtx, opts)
+	b, err := ctx.resolveBackend(reqCtx, !opts.Offline)
+	if err != nil {
+		return err
+	}
+	dto, err := b.Doctor(reqCtx, opts)
 	if err != nil {
 		return err
 	}
@@ -64,7 +69,7 @@ func runDoctor(reqCtx context.Context, ctx *cliContext, opts DoctorOptions) erro
 	return nil
 }
 
-func runLocalDoctor(reqCtx context.Context, ctx *cliContext, opts DoctorOptions) (DoctorDTO, error) {
+func runLocalDoctor(reqCtx context.Context, ctx *cliContext, opts DoctorOptions, live *control.StatusPayload) (DoctorDTO, error) {
 	if reqCtx == nil {
 		reqCtx = context.Background()
 	}
@@ -141,7 +146,7 @@ func runLocalDoctor(reqCtx context.Context, ctx *cliContext, opts DoctorOptions)
 	dto.Checks = append(dto.Checks, doctorOutboundProxyCheck(cfgFileExists, cfg != nil, rawProxyURL, lang))
 
 	// 8. Live proxy reachability & /v1/models auth check
-	liveCheck, liveErr := doctorLiveProxyCheck(reqCtx, ctx, paths, initialized, configOK && len(keyEntries) > 0, opts.Offline, lang)
+	liveCheck, liveErr := doctorLiveProxyCheck(reqCtx, ctx, paths, live, initialized, configOK && len(keyEntries) > 0, opts.Offline, lang)
 	if liveErr != nil {
 		return DoctorDTO{}, liveErr
 	}
@@ -475,7 +480,7 @@ func doctorOutboundProxyCheck(cfgFileExists, cfgParsed bool, rawProxyURL string,
 	}
 }
 
-func doctorLiveProxyCheck(reqCtx context.Context, ctx *cliContext, paths desktop.Paths, initialized, canProbe, offline bool, lang Lang) (DoctorCheckDTO, error) {
+func doctorLiveProxyCheck(reqCtx context.Context, ctx *cliContext, paths desktop.Paths, live *control.StatusPayload, initialized, canProbe, offline bool, lang Lang) (DoctorCheckDTO, error) {
 	name := tr(lang, "实时代理与鉴权", "Live Proxy & Auth")
 	if offline {
 		return DoctorCheckDTO{
@@ -502,7 +507,23 @@ func doctorLiveProxyCheck(reqCtx context.Context, ctx *cliContext, paths desktop
 		}, nil
 	}
 
-	client, err := ctx.proxyClientDetailed(paths)
+	if live != nil && !live.ProxyRunning && !ctx.flagChanged("port") {
+		if _, envSet, _ := desktop.EnvPort(); !envSet {
+			appName := termsafe.Line(desktop.AppName())
+			return DoctorCheckDTO{
+				ID:      "live_proxy",
+				Name:    name,
+				Status:  CheckFail,
+				Summary: tr(lang, "宿主运行中 (local-ipc)，但代理服务未启动", "Host is running (local-ipc), but proxy service is stopped"),
+				Hint: tr(lang,
+					fmt.Sprintf("运行 '%s start' 启动代理，或使用 --offline 跳过在线检查", appName),
+					fmt.Sprintf("Run '%s start' to start the proxy, or pass --offline to skip live checks", appName),
+				),
+			}, nil
+		}
+	}
+
+	client, err := ctx.proxyClientDetailedWithLive(paths, live)
 	if err != nil {
 		if ExitCode(err) == 2 {
 			return DoctorCheckDTO{}, err

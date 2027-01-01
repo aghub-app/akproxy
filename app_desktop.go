@@ -3,6 +3,13 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"akproxy/internal/control"
 	"akproxy/internal/desktop"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -11,23 +18,154 @@ type platformState struct {
 	pluginLogin pluginLoginSlot
 	aboutMenu   *application.MenuItem
 	tray        *trayController
+	hostMu      sync.Mutex
+	hostLock    *desktop.ProfileLock
+	controlSrv  *control.Server
+	discovery   desktop.RuntimeDiscovery
+	hostPaths   desktop.Paths
+}
+
+func (a *App) acquireHostLock() error {
+	a.hostMu.Lock()
+	if a.hostLock != nil {
+		a.hostMu.Unlock()
+		return nil
+	}
+	a.hostMu.Unlock()
+
+	paths, err := desktop.Resolve()
+	if err != nil {
+		return err
+	}
+	lockCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	lock, err := desktop.AcquireProfileLockContext(lockCtx, paths.Root)
+	if err != nil {
+		if errors.Is(err, desktop.ErrProfileLocked) {
+			return fmt.Errorf("another %s instance already owns profile %s", desktop.AppName(), paths.Root)
+		}
+		return err
+	}
+
+	a.hostMu.Lock()
+	if a.hostLock != nil {
+		a.hostMu.Unlock()
+		_ = lock.Release()
+		return nil
+	}
+	a.hostLock = lock
+	a.hostPaths = paths
+	a.hostMu.Unlock()
+	return nil
+}
+
+func (a *App) startHostControl(service *desktop.Runtime) error {
+	srv, err := control.NewServer(control.ServerConfig{
+		Version: version,
+		Mode:    buildMode,
+		Runtime: service,
+	})
+	if err != nil {
+		return err
+	}
+	disc, err := srv.Discovery()
+	if err != nil {
+		_ = srv.Close(context.Background())
+		return err
+	}
+	if err := desktop.WriteRuntimeDiscovery(service.Paths(), disc); err != nil {
+		_ = srv.Close(context.Background())
+		return err
+	}
+	a.hostMu.Lock()
+	a.controlSrv = srv
+	a.discovery = disc
+	a.hostPaths = service.Paths()
+	a.hostMu.Unlock()
+	return nil
+}
+
+func (a *App) stopHostControl() {
+	a.hostMu.Lock()
+	srv := a.controlSrv
+	disc := a.discovery
+	paths := a.hostPaths
+	a.controlSrv = nil
+	a.discovery = desktop.RuntimeDiscovery{}
+	a.hostMu.Unlock()
+
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = srv.Close(ctx)
+		cancel()
+	}
+	if disc.PID > 0 && paths.Root != "" {
+		_ = desktop.RemoveRuntimeDiscoveryIfMine(paths, disc)
+	}
+}
+
+func (a *App) releaseHostLock() {
+	a.hostMu.Lock()
+	lock := a.hostLock
+	a.hostLock = nil
+	a.hostMu.Unlock()
+	if lock != nil {
+		_ = lock.Release()
+	}
+}
+
+func (a *App) cleanupHost() {
+	a.stopHostControl()
+	a.releaseHostLock()
 }
 
 func (a *App) prepareRuntime() error {
+	a.hostMu.Lock()
+	alreadyLocked := a.hostLock != nil
+	a.hostMu.Unlock()
+	acquiredHere := false
+	if !alreadyLocked {
+		if err := a.acquireHostLock(); err != nil {
+			return err
+		}
+		acquiredHere = true
+	}
+
 	service, err := desktop.NewRuntime(func(event string, data any) {
 		if event == "login:done" {
 			presentMainWindow()
 		}
 		if event == "server:status" {
-			if status, ok := data.(desktop.Status); ok {
+			if status, ok := data.(desktop.Status); ok && a.tray != nil {
 				a.tray.SetRunning(status.Running)
 			}
 		}
-		application.Get().Event.Emit(event, data)
+		if app := application.Get(); app != nil {
+			app.Event.Emit(event, data)
+		}
 	})
 	if err != nil {
+		if acquiredHere {
+			a.releaseHostLock()
+		}
 		return err
 	}
+	if err := desktop.WriteOwnershipProtocol(service.Paths()); err != nil {
+		service.Shutdown()
+		if acquiredHere {
+			a.releaseHostLock()
+		}
+		return err
+	}
+	if err := a.startHostControl(service); err != nil {
+		service.Shutdown()
+		if acquiredHere {
+			a.releaseHostLock()
+		}
+		return err
+	}
+	service.OnBeforeShutdown(a.stopHostControl)
+	service.OnAfterShutdown(a.releaseHostLock)
 	a.desktop = service
 	a.syncCLIInstall()
 	return nil

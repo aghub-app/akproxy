@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"akproxy/internal/control"
 	"akproxy/internal/desktop"
 	"akproxy/internal/termsafe"
 	"github.com/spf13/cobra"
@@ -33,7 +34,11 @@ func statusCommand(ctx *cliContext, lang Lang) *cobra.Command {
 
 func runStatus(reqCtx context.Context, ctx *cliContext) error {
 	lang := ctx.lang(false, "", false, "")
-	dto, err := ctx.backend().Status(reqCtx, lang)
+	b, err := ctx.resolveBackend(reqCtx, true)
+	if err != nil {
+		return err
+	}
+	dto, err := b.Status(reqCtx, lang)
 	if err != nil {
 		return err
 	}
@@ -275,7 +280,7 @@ func runHealthcheck(reqCtx context.Context, ctx *cliContext, opts healthcheckOpt
 		return usageError("empty_flag", map[string]string{"flag": "--url"}, nil)
 	}
 
-	targetURL, err := resolveHealthcheckURL(ctx, opts)
+	targetURL, err := resolveHealthcheckURL(reqCtx, ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -369,7 +374,7 @@ func runHealthcheck(reqCtx context.Context, ctx *cliContext, opts healthcheckOpt
 	return nil
 }
 
-func resolveHealthcheckURL(ctx *cliContext, opts healthcheckOpts) (string, error) {
+func resolveHealthcheckURL(reqCtx context.Context, ctx *cliContext, opts healthcheckOpts) (string, error) {
 	probePath := "/healthz"
 	if opts.admin {
 		probePath = "/health"
@@ -408,11 +413,39 @@ func resolveHealthcheckURL(ctx *cliContext, opts healthcheckOpts) (string, error
 		return fmt.Sprintf("http://127.0.0.1:%d%s", int(ctx.flags.port), probePath), nil
 	}
 
-	// Otherwise resolve from config.yaml / AKPROXY_PORT / desktop.DefaultPort().
+	// Otherwise resolve from AKPROXY_PORT > live Tier 1 control plane > config.yaml > desktop.DefaultPort().
 	paths, err := ctx.paths()
 	if err != nil {
 		return "", err
 	}
+
+	envPort, envPortSet, envErr := desktop.EnvPort()
+	if envPortSet && envErr != nil {
+		return "", usageError("invalid_port", map[string]string{
+			"env":   desktop.EnvPortKey,
+			"value": safeScalarFlagValue(os.Getenv(desktop.EnvPortKey)),
+		}, nil)
+	}
+
+	if !envPortSet {
+		client, liveStatus, probeErr := probeLiveControl(reqCtx, paths)
+		if client != nil {
+			client.CloseIdleConnections()
+		}
+		if probeErr != nil {
+			if errors.Is(probeErr, control.ErrStaleDaemon) {
+				return "", newCLIError(ErrCodeCLIStaleDaemon, OutcomeUnchanged, 1, "", nil, probeErr)
+			}
+			if (reqCtx != nil && reqCtx.Err() != nil) || isInterruptError(probeErr) {
+				return "", interruptedError(probeErr)
+			}
+		} else if liveStatus != nil && liveStatus.ProxyRunning && strings.TrimSpace(liveStatus.ProxyAddr) != "" {
+			if norm, _, normErr := normalizeLiveProxyOrigin(liveStatus.ProxyAddr, liveStatus.ProxyTLS); normErr == nil && norm != "" {
+				return norm + probePath, nil
+			}
+		}
+	}
+
 	if info, statErr := os.Stat(paths.Config); statErr == nil && !info.IsDir() {
 		cfg, cfgErr := desktop.ReadConfigQuiet(paths.Config)
 		if cfgErr != nil {
@@ -425,13 +458,7 @@ func resolveHealthcheckURL(ctx *cliContext, opts healthcheckOpts) (string, error
 			TLSCert:    cfg.TLS.Cert,
 			TLSKey:     cfg.TLS.Key,
 		}
-		if envPort, set, envErr := desktop.EnvPort(); set {
-			if envErr != nil {
-				return "", usageError("invalid_port", map[string]string{
-					"env":   desktop.EnvPortKey,
-					"value": safeScalarFlagValue(os.Getenv(desktop.EnvPortKey)),
-				}, nil)
-			}
+		if envPortSet {
 			listen.Port = envPort
 		}
 		base, baseErr := clientOriginURL(listen)
@@ -452,13 +479,7 @@ func resolveHealthcheckURL(ctx *cliContext, opts healthcheckOpts) (string, error
 	}
 
 	port := desktop.DefaultPort()
-	if envPort, set, envErr := desktop.EnvPort(); set {
-		if envErr != nil {
-			return "", usageError("invalid_port", map[string]string{
-				"env":   desktop.EnvPortKey,
-				"value": safeScalarFlagValue(os.Getenv(desktop.EnvPortKey)),
-			}, nil)
-		}
+	if envPortSet {
 		port = envPort
 	}
 	return fmt.Sprintf("http://127.0.0.1:%d%s", port, probePath), nil

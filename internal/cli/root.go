@@ -15,8 +15,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"akproxy/internal/control"
 	"akproxy/internal/desktop"
 	"github.com/spf13/cobra"
 )
@@ -45,6 +47,7 @@ type execConfig struct {
 	paths      desktop.Paths
 	isTerminal func() bool
 	ctx        context.Context
+	stdin      io.Reader
 }
 
 // WithPaths injects explicit desktop.Paths instead of calling desktop.Resolve().
@@ -70,6 +73,13 @@ func WithContext(ctx context.Context) Option {
 	}
 }
 
+// WithStdin overrides the input stream used by interactive confirmation prompts.
+func WithStdin(r io.Reader) Option {
+	return func(cfg *execConfig) {
+		cfg.stdin = r
+	}
+}
+
 type rootFlags struct {
 	jsonOut   bool
 	lang      langFlagValue
@@ -78,6 +88,7 @@ type rootFlags struct {
 	port      portFlagValue
 	clientKey nonEmptyFlagValue
 	verbose   bool
+	yes       bool
 }
 
 type cliContext struct {
@@ -92,6 +103,22 @@ type cliContext struct {
 	fastPath        bool
 	flagsParsed     bool
 	activeBackend   Backend
+	probedLive      bool
+	ipcBackend      *localIPCBackend
+}
+
+func (c *cliContext) stdinReader() io.Reader {
+	if c.cfg.stdin != nil {
+		return c.cfg.stdin
+	}
+	return os.Stdin
+}
+
+func (c *cliContext) close() {
+	if c.ipcBackend != nil {
+		c.ipcBackend.Close()
+		c.ipcBackend = nil
+	}
 }
 
 func (c *cliContext) backend() Backend {
@@ -99,6 +126,40 @@ func (c *cliContext) backend() Backend {
 		c.activeBackend = newLocalOfflineBackend(c)
 	}
 	return c.activeBackend
+}
+
+func (c *cliContext) resolveBackend(reqCtx context.Context, probeLive bool) (Backend, error) {
+	if !probeLive {
+		return newLocalOfflineBackend(c), nil
+	}
+	if c.probedLive && c.activeBackend != nil {
+		return c.activeBackend, nil
+	}
+	paths, err := c.paths()
+	if err != nil {
+		// Let the backend method translate path resolution errors consistently.
+		return newLocalOfflineBackend(c), nil
+	}
+	client, liveStatus, probeErr := probeLiveControl(reqCtx, paths)
+	if probeErr != nil {
+		if client != nil {
+			client.CloseIdleConnections()
+		}
+		if errors.Is(probeErr, control.ErrStaleDaemon) {
+			return nil, newCLIError(ErrCodeCLIStaleDaemon, OutcomeUnchanged, 1, "", nil, probeErr)
+		}
+		if (reqCtx != nil && reqCtx.Err() != nil) || isInterruptError(probeErr) {
+			return nil, interruptedError(probeErr)
+		}
+		c.probedLive = true
+		c.activeBackend = newLocalOfflineBackend(c)
+		return c.activeBackend, nil
+	}
+	ipc := newLocalIPCBackend(c, client, liveStatus)
+	c.probedLive = true
+	c.ipcBackend = ipc
+	c.activeBackend = ipc
+	return ipc, nil
 }
 
 func (c *cliContext) isTerminal() bool {
@@ -247,6 +308,37 @@ func (c *cliContext) proxyClientDetailed(paths desktop.Paths) (resolvedProxyClie
 	)
 }
 
+func (c *cliContext) proxyClientDetailedWithLive(paths desktop.Paths, live *control.StatusPayload) (resolvedProxyClient, error) {
+	return resolveProxyClientWithLive(
+		paths,
+		live,
+		int(c.flags.port),
+		c.flagChanged("port"),
+		c.flags.clientKey.val,
+		c.flagChanged("client-key"),
+	)
+}
+
+func (c *cliContext) proxyClientWithLive(reqCtx context.Context, paths desktop.Paths) (string, string, error) {
+	var live *control.StatusPayload
+	if !c.flagChanged("port") {
+		if _, envSet, _ := desktop.EnvPort(); !envSet {
+			b, err := c.resolveBackend(reqCtx, true)
+			if err != nil {
+				return "", "", err
+			}
+			if ipc, ok := b.(*localIPCBackend); ok {
+				live = ipc.status
+			}
+		}
+	}
+	resolved, err := c.proxyClientDetailedWithLive(paths, live)
+	if err != nil {
+		return "", "", err
+	}
+	return resolved.BaseURL, resolved.Key.Key, nil
+}
+
 func effectiveVersion() string {
 	if v := strings.TrimSpace(Version); v != "" {
 		return v
@@ -289,11 +381,13 @@ func Execute(stdout, stderr io.Writer, args []string, opts ...Option) error {
 	}
 	ctx.root = root
 
+	defer ctx.close()
+
 	baseCtx := cfg.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
-	sigCtx, stop := signal.NotifyContext(baseCtx, os.Interrupt)
+	sigCtx, stop := signal.NotifyContext(baseCtx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	err := executeWithRoot(sigCtx, ctx, root, args)
@@ -343,6 +437,9 @@ func executeWithRoot(sigCtx context.Context, ctx *cliContext, root *cobra.Comman
 		}
 		if root.PersistentFlags().Changed("json") {
 			return usageError("launcher_json", map[string]string{"agent": split.launcher}, nil)
+		}
+		if root.PersistentFlags().Changed("yes") {
+			return usageError("launcher_yes", map[string]string{"agent": split.launcher}, nil)
 		}
 		if split.sawHelp {
 			if sub, _, findErr := root.Find([]string{split.launcher}); findErr == nil && sub != nil {
@@ -395,12 +492,21 @@ func newRoot(ctx *cliContext, lang Lang) *cobra.Command {
 	pf.Var(&ctx.flags.port, "port", tr(lang, "覆盖本机代理端口 (1-65535)", "Override local proxy port (1-65535)"))
 	pf.Var(&ctx.flags.clientKey, "client-key", tr(lang, "选择客户端密钥 (序号 / sha256 前缀 / 唯一标签)", "Select client key (index / sha256 prefix / unique label)"))
 	pf.BoolVar(&ctx.flags.verbose, "verbose", false, tr(lang, "人类错误输出展示脱敏诊断详情", "Show sanitized diagnostic detail on human errors"))
+	pf.BoolVarP(&ctx.flags.yes, "yes", "y", false, tr(lang, "跳过交互确认提示（用于非交互环境）", "Skip interactive confirmation prompts"))
 
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return flagErrorToCLI(err)
 	})
 
 	root.AddCommand(
+		initCommand(ctx, lang),
+		serveCommand(ctx, lang),
+		startCommand(ctx, lang),
+		stopCommand(ctx, lang),
+		restartCommand(ctx, lang),
+		portFixCommand(ctx, lang),
+		logCommand(ctx, lang),
+		logsCommand(ctx, lang),
 		modelCommand(ctx, lang),
 		modelsCommand(ctx, lang),
 		agentCommand(ctx, lang),
@@ -487,7 +593,7 @@ func runProvider(reqCtx context.Context, ctx *cliContext, name string, args []st
 	if err != nil {
 		return err
 	}
-	base, key, err := ctx.proxyClient(paths)
+	base, key, err := ctx.proxyClientWithLive(reqCtx, paths)
 	if err != nil {
 		return err
 	}
@@ -724,6 +830,8 @@ func flagErrorToCLI(err error) *CLIError {
 			return usageError("invalid_port", map[string]string{"value": val}, nil)
 		case strings.Contains(flag, "--lang"):
 			return usageError("invalid_lang", map[string]string{"value": val}, nil)
+		case strings.Contains(flag, "--lines"):
+			return usageError("invalid_lines", map[string]string{"value": val, "max": strconv.Itoa(desktop.MaxLogTailLines)}, nil)
 		case strings.Contains(flag, "--config-dir") && strings.TrimSpace(rawVal) == "":
 			return usageError("empty_flag", map[string]string{"flag": "--config-dir"}, nil)
 		case strings.Contains(flag, "--client-key") && strings.TrimSpace(rawVal) == "":

@@ -616,6 +616,46 @@ func formatUsageErrorMessage(p map[string]string, lang Lang) string {
 			return tr(lang, fmt.Sprintf("启动器 %s 不支持 --json 参数", agent), fmt.Sprintf("Flag --json cannot be used with launcher %s", agent))
 		}
 		return tr(lang, "透传启动器不支持 --json 参数", "Flag --json cannot be used with pass-through launchers")
+	case "launcher_yes":
+		if agent := paramSafe(p, "agent"); agent != "" {
+			return tr(lang, fmt.Sprintf("启动器 %s 不支持 -y/--yes 参数", agent), fmt.Sprintf("Flag -y/--yes cannot be used with launcher %s", agent))
+		}
+		return tr(lang, "透传启动器不支持 -y/--yes 参数", "Flag -y/--yes cannot be used with pass-through launchers")
+	case "conflicting_flags":
+		f1 := paramSafe(p, "flag")
+		f2 := paramSafe(p, "other")
+		if f1 != "" && f2 != "" {
+			return tr(lang, fmt.Sprintf("参数 %s 与 %s 不能同时使用", f1, f2), fmt.Sprintf("Flags %s and %s cannot be used together", f1, f2))
+		}
+		return tr(lang, "存在互斥的命令行参数", "Conflicting flags cannot be combined")
+	case "invalid_host":
+		if env := paramSafe(p, "env"); env != "" {
+			return tr(lang, fmt.Sprintf("%s 监听地址无效", env), fmt.Sprintf("Invalid listen host in %s", env))
+		}
+		if val := paramSafe(p, "value"); val != "" {
+			return tr(lang, fmt.Sprintf("监听地址无效: %s", val), fmt.Sprintf("Invalid listen host: %s", val))
+		}
+		return tr(lang, "监听地址格式无效", "Invalid listen host")
+	case "invalid_drain":
+		if env := paramSafe(p, "env"); env != "" {
+			return tr(lang, fmt.Sprintf("%s 排空时长无效（需为正数时长，例如 7s、15s）", env), fmt.Sprintf("Invalid drain duration in %s (expected a positive duration such as 7s or 15s)", env))
+		}
+		if val := paramSafe(p, "value"); val != "" {
+			return tr(lang, fmt.Sprintf("排空时长无效: %s（需为正数时长，例如 7s、15s）", val), fmt.Sprintf("Invalid --drain duration %s (expected a positive duration such as 7s or 15s)", val))
+		}
+		return tr(lang, "排空时长无效（需为正数时长，例如 7s、15s）", "Invalid --drain duration (expected a positive duration such as 7s or 15s)")
+	case "timeout_requires_wait":
+		return tr(lang, "--timeout 必须与 --wait 一起使用", "--timeout requires --wait")
+	case "invalid_lines":
+		maxVal := paramSafe(p, "max")
+		val := paramSafe(p, "value")
+		if val != "" && maxVal != "" {
+			return tr(lang, fmt.Sprintf("日志行数无效: %s（需为 1 到 %s 之间的整数）", val, maxVal), fmt.Sprintf("Invalid line count %s (must be an integer between 1 and %s)", val, maxVal))
+		}
+		if maxVal != "" {
+			return tr(lang, fmt.Sprintf("日志行数需为 1 到 %s 之间的整数", maxVal), fmt.Sprintf("Line count must be an integer between 1 and %s", maxVal))
+		}
+		return tr(lang, "日志行数无效（需为正整数）", "Invalid line count (must be a positive integer)")
 	case "invalid_port":
 		env := paramSafe(p, "env")
 		val := paramSafe(p, "value")
@@ -724,8 +764,8 @@ func formatErrorHint(appErr *desktop.AppError, outcome Outcome, lang Lang) strin
 	switch appErr.Fix {
 	case desktop.FixSwitchFreePort:
 		return tr(lang,
-			fmt.Sprintf("请在 %s 中切换可用端口，或通过 --port / AKPROXY_PORT 指定其他端口", appName),
-			fmt.Sprintf("Switch to an available port in %s, or override with --port / AKPROXY_PORT", appName),
+			fmt.Sprintf("运行 '%s port-fix' 自动切换可用端口，或通过 --port / AKPROXY_PORT 指定其他端口", appName),
+			fmt.Sprintf("Run '%s port-fix' to switch to an available port, or override with --port / AKPROXY_PORT", appName),
 		)
 	case desktop.FixOpenSettingsService:
 		return tr(lang,
@@ -748,13 +788,38 @@ func formatErrorHint(appErr *desktop.AppError, outcome Outcome, lang Lang) strin
 	case ErrCodeConfigNotInitialized:
 		if paramSafe(p, "custom") == "true" {
 			return tr(lang,
-				"请确认 --config-dir / AKPROXY_CONFIG_DIR 路径，或先初始化该配置目录",
-				"Check --config-dir / AKPROXY_CONFIG_DIR or initialize that configuration directory first",
+				fmt.Sprintf("请确认 --config-dir / AKPROXY_CONFIG_DIR 路径，或运行 '%s init'（或 '%s serve --init'）初始化", appName, appName),
+				fmt.Sprintf("Check --config-dir / AKPROXY_CONFIG_DIR, or run '%s init' (or '%s serve --init')", appName, appName),
 			)
 		}
 		return tr(lang,
-			fmt.Sprintf("请先打开 %s 完成初始化", appName),
-			fmt.Sprintf("Open %s first to initialize configuration", appName),
+			fmt.Sprintf("请先打开 %s 或运行 '%s init' 完成初始化", appName, appName),
+			fmt.Sprintf("Open %s or run '%s init' first to initialize configuration", appName, appName),
+		)
+	case ErrCodeCLIConfirmRequired:
+		return tr(lang,
+			"请附加 -y / --yes 参数以在非交互模式下确认",
+			"Re-run with -y / --yes to confirm non-interactively",
+		)
+	case ErrCodeCLIDaemonConflict:
+		return tr(lang,
+			"另一个宿主进程正持有配置锁，请等待其启动完成或先停止冲突进程",
+			"Another host holds the profile lock; wait for it to finish starting or stop the conflicting process",
+		)
+	case ErrCodeCLIStaleDaemon:
+		return tr(lang,
+			fmt.Sprintf("请重启正在运行的 %s 宿主以匹配当前 CLI 版本", appName),
+			fmt.Sprintf("Restart the running %s host so it matches this CLI version", appName),
+		)
+	case ErrCodeCLIMigrationRequired:
+		return tr(lang,
+			fmt.Sprintf("请启动一次 %s 或运行 '%s init --migrate-lock' 完成锁协议迁移", appName, appName),
+			fmt.Sprintf("Start %s once or run '%s init --migrate-lock' to upgrade profile ownership", appName, appName),
+		)
+	case desktop.ErrCodeServiceNotRunning:
+		return tr(lang,
+			fmt.Sprintf("请先打开 %s 或运行 '%s serve'", appName, appName),
+			fmt.Sprintf("Open %s or run '%s serve'", appName, appName),
 		)
 	case ErrCodeCLINonInteractive:
 		return tr(lang,
@@ -790,6 +855,16 @@ func formatErrorHint(appErr *desktop.AppError, outcome Outcome, lang Lang) strin
 			return tr(lang,
 				"透传启动器不支持 --json，请移除 --json 后重试",
 				"Remove --json when invoking a pass-through coding agent launcher",
+			)
+		case "launcher_yes":
+			return tr(lang,
+				"透传启动器不支持 -y/--yes，若要传给目标工具请放在工具名之后",
+				"Remove -y/--yes before a pass-through launcher; place child flags after the agent name",
+			)
+		case "timeout_requires_wait":
+			return tr(lang,
+				"请同时传入 --wait 与 --timeout",
+				"Pass --wait together with --timeout",
 			)
 		case "invalid_shell":
 			if paramSafe(p, "kind") == "env" {

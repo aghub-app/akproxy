@@ -32,7 +32,18 @@ func main() {
 		}
 		return
 	}
+	if err := runDesktop(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func runDesktop() error {
 	service := NewApp()
+	if err := service.acquireHostLock(); err != nil {
+		return err
+	}
+	defer service.cleanupHost()
+
 	app := application.New(application.Options{
 		Name:         desktop.AppName(),
 		Services:     []application.Service{appService(service)},
@@ -41,7 +52,7 @@ func main() {
 		Mac:          application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
 	})
 	if err := configureUpdates(app); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	prefs := scheduler.Status().Prefs
 	dark := darkForTheme(prefs.Theme, app.Env.IsDarkMode())
@@ -98,9 +109,7 @@ func main() {
 			}()
 		}
 	})
-	if err := app.Run(); err != nil {
-		log.Fatal(err)
-	}
+	return app.Run()
 }
 
 func darkForTheme(theme string, systemDark bool) bool {
