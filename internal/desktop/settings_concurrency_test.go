@@ -143,6 +143,43 @@ func TestServiceDraftKeepsRotatedKey(t *testing.T) {
 	if err != nil || !got.Debug || !slices.Equal(got.ClientAPIKeys, []string{rotated.Value, fixtureAPIKey}) {
 		t.Fatal("stale service draft revived the revoked key", err)
 	}
+	draft.ClientKeyEntries = slices.Insert(draft.ClientKeyEntries, 1, ClientKeyEntry{Key: "sk-new-ui-key"})
+	draft.ClientAPIKeys = entryKeys(draft.ClientKeyEntries)
+	if err := r.SaveService(draft); err != nil {
+		t.Fatal(err)
+	}
+	got, err = r.ServiceSettings()
+	if err != nil || !slices.Equal(got.ClientAPIKeys, []string{rotated.Value, "sk-new-ui-key", fixtureAPIKey}) {
+		t.Fatal("insertion after the revoked key changed the default", err)
+	}
+}
+
+func TestServiceDraftRotationOrder(t *testing.T) {
+	base := []ClientKeyEntry{{Key: "old"}, {Key: "b"}, {Key: "c"}}
+	current := []ClientKeyEntry{{Key: "rotated", Label: "cli"}, {Key: "b"}, {Key: "c", Label: "live"}}
+	for _, tc := range []struct {
+		keys, want []string
+	}{
+		{[]string{"old", "b", "c"}, []string{"rotated", "b", "c"}},
+		{[]string{"old", "b", "new"}, []string{"rotated", "b", "new"}},
+		{[]string{"old", "new", "b"}, []string{"rotated", "new", "b"}},
+		{[]string{"old", "new"}, []string{"rotated", "new"}},
+		{[]string{"old", "c"}, []string{"rotated", "c"}},
+		{[]string{"old", "c", "b"}, []string{"rotated", "c", "b"}},
+		{[]string{"new", "old", "b"}, []string{"new", "b", "rotated"}},
+		{[]string{"c", "b", "old"}, []string{"c", "b", "rotated"}},
+	} {
+		draft := ServiceSettings{BaseKeys: base, ClientAPIKeys: tc.keys, ClientKeyEntries: slices.Clone(base)}
+		draft.ClientKeyEntries[1].Label = "ui"
+		if err := draft.mergeKeys(current); err != nil || !slices.Equal(draft.ClientAPIKeys, tc.want) {
+			t.Errorf("draft %v: got %v, want %v, error %v", tc.keys, draft.ClientAPIKeys, tc.want, err)
+		}
+		for _, entry := range draft.ClientKeyEntries {
+			if entry.Label != map[string]string{"rotated": "cli", "b": "ui", "c": "live"}[entry.Key] {
+				t.Errorf("lost metadata for %s", entry.Key)
+			}
+		}
+	}
 }
 
 func TestSettingsConcurrentPrefs(t *testing.T) {

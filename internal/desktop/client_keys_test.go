@@ -8,6 +8,30 @@ import (
 	"time"
 )
 
+func TestClientKeyNumericReferences(t *testing.T) {
+	keys := []ClientKeyEntry{
+		{Key: "17", Label: "2"}, // SHA-256 starts with 452354.
+		{Key: "second", Label: "452354"},
+		{Key: "third", Label: "sha256:452354"},
+		{Key: "fourth", Label: "99"},
+	}
+	for _, allowIndex := range []bool{true, false} {
+		for _, ref := range []string{"2", "452354", ""} {
+			if ref == "" && allowIndex {
+				continue
+			}
+			if _, err := resolveKey(keys, ref, allowIndex); err == nil || ClassifyError(err).Code != "INVALID_KEY_REF" {
+				t.Errorf("accepted %q with allowIndex=%t", ref, allowIndex)
+			}
+		}
+		for ref, want := range map[string]int{"sha256:452354": 0, "99": 3} {
+			if got, err := resolveKey(keys, ref, allowIndex); err != nil || got != want {
+				t.Errorf("%q with allowIndex=%t: got %d, %v", ref, allowIndex, got, err)
+			}
+		}
+	}
+}
+
 func TestClientKeyMetadataLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	paths := Paths{

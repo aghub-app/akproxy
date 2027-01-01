@@ -40,15 +40,20 @@ func resolveKey(keys []ClientKeyEntry, ref string, allowIndex bool) (int, error)
 		return 0, nil
 	}
 	invalid := NewAppError("INVALID_KEY_REF", "请使用唯一的密钥摘要或标签", "", nil)
-	if n, err := strconv.Atoi(ref); allowIndex && err == nil && n > 0 && n <= len(keys) {
-		return n - 1, nil
+	if ref == "" {
+		return -1, invalid
 	}
-	digest := strings.TrimPrefix(strings.ToLower(ref), "sha256:")
-	isLabel := strings.Trim(ref, "0123456789") != ""
 	found := -1
+	if n, err := strconv.Atoi(ref); err == nil && n > 0 && n <= len(keys) {
+		if !allowIndex {
+			return -1, invalid
+		}
+		found = n - 1
+	}
+	digest, explicit := strings.CutPrefix(strings.ToLower(ref), "sha256:")
 	for i, key := range keys {
-		if (isLabel && key.Label == ref) || (len(digest) >= 6 && strings.HasPrefix(clientKeyHash(key.Key), digest)) {
-			if found != -1 {
+		if (!explicit && key.Label == ref) || (len(digest) >= 6 && strings.HasPrefix(clientKeyHash(key.Key), digest)) {
+			if found != -1 && found != i {
 				return -1, invalid
 			}
 			found = i

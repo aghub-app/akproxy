@@ -100,6 +100,15 @@ func (in *ServiceSettings) mergeKeys(current []ClientKeyEntry) error {
 			entries = append(entries, entry)
 		}
 	}
+	// Compare before dropping revoked keys: a draft insertion after a rotated
+	// default must not become the new default. Never restore a deleted key.
+	if len(in.BaseKeys) > 0 && len(current) > 0 && keys[0] == in.BaseKeys[0].Key {
+		if i := slices.IndexFunc(entries, func(e ClientKeyEntry) bool { return e.Key == current[0].Key }); i > 0 {
+			first := entries[i]
+			copy(entries[1:i+1], entries[:i])
+			entries[0] = first
+		}
+	}
 	in.ClientKeyEntries, in.ClientAPIKeys = entries, entryKeys(entries)
 	return nil
 }
