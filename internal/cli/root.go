@@ -168,13 +168,10 @@ func (c *commandLine) execute(args []string) error {
 		if c.tokenStdin && f.Changed("token-env") {
 			return usageError()
 		}
-		if err := c.connect(); err != nil {
-			return err
-		}
 		if c.json && slices.Contains(agents, cmd.Name()) {
 			return usageError()
 		}
-		return nil
+		return c.connect()
 	}
 	root.SetArgs(args)
 	return root.ExecuteContext(c.ctx)
@@ -341,13 +338,32 @@ func (c *commandLine) print(value any) error {
 				}
 			}
 			return nil
+		default:
+			return printTerminalJSON(c.out, value)
 		}
 	}
-	enc := json.NewEncoder(c.out)
-	if !c.json {
-		enc.SetIndent("", "  ")
+	return json.NewEncoder(c.out).Encode(value)
+}
+
+func printTerminalJSON(out io.Writer, value any) error {
+	raw, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
 	}
-	return enc.Encode(value)
+	// encoding/json leaves DEL and C1 controls literal. Escape each one so
+	// an unterminated OSC cannot hide subsequent fields during sanitization.
+	var text strings.Builder
+	text.Grow(len(raw) + 1)
+	for _, r := range string(raw) {
+		if r >= 0x7f && r <= 0x9f {
+			fmt.Fprintf(&text, `\u%04x`, r)
+		} else {
+			text.WriteRune(r)
+		}
+	}
+	text.WriteByte('\n')
+	_, err = io.WriteString(out, text.String())
+	return err
 }
 
 // Forward domain results directly, without a parallel CLI response schema.

@@ -70,7 +70,13 @@ func (c *commandLine) management(root *cobra.Command) {
 			if err := c.client.Call(c.ctx, "log?path", nil, &file); err != nil {
 				return err
 			}
-			return c.print(file)
+			if c.json {
+				return c.print(file)
+			}
+			// Keep path whitespace intact while limiting terminal output to one line.
+			breaks := strings.NewReplacer("\n", " ", "\u2028", " ", "\u2029", " ")
+			_, err := fmt.Fprintln(c.out, breaks.Replace(termsafe.Text(file)))
+			return err
 		}
 		if lines < 1 || lines > desktop.MaxLogTailLines {
 			return usageError()

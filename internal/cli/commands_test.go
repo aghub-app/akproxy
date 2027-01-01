@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -204,6 +206,50 @@ func TestConnectedConfirmationAndUsage(t *testing.T) {
 	var result []desktop.SubscriptionUsageEntry
 	if err := json.Unmarshal([]byte(invoke(t, 0, "usage", "copilot", "--json")), &result); err != nil || len(result) != 1 || result[0].Service != "copilot" {
 		t.Fatal("usage array changed", err)
+	}
+}
+
+func TestLauncherJSONBeforeConnect(t *testing.T) {
+	isolatedCLI(t)
+	for _, name := range agents {
+		t.Run(name, func(t *testing.T) {
+			raw := invoke(t, 2, "--json", name)
+			var e desktop.AppError
+			if json.Unmarshal([]byte(raw), &e) != nil || e.Code != "CLI_USAGE" {
+				t.Fatal(raw)
+			}
+		})
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s", r.URL.Path)
+	}))
+	defer srv.Close()
+	input := strings.NewReader("test-token\n")
+	c := commandLine{ctx: context.Background(), in: bufio.NewReader(input), out: new(bytes.Buffer), diagnostics: new(bytes.Buffer)}
+	err := c.execute([]string{"--server", srv.URL, "--token-stdin", "--json", "claude"})
+	if c.client != nil {
+		c.client.Close()
+	}
+	if ExitCode(err) != 2 || int64(input.Len()) != input.Size() {
+		t.Fatalf("exit %d, unread bytes %d", ExitCode(err), input.Len())
+	}
+}
+
+func TestStructuredTerminalOutput(t *testing.T) {
+	isolatedCLI(t)
+	const label = "中文  \u009d52;c;test\u009c\u009b2J\x7f\u009d"
+	serveCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"label": label, "next": "visible"})
+	})
+	for _, args := range [][]string{{"source", "show", "src"}, {"source", "show", "src", "--json"}} {
+		raw := invoke(t, 0, args...)
+		var got map[string]string
+		if json.Unmarshal([]byte(raw), &got) != nil || got["label"] != label || got["next"] != "visible" {
+			t.Fatalf("lost structured data: %q", raw)
+		}
+		if !slices.Contains(args, "--json") && strings.ContainsAny(raw, "\u009d\u009c\u009b\x7f") {
+			t.Errorf("raw terminal controls: %q", raw)
+		}
 	}
 }
 

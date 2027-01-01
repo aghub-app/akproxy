@@ -73,23 +73,19 @@ func ReadLogTail(path string, lines int) ([]string, error) {
 	if err != nil {
 		return nil, WrapAppError(ErrCodeConfigRead, "读取日志文件失败", "", map[string]string{"resource": "log"}, err)
 	}
-	if len(window) == 0 {
-		return []string{}, nil
-	}
-
-	// If we stopped at a byte boundary inside the file, drop the leading partial line.
+	// Drop the leading fragment only when the window starts inside a line.
 	if truncated {
 		if idx := bytes.IndexByte(window, '\n'); idx >= 0 {
 			window = window[idx+1:]
 		}
 	}
 
-	// Drop a single trailing line ending so "a\nb\n" yields ["a", "b"].
-	window = bytes.TrimSuffix(window, []byte("\n"))
 	if len(window) == 0 {
 		return []string{}, nil
 	}
 
+	// A lone newline represents one empty line.
+	window = bytes.TrimSuffix(window, []byte("\n"))
 	rawLines := bytes.Split(window, []byte("\n"))
 	if len(rawLines) > lines {
 		rawLines = rawLines[len(rawLines)-lines:]
@@ -143,7 +139,15 @@ func readTailBytes(r io.ReaderAt, size int64, lines int, maxBytes int64) ([]byte
 	for i := len(chunks) - 1; i >= 0; i-- {
 		out = append(out, chunks[i]...)
 	}
-	return out, offset > 0, nil
+	// Only the byte limit can leave the first requested line incomplete.
+	if offset > 0 && newlines < targetNewlines {
+		var previous [1]byte
+		if _, err := r.ReadAt(previous[:], offset-1); err != nil {
+			return nil, false, err
+		}
+		return out, previous[0] != '\n', nil
+	}
+	return out, false, nil
 }
 
 // AppendLog writes a sanitized, UTC-timestamped line to <root>/<AppName>.log,
@@ -163,10 +167,14 @@ func AppendLog(paths Paths, line string) error {
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 		return WrapAppError(ErrCodeConfigWrite, "创建日志目录失败", "", map[string]string{"resource": "log"}, err)
 	}
-	if info, err := os.Stat(logPath); err == nil && !info.IsDir() && info.Size() >= maxAppendLogBytes {
-		backup := logPath + ".1"
-		_ = os.Remove(backup)
-		_ = os.Rename(logPath, backup)
+	info, err := os.Stat(logPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return WrapAppError(ErrCodeConfigWrite, "检查日志文件失败", "", map[string]string{"resource": "log"}, err)
+	}
+	if err == nil && !info.IsDir() && info.Size() >= maxAppendLogBytes {
+		if err := os.Rename(logPath, logPath+".1"); err != nil {
+			return WrapAppError(ErrCodeConfigWrite, "轮转日志文件失败", "", map[string]string{"resource": "log"}, err)
+		}
 	}
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
