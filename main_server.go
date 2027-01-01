@@ -162,6 +162,7 @@ func (a *App) SaveUpdatePrefs(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 	defer a.prefsMu.Unlock()
 	root := prefsRoot()
 	prefs := desktop.ReadAppPrefs(root)
+	in = in.Merge(prefs)
 	in.AutoCheck, in.AutoUpdate, in.UpdateChannel, in.CheckIntervalHours = prefs.AutoCheck, prefs.AutoUpdate, prefs.UpdateChannel, prefs.CheckIntervalHours
 	in.SidebarPins, in.CLIEnabled = prefs.SidebarPins, prefs.CLIEnabled
 	in = desktop.NormalizeAppPrefs(in)

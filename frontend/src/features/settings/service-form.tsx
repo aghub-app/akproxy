@@ -56,7 +56,7 @@ export function useServiceSettings(initial: ServiceSettings) {
     writes.current = writes.current
       .then(async () => {
         try {
-          await api.saveService(snapshot);
+          await api.saveService({ ...snapshot, baseKeys: persisted.current.clientKeyEntries });
           persisted.current = snapshot;
         } catch (error) {
           // Keep the draft retryable without rolling back newer edits in the queue.

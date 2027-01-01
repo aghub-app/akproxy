@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // AppPrefs is the application-owned preference set. It lives in app.json and
@@ -25,6 +26,8 @@ type AppPrefs struct {
 	Livestream            bool      `json:"livestream"`
 	SoundEnabled          bool      `json:"soundEnabled"`
 	CLIEnabled            bool      `json:"cliEnabled"`
+	// Base is the caller's pre-edit snapshot. Never persist it or return it in status.
+	Base *AppPrefs `json:"base,omitempty"`
 }
 
 const (
@@ -40,6 +43,7 @@ func DefaultAppPrefs() AppPrefs {
 // Normalize clamps a parsed prefs value into the accepted range.
 func NormalizeAppPrefs(in AppPrefs) AppPrefs {
 	out := in
+	out.Base = nil
 	if out.UpdateChannel != "rc" {
 		out.UpdateChannel = "stable"
 	}
@@ -75,8 +79,45 @@ func ReadAppPrefs(root string) AppPrefs {
 	return NormalizeAppPrefs(prefs)
 }
 
-// WriteAppPrefs saves app.json for the 关于 page.
+func mergedValue[T comparable](base, edit, current T) T {
+	if base == edit {
+		return current
+	}
+	return edit
+}
+
+// Merge applies only edited fields to the latest preferences under the writer's lock.
+func (in AppPrefs) Merge(current AppPrefs) AppPrefs {
+	b := in.Base
+	if b == nil {
+		return in
+	}
+	current.UpdateChannel = mergedValue(b.UpdateChannel, in.UpdateChannel, current.UpdateChannel)
+	current.AutoUpdate = mergedValue(b.AutoUpdate, in.AutoUpdate, current.AutoUpdate)
+	current.AutoCheck = mergedValue(b.AutoCheck, in.AutoCheck, current.AutoCheck)
+	current.CheckIntervalHours = mergedValue(b.CheckIntervalHours, in.CheckIntervalHours, current.CheckIntervalHours)
+	current.UsageEnabled = mergedValue(b.UsageEnabled, in.UsageEnabled, current.UsageEnabled)
+	current.UsagePercentMode = mergedValue(b.UsagePercentMode, in.UsagePercentMode, current.UsagePercentMode)
+	current.UsageResetMode = mergedValue(b.UsageResetMode, in.UsageResetMode, current.UsageResetMode)
+	current.UsageShowExtra = mergedValue(b.UsageShowExtra, in.UsageShowExtra, current.UsageShowExtra)
+	current.UsageShowResets = mergedValue(b.UsageShowResets, in.UsageShowResets, current.UsageShowResets)
+	current.UsageAlwaysShowPacing = mergedValue(b.UsageAlwaysShowPacing, in.UsageAlwaysShowPacing, current.UsageAlwaysShowPacing)
+	current.Language = mergedValue(b.Language, in.Language, current.Language)
+	current.Theme = mergedValue(b.Theme, in.Theme, current.Theme)
+	current.Livestream = mergedValue(b.Livestream, in.Livestream, current.Livestream)
+	current.SoundEnabled = mergedValue(b.SoundEnabled, in.SoundEnabled, current.SoundEnabled)
+	return current
+}
+
+var prefsWriteMu sync.Mutex
+
+// WriteAppPrefs also handles direct Runtime.Settings calls without a host callback.
 func WriteAppPrefs(root string, in AppPrefs) error {
+	prefsWriteMu.Lock()
+	defer prefsWriteMu.Unlock()
+	if in.Base != nil {
+		in = in.Merge(ReadAppPrefs(root))
+	}
 	prefs := NormalizeAppPrefs(in)
 	body, err := json.MarshalIndent(prefs, "", "  ")
 	if err != nil {

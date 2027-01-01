@@ -25,7 +25,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
   const updates = useUpdateActions();
   const save = useMutation({
     mutationFn: (prefs: AppPrefs) => api.saveUpdatePrefs(prefs),
-    onMutate: async (prefs) => {
+    onMutate: async ({ base: _base, ...prefs }) => {
       await client.cancelQueries({ queryKey: ["update-prefs"] });
       const previous = client.getQueryData<UpdatePrefsStatus>(["update-prefs"]);
       if (previous) {
@@ -115,6 +115,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
               onCheckedChange={(enabled) =>
                 save.mutate({
                   ...current.prefs,
+                  base: current.prefs,
                   autoUpdate: enabled,
                   autoCheck: enabled,
                   checkIntervalHours: 24,
@@ -136,7 +137,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
               disabled={save.isPending || updates.pending === "restart"}
               onValueChange={(updateChannel) => {
                 if (updateChannel === "stable" || updateChannel === "rc") {
-                  save.mutate({ ...current.prefs, updateChannel });
+                  save.mutate({ ...current.prefs, base: current.prefs, updateChannel });
                 }
               }}
             >

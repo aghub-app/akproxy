@@ -213,9 +213,11 @@ func (r *Runtime) settingsLocked(updates map[string]string, savePrefs func(AppPr
 		if savePrefs == nil {
 			savePrefs = func(p AppPrefs) error { return WriteAppPrefs(r.paths.Root, p) }
 		}
+		prefs.Base = &before
 		if err = savePrefs(prefs); err != nil {
 			return nil, false, err
 		}
+		prefs = ReadAppPrefs(r.paths.Root)
 	}
 	return settingValues(svc, prefs), rebind, nil
 }

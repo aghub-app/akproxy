@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -14,6 +16,7 @@ func (r *Runtime) ServiceSettings() (ServiceSettings, error) {
 	}
 	svc := ReadService(cfg)
 	svc.ClientKeyEntries = buildClientKeyEntries(r.paths.Root, svc.ClientAPIKeys)
+	svc.BaseKeys = slices.Clone(svc.ClientKeyEntries)
 	return svc, nil
 }
 
@@ -21,11 +24,7 @@ func (r *Runtime) ServiceSettings() (ServiceSettings, error) {
 // when the desktop runtime manages the embedded proxy lifecycle.
 func (r *Runtime) SaveService(in ServiceSettings) error {
 	if len(in.ClientAPIKeys) == 0 && len(in.ClientKeyEntries) > 0 {
-		keys := make([]string, 0, len(in.ClientKeyEntries))
-		for _, entry := range in.ClientKeyEntries {
-			keys = append(keys, entry.Key)
-		}
-		in.ClientAPIKeys = keys
+		in.ClientAPIKeys = entryKeys(in.ClientKeyEntries)
 	}
 	r.editMu.Lock()
 	err := r.saveServiceLocked(in)
@@ -43,9 +42,78 @@ func (r *Runtime) SaveService(in ServiceSettings) error {
 	return nil
 }
 
+func keyEntriesByValue(entries []ClientKeyEntry) map[string]ClientKeyEntry {
+	byKey := make(map[string]ClientKeyEntry, len(entries))
+	for _, entry := range entries {
+		byKey[strings.TrimSpace(entry.Key)] = entry
+	}
+	return byKey
+}
+
+// Merge by key identity, never by row number. A revoked key must stay revoked,
+// and only keys present in the draft's baseline can be deleted by omission.
+func (in *ServiceSettings) mergeKeys(current []ClientKeyEntry) error {
+	keys, err := clientKeys(in.ClientAPIKeys)
+	if err != nil {
+		return err
+	}
+	if in.BaseKeys == nil {
+		// Older callers can still update matching rows, but cannot safely replace a stale list.
+		if !slices.Equal(keys, entryKeys(current)) {
+			return invalidSetting()
+		}
+		in.BaseKeys = current
+	}
+	// Service-only saves must also keep the order of concurrent rotations.
+	if slices.Equal(in.BaseKeys, in.ClientKeyEntries) && slices.Equal(keys, entryKeys(in.BaseKeys)) {
+		in.ClientKeyEntries, in.ClientAPIKeys = current, entryKeys(current)
+		return nil
+	}
+	base := keyEntriesByValue(in.BaseKeys)
+	live := keyEntriesByValue(current)
+	edits := keyEntriesByValue(in.ClientKeyEntries)
+	entries := make([]ClientKeyEntry, 0, len(keys))
+	for _, key := range keys {
+		before, known := base[key]
+		entry, exists := live[key]
+		if known && !exists {
+			continue
+		}
+		if !known && exists {
+			return NewAppError(ErrCodeDuplicateClientKey, "客户端密钥重复", FixOpenSettingsKeys, nil)
+		}
+		entry.Key = key
+		if edit, ok := edits[key]; ok && edit.Label != before.Label {
+			entry.Label = edit.Label
+		}
+		entries = append(entries, entry)
+	}
+	for _, entry := range current {
+		if _, known := base[entry.Key]; !known {
+			entries = append(entries, entry)
+		}
+	}
+	in.ClientKeyEntries, in.ClientAPIKeys = entries, entryKeys(entries)
+	return nil
+}
+
+func entryKeys(entries []ClientKeyEntry) []string {
+	keys := make([]string, len(entries))
+	for i, entry := range entries {
+		keys[i] = entry.Key
+	}
+	return keys
+}
+
 func (r *Runtime) saveServiceLocked(in ServiceSettings) error {
 	var savedKeys []string
+	var keysChanged bool
 	if err := r.editLocked(func(cfg *config.Config) error {
+		current := buildClientKeyEntries(r.paths.Root, cfg.APIKeys)
+		if err := in.mergeKeys(current); err != nil {
+			return err
+		}
+		keysChanged = !slices.Equal(current, in.ClientKeyEntries)
 		if err := ApplyService(cfg, in, r.paths.Auth); err != nil {
 			return err
 		}
@@ -53,6 +121,9 @@ func (r *Runtime) saveServiceLocked(in ServiceSettings) error {
 		return nil
 	}); err != nil {
 		return err
+	}
+	if !keysChanged {
+		return nil
 	}
 	return syncClientKeyMeta(r.paths.Root, savedKeys, in.ClientKeyEntries, time.Now())
 }
