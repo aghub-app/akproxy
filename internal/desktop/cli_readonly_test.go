@@ -294,10 +294,7 @@ func TestInspectOutboundProxyRedactsCredentials(t *testing.T) {
 	}
 
 	// System mode reads env and redacts userinfo.
-	t.Setenv("HTTPS_PROXY", "http://carol:pw123@proxy.example:8080")
-	t.Setenv("HTTP_PROXY", "")
-	t.Setenv("ALL_PROXY", "")
-	t.Setenv("NO_PROXY", "")
+	proxyEnv(t, "http://carol:pw123@proxy.example:8080")
 	sysSnap := InspectOutboundProxy("", true)
 	if sysSnap.Mode != "system" || !sysSnap.Valid || sysSnap.Direct {
 		t.Fatalf("system env snap = %+v", sysSnap)
