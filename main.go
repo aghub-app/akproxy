@@ -26,6 +26,13 @@ func windowBackground(dark bool) application.RGBA {
 }
 
 func main() {
+	// The Grok device helper must run before acquiring the parent's host lock.
+	if len(os.Args) == 3 && os.Args[1] == "--device-login" {
+		if os.Args[2] != "xai" || desktop.RunDeviceWorker(os.Args[2]) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--check-plugin-engine" {
 		if err := plugins.CheckEngine(); err != nil {
 			log.Fatal(err)

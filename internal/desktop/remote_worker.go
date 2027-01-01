@@ -1,5 +1,3 @@
-//go:build server
-
 package desktop
 
 import (
@@ -33,7 +31,7 @@ func (grokSubscription) deviceOptions() *auth.LoginOptions {
 }
 
 // RunDeviceWorker uses only the registered device authenticators. No account
-// files or configuration are read or written here. FD 3 is a private pipe.
+// files or configuration are read or written here. Results use a private pipe.
 func RunDeviceWorker(provider string) error {
 	route := defaultRegistry.providers[provider]
 	if route.service == nil {
@@ -43,7 +41,7 @@ func RunDeviceWorker(provider string) error {
 	if !ok {
 		return errDeviceUnavailable
 	}
-	pipe := os.NewFile(3, "login-result")
+	pipe := deviceResultPipe()
 	if pipe == nil {
 		return errDeviceUnavailable
 	}
@@ -98,7 +96,11 @@ func runDeviceCommand(cmd *exec.Cmd, provider string, s *remoteSession) (*coreau
 		return nil, err
 	}
 
-	cmd.ExtraFiles = []*os.File{writer}
+	if err := attachDeviceResult(cmd, writer); err != nil {
+		writer.Close()
+		result.Close()
+		return nil, err
+	}
 	output, err := cmd.StdoutPipe()
 	if err == nil {
 		err = cmd.Start()

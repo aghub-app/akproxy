@@ -31,6 +31,28 @@ type DeviceLoginCode struct {
 type remoteLoginFunc func(context.Context, *config.Config, string, *remoteSession) (*coreauth.Auth, error)
 type remoteProvider interface{ remoteLogin() remoteLoginFunc }
 
+// Desktop CLI and Server need a pollable prompt. Native desktop login
+// passes no session and keeps the SDK's interactive authenticator.
+func (kimiSubscription) remoteLogin() remoteLoginFunc { return kimiGrant }
+func (grokSubscription) remoteLogin() remoteLoginFunc { return workerGrant }
+
+func kimiGrant(ctx context.Context, cfg *config.Config, provider string, s *remoteSession) (*coreauth.Auth, error) {
+	domain := auth.KimiCredentialDomain(provider, nil, nil)
+	svc := auth.NewKimiLogin(cfg, domain)
+	grant, err := svc.StartDeviceFlow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	link := grant.VerificationURIComplete
+	if link == "" {
+		link = grant.VerificationURI
+	}
+	if !s.showDevice(grant.UserCode, link) {
+		return nil, errDeviceUnavailable
+	}
+	return auth.CompleteKimiDeviceLogin(ctx, svc, grant, provider, domain)
+}
+
 type remoteAuthenticator struct {
 	auth.Authenticator
 	provider remoteProvider
@@ -75,7 +97,7 @@ func (r *Runtime) BeginRemoteLogin(id string, reauthorize bool) (string, error) 
 	r.remote = s
 	r.loginCancel = func() { r.finishRemote(s, "cancelled") }
 	// The desktop build uses its native browser callback listener. Device
-	// adapters and Server grants instead publish progress on this session.
+	// adapters and remote grants publish progress on this session.
 	if route.service.remote == nil && route.service.device == nil {
 		s.unblock = func() { unblockCallbackLogin(route) }
 	}

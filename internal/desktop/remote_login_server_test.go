@@ -193,7 +193,7 @@ func TestDeviceWorkerFixture(t *testing.T) {
 		fmt.Println("To authenticate, please visit:\nhttps://example.test/verify\n\nThen enter this code: TEST-1234")
 	}
 	time.Sleep(120 * time.Millisecond)
-	pipe := os.NewFile(3, "result")
+	pipe := deviceResultPipe()
 	defer pipe.Close()
 	fmt.Fprintf(pipe, `{"id":"fixture.json","provider":%q,"metadata":{"access_token":"fixture","type":%q}}`, provider, provider)
 }
