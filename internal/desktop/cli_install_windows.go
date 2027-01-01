@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"unsafe"
 
@@ -55,16 +57,47 @@ func acquireCLIInstallLock(lockPath string) (func(), error) {
 	}, nil
 }
 
-// recoverInstalledCLI restores dest from dest.old if a previous install failed
-// mid-rename and left dest absent.
+const cliBackupSlots = 64
+
+// Match only the exact names pickBackupPath can produce for this command.
+func cliBackupName(name, primary string) bool {
+	if name == primary {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(name, primary+"-")
+	if !ok {
+		return false
+	}
+	pid, slot, ok := strings.Cut(suffix, "-")
+	p, err := strconv.ParseUint(pid, 10, 32)
+	i, slotErr := strconv.Atoi(slot)
+	return ok && err == nil && p > 0 && slotErr == nil && i >= 0 && i < cliBackupSlots && suffix == fmt.Sprintf("%d-%d", p, i)
+}
+
+func cliBackups(dest string) []os.FileInfo {
+	entries, err := os.ReadDir(filepath.Dir(dest))
+	if err != nil {
+		return nil
+	}
+	primary := filepath.Base(dest) + ".old"
+	var backups []os.FileInfo
+	for _, entry := range entries {
+		if cliBackupName(entry.Name(), primary) {
+			if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
+				backups = append(backups, info)
+			}
+		}
+	}
+	// A running older version may still occupy .old during a later upgrade.
+	sort.SliceStable(backups, func(i, j int) bool {
+		return backups[i].ModTime().After(backups[j].ModTime())
+	})
+	return backups
+}
+
 func recoverInstalledCLI(home string) {
 	dest := cliCommandPath(home)
-	backup := dest + ".old"
-	if _, err := os.Lstat(dest); err == nil || !os.IsNotExist(err) {
-		return
-	}
-	info, err := os.Lstat(backup)
-	if err != nil || !info.Mode().IsRegular() {
+	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
 		return
 	}
 	unlock, err := acquireCLIInstallLock(cliInstallLockPath(dest))
@@ -72,20 +105,27 @@ func recoverInstalledCLI(home string) {
 		return
 	}
 	defer unlock()
-	if _, err := os.Lstat(dest); os.IsNotExist(err) {
-		_ = cliInstallRename(backup, dest)
+	for _, backup := range cliBackups(dest) {
+		if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+			return
+		}
+		if cliInstallRename(filepath.Join(filepath.Dir(dest), backup.Name()), dest) == nil {
+			return
+		}
 	}
 }
 
 func cleanupStaleCLIInstall(dest string) {
-	if _, err := os.Lstat(dest); err != nil {
+	if info, err := os.Lstat(dest); err != nil || !info.Mode().IsRegular() {
 		return
 	}
-	_ = os.Remove(dest + ".old")
+	cleanupRemovedCLIInstall(dest)
 }
 
 func cleanupRemovedCLIInstall(dest string) {
-	_ = os.Remove(dest + ".old")
+	for _, backup := range cliBackups(dest) {
+		_ = os.Remove(filepath.Join(filepath.Dir(dest), backup.Name()))
+	}
 }
 
 func stageCLIBinary(bundled, stage string) error {
@@ -114,11 +154,12 @@ func stageCLIBinary(bundled, stage string) error {
 
 func pickBackupPath(dest string) (string, error) {
 	primary := dest + ".old"
-	if err := os.Remove(primary); err == nil || os.IsNotExist(err) {
+	info, err := os.Lstat(primary)
+	if os.IsNotExist(err) || (err == nil && info.Mode().IsRegular() && os.Remove(primary) == nil) {
 		return primary, nil
 	}
 	pid := os.Getpid()
-	for i := 0; i < 64; i++ {
+	for i := 0; i < cliBackupSlots; i++ {
 		candidate := fmt.Sprintf("%s.old-%d-%d", dest, pid, i)
 		if _, err := os.Lstat(candidate); os.IsNotExist(err) {
 			return candidate, nil

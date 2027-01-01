@@ -27,6 +27,27 @@ func TestLogPathHonorsAppName(t *testing.T) {
 	}
 }
 
+func TestLogPathPreservesSpaces(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, root := range []string{" spaced dir ", filepath.Join("profile", " ")} {
+		if got := LogPath(ResolveDir(root)); got != filepath.Join(root, AppName()+".log") {
+			t.Fatalf("LogPath(%q) = %q", root, got)
+		}
+	}
+	// A non-breaking space is legal at the end of a Windows directory name.
+	paths := ResolveDir(" profile\u00a0")
+	if err := AppendLog(paths, "test line"); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := ReadLogTail(filepath.Join(paths.Root, AppName()+".log"), 1)
+	if err != nil || len(lines) != 1 || !strings.HasSuffix(lines[0], "test line") {
+		t.Fatalf("log roundtrip = %q, %v", lines, err)
+	}
+	if _, err := os.Stat("profile"); !os.IsNotExist(err) {
+		t.Fatalf("unexpected trimmed directory: %v", err)
+	}
+}
+
 func TestReadLogTailMissingAndSanitization(t *testing.T) {
 	root := t.TempDir()
 	paths := ResolveDir(root)

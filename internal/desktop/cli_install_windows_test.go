@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func buildTestCLIExecutable(t *testing.T, version string) string {
@@ -63,6 +64,80 @@ func stubWindowsUserPath(t *testing.T) {
 		winEnsureUserPath = origEnsure
 		winRemoveUserPath = origRemove
 	})
+}
+
+func TestWindowsCLIBackupRecoveryAndCleanup(t *testing.T) {
+	home := t.TempDir()
+	dest := cliCommandPath(home)
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	primary := dest + ".old"
+	write(primary, "v1")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(primary, old, old); err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.Open(primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	backup, err := pickBackupPath(dest)
+	if err != nil || backup != fmt.Sprintf("%s.old-%d-0", dest, os.Getpid()) {
+		t.Fatalf("fallback path = %q, %v", backup, err)
+	}
+	write(backup, "v2")
+	foreign := []string{primary + "-notes", primary + "-1-0.txt", primary + "-0-0", primary + "-01-1", primary + "-2-64", dest + ".other.old-1-0"}
+	for _, path := range foreign {
+		write(path, "keep")
+	}
+	dir := primary + "-123-63"
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cleanupStaleCLIInstall(dest)
+	recoverInstalledCLI(home)
+	if data, err := os.ReadFile(dest); err != nil || string(data) != "v2" {
+		t.Fatalf("recovered %q, %v", data, err)
+	}
+	held.Close()
+	write(backup, "v3")
+	recoverInstalledCLI(home)
+	running, err := os.Open(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupStaleCLIInstall(dest)
+	running.Close()
+	if _, err := os.Stat(backup); err != nil {
+		t.Fatalf("expected locked backup to survive: %v", err)
+	}
+	cleanupStaleCLIInstall(dest)
+	if data, err := os.ReadFile(dest); err != nil || string(data) != "v2" {
+		t.Fatalf("replaced existing command %q, %v", data, err)
+	}
+	for _, path := range []string{primary, backup} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("stale backup %s: %v", path, err)
+		}
+	}
+	write(backup, "v4")
+	cleanupRemovedCLIInstall(dest)
+	if _, err := os.Stat(backup); !os.IsNotExist(err) {
+		t.Fatalf("uninstall left backup: %v", err)
+	}
+	for _, path := range append(foreign, dir) {
+		if _, err := os.Lstat(path); err != nil {
+			t.Errorf("unrelated entry removed: %v", err)
+		}
+	}
 }
 
 func TestWindowsCLIInstallReplaceWhileRunningAndCleanup(t *testing.T) {

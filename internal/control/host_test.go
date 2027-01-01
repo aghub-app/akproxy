@@ -45,7 +45,32 @@ func checkIPC(t *testing.T, h *Host) {
 	if err != nil || json.Unmarshal(raw, &fields) != nil || len(fields) != 6 || !h.mine() {
 		t.Fatal("wrong discovery record", err)
 	}
-	c, err := Local(filepath.Dir(h.file))
+	checkLocalPing(t, filepath.Dir(h.file))
+}
+
+func TestLocalAlias(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if _, err := Local("missing"); err == nil {
+		t.Fatal("connected without a host")
+	}
+	if _, err := os.Stat("missing"); !os.IsNotExist(err) {
+		t.Fatalf("discovery created root: %v", err)
+	}
+	startIPC(t, "profile")
+	checkLocalPing(t, "profile")
+	t.Run("symlink", func(t *testing.T) {
+		if err := os.Symlink("profile", "alias"); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		checkLocalPing(t, "alias")
+		startIPC(t, filepath.Join("alias", "nested"))
+		checkLocalPing(t, filepath.Join("profile", "nested"))
+	})
+}
+
+func checkLocalPing(t *testing.T, root string) {
+	t.Helper()
+	c, err := Local(root)
 	if err != nil {
 		t.Fatal(err)
 	}

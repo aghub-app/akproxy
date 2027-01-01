@@ -31,19 +31,17 @@ var appendLogMu sync.Mutex
 
 // LogPath returns the canonical runtime log file path (<root>/<AppName>.log).
 func LogPath(paths Paths) string {
-	root := strings.TrimSpace(paths.Root)
-	if root == "" {
+	if strings.TrimSpace(paths.Root) == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Clean(root), AppName()+".log")
+	return filepath.Join(paths.Root, AppName()+".log")
 }
 
 // ReadLogTail reads up to the last lines entries from path without mutating disk,
 // returning an empty slice (nil error) when the log file does not exist yet.
 // Every returned line is sanitized with termsafe.Line to strip control/escape sequences.
 func ReadLogTail(path string, lines int) ([]string, error) {
-	path = strings.TrimSpace(path)
-	if path == "" || lines <= 0 {
+	if strings.TrimSpace(path) == "" || lines <= 0 {
 		return []string{}, nil
 	}
 	if lines > MaxLogTailLines {

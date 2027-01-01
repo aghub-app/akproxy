@@ -27,6 +27,14 @@ func unavailable() error {
 }
 
 func Local(root string) (*Client, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, unavailable()
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, unavailable()
+	}
 	d, err := readDiscovery(filepath.Join(root, "runtime.json"))
 	if err != nil || d.AppName != desktop.AppName() || !validEndpoint(root, d.Endpoint) || (d.Mode != "desktop" && d.Mode != "server") {
 		return nil, unavailable()

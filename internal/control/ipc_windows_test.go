@@ -24,6 +24,7 @@ func TestNamedPipeAndDiscoveryDACL(t *testing.T) {
 		t.Fatal("unexpected pipe or security descriptor")
 	}
 	checkIPC(t, h)
+	checkLocalPing(t, strings.ToLower(root))
 	info, err := windows.GetNamedSecurityInfo(h.file, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)

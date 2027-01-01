@@ -47,6 +47,10 @@ func Acquire(root, mode string) (*Host, error) {
 	if err = os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
 	lock := flock.New(filepath.Join(root, ".akproxy.lock"), flock.SetPermissions(0600))
 	ok, err := lock.TryLock()
 	if err != nil {

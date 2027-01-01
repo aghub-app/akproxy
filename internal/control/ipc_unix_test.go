@@ -20,6 +20,10 @@ func TestSocketLocationAndPermissions(t *testing.T) {
 	for _, root := range []string{filepath.Join(tmp, "short"), filepath.Join(tmp, strings.Repeat("根", 40))} {
 		t.Run(filepath.Base(root), func(t *testing.T) {
 			h := startIPC(t, root)
+			root, err := filepath.EvalSymlinks(root)
+			if err != nil {
+				t.Fatal(err)
+			}
 			expected := filepath.Join(root, "control.sock")
 			if len(expected) > 100 {
 				expected = filepath.Join(tmp, "akproxy-"+rootHash(root)+".sock")
