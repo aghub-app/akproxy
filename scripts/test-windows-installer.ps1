@@ -8,6 +8,11 @@ $exe = "$dir\akproxy.exe"
 $cli = "$dir\akproxy-cli.exe"
 $userCLI = "$env:USERPROFILE\.local\bin\akproxy.exe"
 $marker = "$env:USERPROFILE\.local\bin\.akproxy-cli"
+function Read-UserPath {
+    # Compare entries, ignoring empty fields such as a trailing semicolon.
+    return (((Get-ItemProperty HKCU:\Environment).Path -split ';') | Where-Object { $_ }) -join ';'
+}
+$pathBefore = Read-UserPath
 $setup = 'build\bin\akproxy-windows-amd64-setup.exe'
 $profileRoot = Join-Path $env:RUNNER_TEMP 'akproxy test profile'
 $env:AKPROXY_CONFIG_DIR = $profileRoot
@@ -65,6 +70,25 @@ if ((Get-Content $exe) -ne 'unrelated') { throw 'Setup overwrote an unrelated pr
 Remove-Item $exe
 Run-Installer 'build\rc\akproxy-windows-amd64-setup.exe' '/S'
 Test-Installation '1.0.5-rc.1'
+# An old uninstall registration must not authorize overwriting foreign files.
+foreach ($item in @($link, "$dir\uninstall.exe")) {
+    Move-Item $item "$item.saved"
+    if ($item -eq $link) {
+        $foreign = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+        $foreign.TargetPath = "$env:WINDIR\System32\notepad.exe"
+        $foreign.Save()
+    } else {
+        Copy-Item "$env:WINDIR\System32\notepad.exe" $item
+    }
+    $digest = (Get-FileHash $item).Hash
+    Run-Installer $setup '/S' $true
+    if ((Get-FileHash $item).Hash -ne $digest -or (& $cli --version) -ne '1.0.5-rc.1') {
+        throw "Setup modified a conflicting installation at $item"
+    }
+    Remove-Item $item
+    Move-Item "$item.saved" $item
+}
+Write-Host 'Preserved replaced Start menu shortcut and foreign uninstaller'
 $sentinels = @("$dir\keep.txt", "$profileRoot\auths\keep.txt", "$profileRoot\plugins\keep.txt")
 foreach ($path in $sentinels) {
     New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
@@ -86,4 +110,5 @@ foreach ($path in $sentinels) {
     if ((Get-Content $path) -ne 'preserve') { throw 'User file was modified' }
 }
 if ((Get-FileHash $config).Hash -ne $before) { throw 'Config changed' }
+if ((Read-UserPath) -ne $pathBefore) { throw 'User PATH was not restored' }
 Write-Host 'RC to stable upgrade, running-app refusal, cleanup and user data preservation passed'

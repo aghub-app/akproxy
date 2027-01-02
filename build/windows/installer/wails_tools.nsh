@@ -2,6 +2,7 @@
 !include "x64.nsh"
 !include "WinVer.nsh"
 !include "LogicLib.nsh"
+!include "Win\COM.nsh"
 
 !if "${WAILS_INSTALL_SCOPE}" != "user"
     !error "Only per-user installation is supported"
@@ -30,7 +31,7 @@ RequestExecutionLevel user
     SetRegView 64
 !macroend
 
-# Check both files before touching either. OPEN_EXISTING with GENERIC_WRITE
+# Check all files before changing any. OPEN_EXISTING with GENERIC_WRITE
 # fails on a running image without truncating or renaming it.
 !macro CheckFile NAME
     ${If} ${FileExists} "$INSTDIR\${NAME}"
@@ -47,7 +48,9 @@ RequestExecutionLevel user
         ${EndIf}
         StrCpy $7 ""
         ${If} $4 != 0
-            System::Call '*$5(&w${NSIS_MAX_STRLEN} .r7)'
+        ${AndIf} $6 == 8
+            # VerQueryValueW counts the terminating null in "akproxy".
+            System::Call '*$5(&w8 .r7)'
         ${EndIf}
         System::Free $3
         ${If} $7 != "akproxy"
@@ -61,11 +64,35 @@ RequestExecutionLevel user
     ${EndIf}
 !macroend
 
+# A user may have replaced the original Start menu entry since installation.
+!macro CheckShortcut
+    ${If} ${FileExists} "${SHORTCUT}"
+        StrCpy $3 ""
+        !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+        ${If} $0 P<> 0
+            ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+            ${If} $1 P<> 0
+                ${IPersistFile::Load} $1 '("${SHORTCUT}",0).r2'
+                ${If} $2 = 0
+                    ${IShellLink::GetPath} $0 '(.r3,${NSIS_MAX_STRLEN},0,0)'
+                ${EndIf}
+                ${IUnknown::Release} $1 ""
+            ${EndIf}
+            ${IUnknown::Release} $0 ""
+        ${EndIf}
+        ${If} $3 != "$INSTDIR\akproxy.exe"
+            !insertmacro Fail "A different Start menu shortcut occupies akproxy.lnk. Move it and try again."
+        ${EndIf}
+    ${EndIf}
+!macroend
+
 !macro CheckInstallation
     ReadRegStr $0 HKCU "${UNINST_KEY}" "InstallLocation"
     ${If} $0 == "$INSTDIR"
         !insertmacro CheckFile "akproxy.exe"
         !insertmacro CheckFile "akproxy-cli.exe"
+        !insertmacro CheckFile "uninstall.exe"
+        !insertmacro CheckShortcut
     ${ElseIf} $0 != ""
     ${OrIf} ${FileExists} "$INSTDIR\akproxy.exe"
     ${OrIf} ${FileExists} "$INSTDIR\akproxy-cli.exe"
