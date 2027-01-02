@@ -333,6 +333,7 @@ export const english = {
   "检查完成": "Check complete",
   "检查失败": "Check failed",
   "发现新版本": "New version available",
+  "下载新版 .deb 安装更新": "Download the latest .deb to update",
   "检查更新": "Check for updates",
   "自动更新": "Automatic updates",
   "自定义": "Custom",

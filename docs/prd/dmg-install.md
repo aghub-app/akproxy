@@ -16,7 +16,7 @@
 
 ## 非目标
 
-不改变应用内的更新安装。不在 DMG 里放许可证、背景音乐或其他文件。不把 Windows 或 Linux 的压缩包改成安装器。
+不改变应用内的更新安装。不在 DMG 里放许可证、背景音乐或其他文件。Windows 和 Linux 安装见[桌面安装](desktop-installers.md)。
 
 ## 验收
 

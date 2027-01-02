@@ -194,6 +194,7 @@ export enum ErrorCode {
     ErrCodeAppNotReady = "APP_NOT_READY",
     ErrCodeInvalidLanguage = "INVALID_LANGUAGE",
     ErrCodeInvalidCheckInterval = "INVALID_CHECK_INTERVAL",
+    ErrCodeUpdateSystemPackage = "UPDATE_SYSTEM_PACKAGE",
     ErrCodeUpdateDevBuild = "UPDATE_DEV_BUILD",
     ErrCodeUpdateBusy = "UPDATE_BUSY",
     ErrCodeUpdateMissingChecksum = "UPDATE_MISSING_CHECKSUM",

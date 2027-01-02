@@ -9,6 +9,9 @@ import (
 	"syscall"
 )
 
+func canInstallCLI(home, bundled string) bool          { return true }
+func ownsInstalledCLI(path, dest string) (bool, error) { return true, nil }
+
 func acquireCLIPathLock(home string) (func(), error) {
 	lockPath := cliPathLockPath(home)
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)

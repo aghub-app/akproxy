@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"log"
 	"os"
+	"runtime"
 
 	"akproxy/internal/desktop"
 	"akproxy/internal/plugins"
@@ -33,6 +34,12 @@ func main() {
 	if len(os.Args) == 3 && os.Args[1] == "--device-login" {
 		if os.Args[2] != "xai" || desktop.RunDeviceWorker(os.Args[2]) != nil {
 			os.Exit(1)
+		}
+		return
+	}
+	if runtime.GOOS == "windows" && len(os.Args) == 2 && os.Args[1] == "--uninstall-bundled-cli" {
+		if err := desktop.ApplyCLIInstall(false, version); err != nil {
+			log.Fatal(err)
 		}
 		return
 	}

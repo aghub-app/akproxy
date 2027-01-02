@@ -750,13 +750,13 @@ const fallback = new URL(localePath(defaultLocale), Astro.site).href;
 <body>
   <slot />
   <script is:inline>
-    const latest = "https://github.com/aghub-app/akproxy/releases/latest/download/";
+    const latest = "https://github.com/aghub-app/akproxy/releases/latest";
     const target = (() => {
       const ua = navigator.userAgent;
       if (/iPhone|iPad|iPod|Android/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return null;
-      if (/Mac/.test(ua)) return { os: "macOS", file: "akproxy.dmg" };
-      if (/Windows/.test(ua)) return { os: "Windows", file: "akproxy-windows-amd64-full.zip" };
-      if (/Linux/.test(ua)) return { os: "Linux", file: "akproxy-linux-amd64-full.tar.gz" };
+      if (/Mac/.test(ua)) return { os: "macOS", file: "/download/akproxy.dmg" };
+      if (/Windows/.test(ua)) return { os: "Windows", file: "" };
+      if (/Linux/.test(ua)) return { os: "Linux", file: "" };
       return null;
     })();
 

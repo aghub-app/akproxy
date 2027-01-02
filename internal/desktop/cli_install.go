@@ -62,13 +62,10 @@ func ApplyCLIInstall(enabled bool, version string) error {
 }
 
 func applyCLIInstallAtHome(home string, enabled bool, version string, findBundled func() (string, error)) error {
-	if enabled {
-		// Recover a missing dest from any verified tracked backup before looking
-		// up BundledCLI so a missing bundled binary still restores the prior CLI.
-		recoverInstalledCLI(home)
-	}
 	bundled := ""
 	if enabled {
+		// Recovery also works when the bundled command is missing.
+		recoverInstalledCLI(home)
 		var err error
 		bundled, err = findBundled()
 		if err != nil {
@@ -142,7 +139,7 @@ func installedCLIVersion(path string) string {
 func syncCLIInstall(home, bundled string, enabled bool, version string) error {
 	unlockPath, err := acquireCLIPathLock(home)
 	if err != nil {
-		if enabled && version != "dev" && installedCLIVersion(cliCommandPath(home)) == version {
+		if enabled && version != "dev" && canInstallCLI(home, bundled) && installedCLIVersion(cliCommandPath(home)) == version {
 			return ensureUserPath(home)
 		}
 		reason := "install"
@@ -156,8 +153,11 @@ func syncCLIInstall(home, bundled string, enabled bool, version string) error {
 	defer unlockPath()
 
 	if enabled {
+		if version != "dev" && !canInstallCLI(home, bundled) {
+			return NewAppError(ErrCodeCLIInstallFailed, "已有未受管的 akproxy 命令，请先将其移走", "", map[string]string{"reason": "conflict"})
+		}
 		dest := cliCommandPath(home)
-		cleanupStaleCLIInstall(dest)
+		cleanupStaleCLIInstall(home)
 		if version != "dev" && installedCLIVersion(dest) == version {
 			return ensureUserPath(home)
 		}
@@ -172,13 +172,7 @@ func syncCLIInstall(home, bundled string, enabled bool, version string) error {
 		}
 		return nil
 	}
-	if err := removeInstalledCLI(home); err != nil {
-		return err
-	}
-	if hasOtherInstalledCLI(home) {
-		return nil
-	}
-	return removeUserPath(home)
+	return removeInstalledCLI(home)
 }
 
 func hasOtherInstalledCLI(home string) bool {
@@ -207,12 +201,18 @@ func removeInstalledCLI(home string) error {
 	body, err := os.ReadFile(marker)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if runtime.GOOS != "windows" && !hasOtherInstalledCLI(home) {
+				return removeUserPath(home)
+			}
 			return nil
 		}
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"}, err)
 	}
 	dest := strings.TrimSpace(string(body))
 	if dest != cliCommandPath(home) {
+		if runtime.GOOS == "windows" {
+			return nil // A marker for another command grants no ownership.
+		}
 		return NewAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"})
 	}
 	// Windows recovery runs before the PATH lock and can restore a backup
@@ -222,6 +222,13 @@ func removeInstalledCLI(home string) error {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "lock"}, err)
 	}
 	defer unlock()
+	owned, err := ownsInstalledCLI(dest, dest)
+	if err != nil {
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法核验 akproxy 命令", "", map[string]string{"reason": "remove"}, err)
+	}
+	if !owned {
+		return nil
+	}
 	if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"}, err)
 	}
@@ -229,7 +236,10 @@ func removeInstalledCLI(home string) error {
 	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法移除 akproxy 命令", "", map[string]string{"reason": "remove"}, err)
 	}
-	return nil
+	if hasOtherInstalledCLI(home) {
+		return nil
+	}
+	return removeUserPath(home)
 }
 
 func pathBlock() string {

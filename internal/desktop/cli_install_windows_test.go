@@ -66,6 +66,22 @@ func stubWindowsUserPath(t *testing.T) {
 	})
 }
 
+// Exercise the same provenance and rename path as a real interrupted install.
+func stageTestBackup(t *testing.T, home, backup, content string) {
+	t.Helper()
+	dest := cliCommandPath(home)
+	if err := os.WriteFile(cliMarkerPath(home), []byte(dest+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(source, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := stageCLIBinary(source, backup, dest); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWindowsCLIUninstallWaitsForRecovery(t *testing.T) {
 	stubWindowsUserPath(t)
 	home := t.TempDir()
@@ -73,12 +89,7 @@ func TestWindowsCLIUninstallWaitsForRecovery(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cliMarkerPath(home), []byte(dest+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(dest+".old", []byte("backup"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	stageTestBackup(t, home, dest+".old", "backup")
 
 	// Pause recovery under its command lock just before restoring the backup.
 	origRename := cliInstallRename
@@ -125,7 +136,7 @@ func TestWindowsCLIBackupRecoveryAndCleanup(t *testing.T) {
 		}
 	}
 	primary := dest + ".old"
-	write(primary, "v1")
+	stageTestBackup(t, home, primary, "v1")
 	old := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(primary, old, old); err != nil {
 		t.Fatal(err)
@@ -139,8 +150,8 @@ func TestWindowsCLIBackupRecoveryAndCleanup(t *testing.T) {
 	if err != nil || backup != fmt.Sprintf("%s.old-%d-0", dest, os.Getpid()) {
 		t.Fatalf("fallback path = %q, %v", backup, err)
 	}
-	write(backup, "v2")
-	foreign := []string{primary + "-notes", primary + "-1-0.txt", primary + "-0-0", primary + "-01-1", primary + "-2-64", dest + ".other.old-1-0"}
+	stageTestBackup(t, home, backup, "v2")
+	foreign := []string{primary + "-123-62", primary + "-notes", primary + "-1-0.txt", primary + "-0-0", primary + "-01-1", primary + "-2-64", dest + ".other.old-1-0"}
 	for _, path := range foreign {
 		write(path, "keep")
 	}
@@ -148,24 +159,24 @@ func TestWindowsCLIBackupRecoveryAndCleanup(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cleanupStaleCLIInstall(dest)
+	cleanupStaleCLIInstall(home)
 	recoverInstalledCLI(home)
 	if data, err := os.ReadFile(dest); err != nil || string(data) != "v2" {
 		t.Fatalf("recovered %q, %v", data, err)
 	}
 	held.Close()
-	write(backup, "v3")
+	stageTestBackup(t, home, backup, "v3")
 	recoverInstalledCLI(home)
 	running, err := os.Open(backup)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cleanupStaleCLIInstall(dest)
+	cleanupStaleCLIInstall(home)
 	running.Close()
 	if _, err := os.Stat(backup); err != nil {
 		t.Fatalf("expected locked backup to survive: %v", err)
 	}
-	cleanupStaleCLIInstall(dest)
+	cleanupStaleCLIInstall(home)
 	if data, err := os.ReadFile(dest); err != nil || string(data) != "v2" {
 		t.Fatalf("replaced existing command %q, %v", data, err)
 	}
@@ -174,7 +185,7 @@ func TestWindowsCLIBackupRecoveryAndCleanup(t *testing.T) {
 			t.Fatalf("stale backup %s: %v", path, err)
 		}
 	}
-	write(backup, "v4")
+	stageTestBackup(t, home, backup, "v4")
 	cleanupRemovedCLIInstall(dest)
 	if _, err := os.Stat(backup); !os.IsNotExist(err) {
 		t.Fatalf("uninstall left backup: %v", err)
@@ -328,5 +339,90 @@ func TestWindowsCLIInstallAppNameDevIsolation(t *testing.T) {
 	appDirName = "akproxy"
 	if got := installedCLIVersion(cliCommandPath(home)); got != "1.0.0" {
 		t.Fatalf("prod CLI version after dev uninstall = %q, want 1.0.0", got)
+	}
+	appDirName = "akproxy-dev"
+	if err := syncCLIInstall(home, devExe, true, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	appDirName = "akproxy"
+	winRemoveUserPath = func(string) error { return errors.New("removed shared PATH") }
+	if err := applyCLIInstallAtHome(home, false, "2.0.0", func() (string, error) {
+		t.Fatal("uninstall must not require a bundled CLI")
+		return "", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cliCommandPath(home)); !os.IsNotExist(err) {
+		t.Fatalf("prod CLI still present: %v", err)
+	}
+	appDirName = "akproxy-dev"
+	if !hasCLIMarker(home) || installedCLIVersion(cliCommandPath(home)) != "dev" {
+		t.Fatal("prod uninstall touched dev CLI")
+	}
+}
+
+func TestWindowsCLIBackupRequiresOwnership(t *testing.T) {
+	home := t.TempDir()
+	dest := cliCommandPath(home)
+	if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+		t.Fatal(err)
+	}
+	primary := dest + ".old"
+	stageTestBackup(t, home, primary, "ours")
+	proof, err := os.ReadFile(primary + cliOwnerStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A copy can have the same bytes and stream, but a different file ID.
+	copyPath := primary + "-123-1"
+	for path, data := range map[string][]byte{copyPath: []byte("ours"), primary: []byte("user")} {
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+cliOwnerStream, proof, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recoverInstalledCLI(home)
+	cleanupRemovedCLIInstall(dest)
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatal("recovered an unrelated file")
+	}
+	for path, want := range map[string]string{primary: "user", copyPath: "ours"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("modified %s: %q, %v", path, got, err)
+		}
+	}
+}
+
+func TestSetupProtectsOtherCommands(t *testing.T) {
+	stubWindowsUserPath(t)
+	home := t.TempDir()
+	t.Setenv("LOCALAPPDATA", home)
+	bundled := filepath.Join(home, "Programs", "akproxy", "akproxy-cli.exe")
+	dest := cliCommandPath(home)
+	for path, body := range map[string]string{dest: "unrelated", bundled: "ours"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, marked := range []bool{false, true} {
+		if marked {
+			if err := os.WriteFile(cliMarkerPath(home), []byte(dest+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := syncCLIInstall(home, bundled, true, "1.0.5"); err == nil {
+			t.Fatal("accepted a foreign executable")
+		}
+		if err := syncCLIInstall(home, bundled, false, "1.0.5"); err != nil {
+			t.Fatal(err)
+		}
+		if body, err := os.ReadFile(dest); err != nil || string(body) != "unrelated" {
+			t.Fatalf("changed foreign command with marker=%t: %q (%v)", marked, body, err)
+		}
 	}
 }

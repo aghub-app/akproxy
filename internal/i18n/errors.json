@@ -214,6 +214,9 @@
       {"when": {"maxHours": "*"}, "text": "间隔要填 1 到 {maxHours} 之间的小时数"},
       {"when": {}, "text": "检查间隔无效"}
     ],
+    "UPDATE_SYSTEM_PACKAGE": [
+      {"when": {}, "text": "请安装新版 .deb 软件包进行更新"}
+    ],
     "UPDATE_DEV_BUILD": [
       {"when": {}, "text": "开发版本不执行更新，请使用正式安装包"}
     ],
@@ -231,6 +234,7 @@
       {"when": {}, "text": "保存本地配置失败，请检查磁盘权限"}
     ],
     "CLI_INSTALL_FAILED": [
+      {"when": {"reason": "conflict"}, "text": "已有未受管的 akproxy 命令，请先将其移走"},
       {"when": {"reason": "home"}, "text": "找不到用户目录"},
       {"when": {"reason": "missing_cli"}, "text": "找不到随附的命令行程序"},
       {"when": {"reason": "mkdir"}, "text": "无法创建命令目录"},
@@ -348,12 +352,14 @@
     "界面语言无效": "Invalid interface language",
     "间隔要填 1 到 {maxHours} 之间的小时数": "Interval must be between 1 and {maxHours} hours",
     "检查间隔无效": "Invalid check interval",
+    "请安装新版 .deb 软件包进行更新": "Install the new .deb package to update.",
     "开发版本不执行更新，请使用正式安装包": "Development builds do not update. Use a release build.",
     "更新正在进行中": "An update is already in progress",
     "更新缺少有效的 SHA-256 校验信息": "The update has no valid SHA-256 checksum",
     "读取 API 上游列表失败": "Could not read API sources",
     "读取本地配置失败，请重试": "Could not read local configuration. Try again.",
     "保存本地配置失败，请检查磁盘权限": "Could not save local configuration. Check file permissions.",
+    "已有未受管的 akproxy 命令，请先将其移走": "Move the existing unmanaged akproxy command before installing the CLI.",
     "找不到用户目录": "Could not find the user directory",
     "找不到随附的命令行程序": "The bundled command-line program is missing",
     "无法创建命令目录": "Could not create the command directory",

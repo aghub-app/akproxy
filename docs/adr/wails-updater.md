@@ -15,7 +15,7 @@ Wails v3 迁移已独立提交，见 `wails-v3.md`。现有 CI 仅将 DMG 上传
 - Windows 桌面端检查已安装 CLI 版本和调用 GitHub CLI 查询授权时以 `CREATE_NO_WINDOW` 启动子进程，保留标准输出管道和原超时。该行为仅限后台探测，不用于交互式 Agent。
 - 两个通道的版本查询、校验文件和更新包下载均经过桌面应用的出站客户端。RC 仅在客户端副本上包装原有传输以筛选列表响应，保留每次请求的代理选择、超时和重定向策略。
 - 更新资产按平台/架构精确匹配。要求 SHA256SUMS 中有匹配项，不接受缺失校验元数据的资产。SHA-256 证明下载完整性，信任边界仍是 HTTPS 和仓库发布权限；它不等同于独立发布签名。
-- macOS 更新 ZIP 包含 arm64/amd64 通用的完整签名、公证并 stapled 的 `.app`；DMG 用于首次安装。Windows ZIP、Linux tar.gz 更新包只含一个 amd64 桌面可执行文件，满足 Wails 单个顶层条目的限制。另发文件名带 `-full` 的完整安装包，将同版本 CLI 与桌面程序放在一起。旧版更新器仍按原文件名取包，应用内升级只更新桌面程序及其内嵌的插件引擎，见 [单库嵌入](magpie-runtime.md)。
+- macOS 更新 ZIP 包含 arm64/amd64 通用的完整签名、公证并 stapled 的 `.app`；DMG 用于首次安装。Windows ZIP、Linux tar.gz 更新包只含一个 amd64 桌面可执行文件，满足 Wails 单个顶层条目的限制。首装另发 Windows Setup、Linux deb 和 Linux 完整包。deb 不初始化应用内更新器，见[桌面安装决策](desktop-installers.md)。旧版更新器仍按原文件名取包，应用内升级只更新桌面程序及其内嵌的插件引擎，见 [单库嵌入](magpie-runtime.md)。
 - akproxy 使用新建的专用 Developer ID Application 证书、私钥和导出密码，以及仓库独立的公证凭据和 Secrets。不同应用不复用这些材料；Developer ID 本身仍为 Apple 团队级身份，并非单一 App 的权限边界。
 - 用户确认重启时，在配置目录单独原子写入 `.update-restart.json`，记录本次可执行文件路径、目标版本和五分钟有效期。macOS helper 经 `open -n` 重启，不能依赖继承环境变量。仅同一路径的目标版本消费标记后跳过一次代理自启。写入失败保留就绪包并允许重试，helper 启动失败清除标记，回滚及过期不阻止正常启动。
 - 由主窗口右下角浮窗呈现操作与进度，后台自动下载只在就绪或下载失败后提示。调度与通道切换的约束见 `update-prefs.md`。

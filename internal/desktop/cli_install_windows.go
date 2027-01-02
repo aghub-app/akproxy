@@ -3,6 +3,8 @@
 package desktop
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -19,10 +22,84 @@ import (
 
 // Test hooks for deterministic Windows install/rollback tests without touching HKCU.
 var (
-	cliInstallRename  = os.Rename
+	// MoveFile refuses an occupied target, including a backup created after our check.
+	cliInstallRename  = syscall.Rename
 	winEnsureUserPath = func(home string) error { return updateUserPath(filepath.Join(home, ".local", "bin"), true) }
 	winRemoveUserPath = func(home string) error { return updateUserPath(filepath.Join(home, ".local", "bin"), false) }
 )
+
+// A version probe executes the destination. Never probe an unowned command
+// when starting from Setup's fixed installation directory.
+func canInstallCLI(home, bundled string) bool {
+	if !pathEqual(bundled, filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "akproxy", "akproxy-cli.exe")) {
+		return true
+	}
+	dest := cliCommandPath(home)
+	info, err := os.Lstat(dest)
+	if os.IsNotExist(err) {
+		return true
+	}
+	if err != nil || !info.Mode().IsRegular() || !hasCLIMarker(home) {
+		return false
+	}
+	owned, err := ownsInstalledCLI(dest, dest)
+	return err == nil && owned
+}
+
+func hasCLIMarker(home string) bool {
+	marker, err := os.ReadFile(cliMarkerPath(home))
+	return err == nil && strings.TrimSpace(string(marker)) == cliCommandPath(home)
+}
+
+// A named stream travels with the staged file through rename and rollback.
+// Bind it to this desktop and file ID: a user copy can inherit streams, too.
+const cliOwnerStream = ":akproxy.cli-owner"
+
+func cliFingerprint(path, dest string) ([]byte, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var id windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &id); err != nil {
+		return nil, err
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%d:%d:%d:", strings.ToLower(exe), strings.ToLower(dest), id.VolumeSerialNumber, id.FileIndexHigh, id.FileIndexLow)
+	if _, err = io.Copy(h, f); err != nil {
+		return nil, err
+	}
+	return h.Sum(nil), nil
+}
+
+func ownsInstalledCLI(path, dest string) (bool, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) || (err == nil && !info.Mode().IsRegular()) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	stream, err := os.Open(path + cliOwnerStream)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer stream.Close()
+	want, err := io.ReadAll(io.LimitReader(stream, sha256.Size+1))
+	if err != nil || len(want) != sha256.Size {
+		return false, err
+	}
+	got, err := cliFingerprint(path, dest)
+	return err == nil && bytes.Equal(got, want), err
+}
 
 func cliInstallBaseName(dest string) string {
 	base := filepath.Base(dest)
@@ -86,10 +163,15 @@ func cliBackups(dest string) []os.FileInfo {
 	primary := filepath.Base(dest) + ".old"
 	var backups []os.FileInfo
 	for _, entry := range entries {
-		if cliBackupName(entry.Name(), primary) {
-			if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
-				backups = append(backups, info)
-			}
+		if !cliBackupName(entry.Name(), primary) {
+			continue
+		}
+		path := filepath.Join(filepath.Dir(dest), entry.Name())
+		if owned, _ := ownsInstalledCLI(path, dest); !owned {
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			backups = append(backups, info)
 		}
 	}
 	// A running older version may still occupy .old during a later upgrade.
@@ -109,6 +191,9 @@ func recoverInstalledCLI(home string) {
 		return
 	}
 	defer unlock()
+	if !hasCLIMarker(home) {
+		return
+	}
 	for _, backup := range cliBackups(dest) {
 		if _, err := os.Lstat(dest); !os.IsNotExist(err) {
 			return
@@ -119,8 +204,9 @@ func recoverInstalledCLI(home string) {
 	}
 }
 
-func cleanupStaleCLIInstall(dest string) {
-	if info, err := os.Lstat(dest); err != nil || !info.Mode().IsRegular() {
+func cleanupStaleCLIInstall(home string) {
+	dest := cliCommandPath(home)
+	if info, err := os.Lstat(dest); err != nil || !info.Mode().IsRegular() || !hasCLIMarker(home) {
 		return
 	}
 	cleanupRemovedCLIInstall(dest)
@@ -132,14 +218,14 @@ func cleanupRemovedCLIInstall(dest string) {
 	}
 }
 
-func stageCLIBinary(bundled, stage string) error {
+func stageCLIBinary(bundled, stage, dest string) error {
 	in, err := os.Open(bundled)
 	if err != nil {
 		return WrapAppError(ErrCodeCLIInstallFailed, "找不到随附的命令行程序", "", map[string]string{"reason": "missing_cli"}, err)
 	}
 	defer in.Close()
 
-	out, err := os.OpenFile(stage, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	out, err := os.OpenFile(stage, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
 	if err != nil {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法安装 akproxy 命令", "", map[string]string{"reason": "install"}, err)
 	}
@@ -153,13 +239,20 @@ func stageCLIBinary(bundled, stage string) error {
 		_ = os.Remove(stage)
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法安装 akproxy 命令", "", map[string]string{"reason": "install"}, err)
 	}
+	proof, err := cliFingerprint(stage, dest)
+	if err == nil {
+		err = os.WriteFile(stage+cliOwnerStream, proof, 0600)
+	}
+	if err != nil {
+		_ = os.Remove(stage)
+		return WrapAppError(ErrCodeCLIInstallFailed, "无法标记 akproxy 命令", "", map[string]string{"reason": "install"}, err)
+	}
 	return nil
 }
 
 func pickBackupPath(dest string) (string, error) {
 	primary := dest + ".old"
-	info, err := os.Lstat(primary)
-	if os.IsNotExist(err) || (err == nil && info.Mode().IsRegular() && os.Remove(primary) == nil) {
+	if _, err := os.Lstat(primary); os.IsNotExist(err) {
 		return primary, nil
 	}
 	pid := os.Getpid()
@@ -183,7 +276,7 @@ func installCLIBinary(bundled, dest string) error {
 	defer unlock()
 
 	stage := fmt.Sprintf("%s.new-%d", dest, os.Getpid())
-	if err := stageCLIBinary(bundled, stage); err != nil {
+	if err := stageCLIBinary(bundled, stage, dest); err != nil {
 		return err
 	}
 
@@ -239,6 +332,14 @@ func updateUserPath(dir string, add bool) error {
 	if err != nil && err != registry.ErrNotExist {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法写入终端 PATH", "", map[string]string{"reason": "path"}, err)
 	}
+	// .local/bin is shared with other tools. Only undo a PATH entry we added.
+	marker := filepath.Join(dir, ".akproxy-path-added")
+	if !add {
+		body, err := os.ReadFile(marker)
+		if err != nil || string(body) != dir {
+			return nil
+		}
+	}
 	var next string
 	var changed bool
 	if add {
@@ -253,7 +354,10 @@ func updateUserPath(dir string, add bool) error {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法写入终端 PATH", "", map[string]string{"reason": "path"}, err)
 	}
 	notifyPathChange()
-	return nil
+	if add {
+		return os.WriteFile(marker, []byte(dir), 0600)
+	}
+	return os.Remove(marker)
 }
 
 func notifyPathChange() {

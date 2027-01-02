@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"runtime"
 	"time"
 
 	"akproxy/internal/desktop"
@@ -26,7 +28,22 @@ func (u installedUpdater) Restart(ctx context.Context, target string) error {
 	return u.paths.RestartForUpdate(target, func() error { return u.Updater.Restart(ctx) })
 }
 
+// Linux reports the real executable path even when launched by a symlink.
+// A package-owned executable must never become a Wails replacement target.
+func systemPackage(platform, exe string) bool {
+	return platform == "linux" && exe == "/usr/lib/akproxy/akproxy"
+}
+
 func configureUpdates(app *application.App) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if systemPackage(runtime.GOOS, exe) {
+		// Keep preference persistence for language/theme and leave the updater uninitialised.
+		scheduler = &updateScheduler{systemPackage: true, stopped: true, prefs: desktop.ReadAppPrefs(prefsRoot())}
+		return nil
+	}
 	paths, err := desktop.Resolve()
 	if err != nil {
 		return err
@@ -80,25 +97,35 @@ func (a *App) SaveUpdatePrefs(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 	return saved, err
 }
 
-// DownloadPendingUpdate downloads the release selected in the update card.
-func (a *App) DownloadPendingUpdate() error {
+func selfUpdateAllowed() error {
+	if scheduler != nil && scheduler.systemPackage {
+		return desktop.NewAppError(desktop.ErrCodeUpdateSystemPackage, "请安装新版 .deb 软件包进行更新", "", nil)
+	}
 	if version == "dev" {
 		return desktop.NewAppError(desktop.ErrCodeUpdateDevBuild, "开发版本不执行更新，请使用正式安装包", "", nil)
+	}
+	return nil
+}
+
+// DownloadPendingUpdate downloads the release selected in the update card.
+func (a *App) DownloadPendingUpdate() error {
+	if err := selfUpdateAllowed(); err != nil {
+		return err
 	}
 	return scheduler.DownloadPendingUpdate()
 }
 
 func (a *App) CheckUpdates() error {
-	if version == "dev" {
-		return desktop.NewAppError(desktop.ErrCodeUpdateDevBuild, "开发版本不执行更新，请使用正式安装包", "", nil)
+	if err := selfUpdateAllowed(); err != nil {
+		return err
 	}
 	return scheduler.ManualCheck(a.ctx)
 }
 
 // ApplyUpdate restarts into a downloaded release. It does not restart the proxy.
 func (a *App) ApplyUpdate() error {
-	if version == "dev" {
-		return desktop.NewAppError(desktop.ErrCodeUpdateDevBuild, "开发版本不执行更新，请使用正式安装包", "", nil)
+	if err := selfUpdateAllowed(); err != nil {
+		return err
 	}
 	return scheduler.ApplyUpdate(a.ctx)
 }
