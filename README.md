@@ -32,6 +32,14 @@ akproxy 是一个跨平台桌面应用（macOS / Windows / Linux），基于 [CL
 2. 在「订阅」或「API 来源」里接入你的账号。
 3. 切回「接入」页：复制终端启动命令，或复制代理地址与密钥填进你的工具。
 
+### Windows 与 Linux 安装和升级
+
+在 [Releases](https://github.com/aghub-app/akproxy/releases) 选对应版本，按同一页的 `SHA256SUMS` 核对文件。新安装包首次发布前，旧版仍用带 `-full` 的完整包。无 `-full` 的 Windows ZIP 和 Linux tar.gz 仅供应用内更新。
+
+- **Windows 10+ x64** 双击 `akproxy-windows-amd64-setup.exe`，从开始菜单启动。当前未签 Authenticode，系统可能提示未知发布者。缺少 WebView2 时需要联网。退出托盘后可重新运行安装器更新桌面和 CLI，或从「已安装的应用」卸载。应用内更新仅更新桌面和插件引擎。
+- **Ubuntu 24.04 / Debian 13 amd64** 在下载目录运行 `sudo apt install ./akproxy-linux-amd64.deb`，从应用菜单打开。退出后用新版文件重复安装即可升级，用 `sudo apt remove akproxy` 卸载。命令在 `/usr/bin/akproxy`，从旧包迁移时用 `type -a akproxy` 检查是否有旧命令优先。托盘显示需要桌面环境支持 StatusNotifier。
+- **其他 Linux amd64** 可将 `akproxy-linux-amd64-full.tar.gz` 解压至可写目录，保留两个文件在一起，运行 `./akproxy`。需要兼容的 glibc、GTK 4、WebKitGTK 6.0、D-Bus 和可用的 WebKit 沙箱。升级 CLI 时一起替换两个文件。
+
 ## Docker 与服务端 (Experimental)
 
 > [!WARNING]

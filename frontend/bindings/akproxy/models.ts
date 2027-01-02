@@ -24,6 +24,7 @@ export interface UpdatePrefsStatus {
     "readyVersion": string;
     "releaseNotes": string;
     "state": UpdateState;
+    "systemPackage": boolean;
     "platform": string;
 }
 

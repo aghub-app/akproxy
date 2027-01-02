@@ -97,7 +97,7 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 ### 命令行
 
 - 命令行程序与桌面构建共享构建期应用实例名与默认端口（正式版 `akproxy` / `8317`，开发隔离构建 `akproxy-dev` / `18317`）；命令名、帮助与错误提示、补全脚本名称、用户配置根目录（含独立配置、账号和插件）、容器数据根目录（`/data/<实例名>`）以及用户 PATH 中的安装名（`~/.local/bin/<实例名>`，Windows 带 `.exe`）均由此派生。
-- 随附的命令行程序作为基础能力始终默认装进当前用户的 PATH，不请求管理员权限，设置页不提供开关。桌面应用每次启动比对已安装命令的 `--version` 输出与当前应用版本；一致则保留，对不上就替换，开发版本每次启动都覆盖安装。安装标记文件（`~/.local/bin/.<实例名>-cli`）维持纯文本目标路径格式以兼容卸载。Windows 替换经安装锁、同目录唯一暂存与 `.old` 原子轮换执行，支持运行中升级并在提升失败时自动回滚恢复原命令；安装失败时 toast 报错。详见 `docs/prd/cli.md`、`docs/adr/cli-path-install.md` 和 `docs/adr/cli-architecture.md`。
+- 除系统包外，随附的命令行程序默认装进当前用户的 PATH，不请求管理员权限，设置页不提供开关。桌面应用每次启动比对已安装命令的 `--version` 输出与当前应用版本；一致则保留，对不上就替换，开发版本每次启动都覆盖安装。安装标记文件（`~/.local/bin/.<实例名>-cli`）维持纯文本目标路径格式以兼容卸载。Windows 替换经安装锁、同目录唯一暂存与 `.old` 原子轮换执行，支持运行中升级并在提升失败时自动回滚恢复原命令；安装失败时 toast 报错。详见 `docs/prd/cli.md`、`docs/adr/cli-path-install.md` 和 `docs/adr/cli-architecture.md`。
 - 桌面与 Server 共用控制面和错误码。`GET /api/v1/plugins` 仅向本机属主 IPC 和通过鉴权的 Server 管理客户端返回已安装插件的包名、版本、启用与加载状态，代理停止时仍可查询。已安装插件的启停与配置仅可经属主 IPC 或桌面原生界面交给宿主保存，远程管理端口不开放插件变更。要求请求体的操作拒绝顶层 JSON `null`。
 - 只有帮助、版本与补全在无宿主时可用。根命令 `-v` / `--version` 输出裸 `<Version>\n`。其他命令连接本机宿主或 `--server` / `AKPROXY_SERVER`，不可达时报 `SERVICE_NOT_RUNNING`、退出 1，零写入。CLI 自身成功退出 0，用法错误或缺少确认退出 2，中断退出 130，其他错误退出 1。结果写 stdout，错误和提示写 stderr，错误码稳定，简体中文与英语文案和界面共用。JSON 直接输出操作结果，`usage --json` 保持顶层订阅额度数组。
 - 本机控制面仅限属主访问，不开放 TCP 端口。宿主以属主权限发布 `runtime.json`，只含 `appName, mode, pid, host, startedAt, endpoint`，退出只删除自己的记录。Server 的 `/api/v1/*` 强制校验管理口令，缺少配置即使网页免登录也返回 HTTP 403 和 JSON 错误 `REMOTE_API_DISABLED`。远程非回环 HTTP 需要显式允许。口令仅接受环境变量或标准输入，不转发到子进程。
@@ -107,9 +107,15 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 
 ## System-wide constraints
 
+### 桌面安装
+
+- Windows amd64 的首装入口是当前用户安装器 `akproxy-windows-amd64-setup.exe`。应用运行时先退出再覆盖或卸载。仅清理已确认归属的文件，保留配置、账号、插件和用户文件。安装版遇到未受管的同名用户命令时保留并提示。
+- Linux amd64 提供 `akproxy-linux-amd64.deb` 及其他发行版可用的 `akproxy-linux-amd64-full.tar.gz`。deb 由系统管理桌面程序和 `/usr/bin/akproxy`，不执行用户级命令安装或应用内更新。关于页显示系统升级方式和发布页入口，保留已存偏好。包版本的 `~rc.N` 对应应用的 `-rc.N`。
+- `akproxy-windows-amd64.zip` 与 `akproxy-linux-amd64.tar.gz` 只含一个桌面可执行文件。两通道的安装包与更新包均列入 SHA256SUMS。官网在新安装包尚未上线时提供有效的稳定版入口。见 [桌面安装](prd/desktop-installers.md)。
+
 ### 应用更新
 
-- 安装版只升级到更高的语义版本。更新通道 `stable`（默认，含缺失或未知值）仅接收正式版，`rc` 还接收以 `-rc.N` 结尾的候选版（N 为无前导零的正整数）。忽略草稿和其他预发布。同版本正式版高于 RC。预览通道选择所有发布页中符合条件的最高版本。切换后旧通道的更新入口立即失效，在途操作结束后检查新通道。开发版不更新自身。
+- 支持应用内更新的安装版只升级到更高的语义版本。更新通道 `stable`（默认，含缺失或未知值）仅接收正式版，`rc` 还接收以 `-rc.N` 结尾的候选版（N 为无前导零的正整数）。忽略草稿和其他预发布。同版本正式版高于 RC。预览通道选择所有发布页中符合条件的最高版本。切换后旧通道的更新入口立即失效，在途操作结束后检查新通道。开发版不更新自身。
 - 「自动更新」默认开启，启动及每 24 小时检查一次，后台静默下载、校验并准备安装。关闭开关同时停用启动和定时检查。手动检查和切换通道始终检查一次，允许自动下载时显示进度，否则先提示「下载 / 忽略」。旧配置只检查不下载时同样提示。
 - 应用偏好存在应用自己的 `app.json`，不写入 `config.yaml`。改动立即生效，重启后保持。保存偏好时保留旧版 `sidebarPins` 和 `cliEnabled` 的值。两者不影响导航和命令行自动安装。
 - 语言与外观偏好也存在该偏好文件，不进入 CLIProxyAPI 的 config.yaml；旧文件缺失字段时使用跟随系统。

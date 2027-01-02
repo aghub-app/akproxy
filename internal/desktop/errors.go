@@ -79,6 +79,7 @@ const (
 	ErrCodeAppNotReady           ErrorCode = "APP_NOT_READY"
 	ErrCodeInvalidLanguage       ErrorCode = "INVALID_LANGUAGE"
 	ErrCodeInvalidCheckInterval  ErrorCode = "INVALID_CHECK_INTERVAL"
+	ErrCodeUpdateSystemPackage   ErrorCode = "UPDATE_SYSTEM_PACKAGE"
 	ErrCodeUpdateDevBuild        ErrorCode = "UPDATE_DEV_BUILD"
 	ErrCodeUpdateBusy            ErrorCode = "UPDATE_BUSY"
 	ErrCodeUpdateMissingChecksum ErrorCode = "UPDATE_MISSING_CHECKSUM"

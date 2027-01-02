@@ -51,7 +51,9 @@ func (a *App) prepareRuntime() error {
 		return err
 	}
 	a.desktop = service
-	a.syncCLIInstall()
+	if !scheduler.systemPackage {
+		a.syncCLIInstall()
+	}
 	return nil
 }
 

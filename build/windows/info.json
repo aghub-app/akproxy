@@ -1,15 +1,16 @@
 {
-	"fixed": {
-		"file_version": "{{.Info.ProductVersion}}"
-	},
-	"info": {
-		"0000": {
-			"ProductVersion": "{{.Info.ProductVersion}}",
-			"CompanyName": "{{.Info.CompanyName}}",
-			"FileDescription": "{{.Info.ProductName}}",
-			"LegalCopyright": "{{.Info.Copyright}}",
-			"ProductName": "{{.Info.ProductName}}",
-			"Comments": "{{.Info.Comments}}"
-		}
-	}
+    "fixed": {
+        "file_version": "@NUMERIC@",
+        "product_version": "@NUMERIC@"
+    },
+    "info": {
+        "0409": {
+            "ProductVersion": "@VERSION@",
+            "FileVersion": "@VERSION@",
+            "CompanyName": "aghub-app",
+            "FileDescription": "akproxy",
+            "LegalCopyright": "Copyright aghub-app",
+            "ProductName": "akproxy"
+        }
+    }
 }

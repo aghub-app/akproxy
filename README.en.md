@@ -32,6 +32,14 @@ akproxy is a desktop app for macOS, Windows, and Linux built on [CLIProxyAPI](ht
 2. Add an account under **Subscriptions** or **API Sources**.
 3. Open **Connect** and copy a terminal launch command, or copy the local base URL and client key into your tool.
 
+### Installing and updating on Windows and Linux
+
+Verify your download against `SHA256SUMS` on the same [release](https://github.com/aghub-app/akproxy/releases). Older releases still use the `-full` archives. The Windows ZIP and Linux tar.gz without `-full` are reserved for in-app updates.
+
+- **Windows 10+ x64** — Run `akproxy-windows-amd64-setup.exe` and open akproxy from Start. The installer has no Authenticode signature, so Windows may show an unknown publisher. Setup needs internet access if WebView2 is missing. Quit from the tray before running a newer installer or uninstalling from Installed apps. In-app updates replace the desktop and plugin engine only. Run Setup to update the CLI too.
+- **Ubuntu 24.04 / Debian 13 amd64** — Run `sudo apt install ./akproxy-linux-amd64.deb` in your download directory and launch from the applications menu. Quit and repeat with the new package to upgrade. Use `sudo apt remove akproxy` to uninstall. The CLI lives at `/usr/bin/akproxy`. Check `type -a akproxy` for an older user command that might take precedence. Tray visibility requires a StatusNotifier host.
+- **Other Linux amd64 systems** — Extract `akproxy-linux-amd64-full.tar.gz` into a writable folder, keep both files together and run `./akproxy`. This requires compatible glibc, GTK 4, WebKitGTK 6.0, D-Bus and a working WebKit sandbox. Replace both files to update the CLI.
+
 ## Docker and Server (Experimental)
 
 > [!WARNING]

@@ -330,3 +330,35 @@ func TestWindowsCLIInstallAppNameDevIsolation(t *testing.T) {
 		t.Fatalf("prod CLI version after dev uninstall = %q, want 1.0.0", got)
 	}
 }
+
+func TestSetupProtectsOtherCommands(t *testing.T) {
+	stubWindowsUserPath(t)
+	home := t.TempDir()
+	t.Setenv("LOCALAPPDATA", home)
+	bundled := filepath.Join(home, "Programs", "akproxy", "akproxy-cli.exe")
+	dest := cliCommandPath(home)
+	for path, body := range map[string]string{dest: "unrelated", bundled: "ours"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, marked := range []bool{false, true} {
+		if marked {
+			if err := os.WriteFile(cliMarkerPath(home), []byte(dest+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := syncCLIInstall(home, bundled, true, "1.0.5"); err == nil {
+			t.Fatal("accepted a foreign executable")
+		}
+		if err := syncCLIInstall(home, bundled, false, "1.0.5"); err != nil {
+			t.Fatal(err)
+		}
+		if body, err := os.ReadFile(dest); err != nil || string(body) != "unrelated" {
+			t.Fatalf("changed foreign command with marker=%t: %q (%v)", marked, body, err)
+		}
+	}
+}

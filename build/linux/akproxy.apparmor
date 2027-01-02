@@ -1,0 +1,7 @@
+# WebKitGTK's bubblewrap sandbox needs a user namespace on Ubuntu 24.04.
+abi <abi/4.0>,
+include <tunables/global>
+profile akproxy /usr/lib/akproxy/akproxy flags=(unconfined) {
+    userns,
+    include if exists <local/akproxy>
+}

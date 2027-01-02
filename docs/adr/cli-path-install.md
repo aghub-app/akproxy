@@ -4,7 +4,10 @@
 
 ## 背景
 
-`akproxy claude` 这类命令要在终端里能敲到。桌面进程从访达打开时，看不到用户终端的 PATH。`/usr/local/bin` 在 macOS 上经常需要管理员权限。产品要求无感安装、失败只 toast，并且直接覆盖已有的同名命令。
+`akproxy claude` 这类命令要在终端里能敲到。桌面进程从访达打开时，看不到用户终端的 PATH。`/usr/local/bin` 在 macOS 上经常需要管理员权限。产品要求无感安装、失败只 toast，并且直接覆盖已有的同名命令。[桌面安装决策](desktop-installers.md) 为新安装方式增加以下例外。
+
+- deb 直接安装系统命令，不写用户目录和 PATH。
+- Windows 安装版保留未标记的同名命令，卸载只回收有匹配标记且内容与随附命令一致的副本。
 
 命令行是单独的程序。macOS 包把它放在 `akproxy.app/Contents/MacOS/akproxy-cli`。Windows 安装包把它放在应用目录的 `akproxy-cli.exe`。开发构建放在 GUI 可执行文件旁边。
 
@@ -13,7 +16,7 @@
 - 桌面端自动安装命令行，不提供开关。旧版 `app.json` 的 `cliEnabled` 继续读写，缺失时默认 true，值不参与安装决策。
 - 每次应用启动都检查已安装的 `akproxy --version`。和当前应用版本一致时只补 PATH，不换二进制。对不上、命令不在或版本读不出来时重新安装。Unix 替换软链，Windows 在安装锁内先暂存新文件，将旧命令移到同目录的 `.old` 备份，主备份占用时使用 `.old-<pid>-<序号>`，提升新文件失败时尝试回滚。恢复和清理都只匹配当前命令的标准备份和编号备份普通文件。开发版本（`dev`）每次启动只覆盖对应开发命令。
 - 安装位置是用户主目录的 `.local/bin/akproxy`（Windows 为 `akproxy.exe`）。不请求管理员权限。需要重装时直接替换该位置已有的命令。
-- macOS 在 `~/.zprofile` 和 `~/.zshrc` 写入同一段带标记的 PATH。Linux 写 `~/.profile` 和 `~/.bashrc`。Windows 改当前用户的 PATH 注册表。标记不存在才补，避免重复。
+- macOS 在 `~/.zprofile` 和 `~/.zshrc` 写入同一段带标记的 PATH。Linux 写 `~/.profile` 和 `~/.bashrc`。Windows 改当前用户的 PATH 注册表，仅在新增目录时记录 `.akproxy-path-added`，卸载不移除已有的 PATH 条目。标记不存在才补，避免重复。
 - 用 `.local/bin/.akproxy-cli` 标记这次安装。移除时只删标记指向的命令和我们写入的 PATH 段。没有标记时不删用户自己的文件。
 - 找不到随附二进制、目录写不了或 PATH 写不了时，启动不中断。渲染层通过 `CLIStatus` 读取本次安装错误并显示 toast。
 

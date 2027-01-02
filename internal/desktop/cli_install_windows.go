@@ -3,6 +3,8 @@
 package desktop
 
 import (
+	"crypto/sha256"
+	"debug/buildinfo"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +25,57 @@ var (
 	winEnsureUserPath = func(home string) error { return updateUserPath(filepath.Join(home, ".local", "bin"), true) }
 	winRemoveUserPath = func(home string) error { return updateUserPath(filepath.Join(home, ".local", "bin"), false) }
 )
+
+// A version probe executes the destination. Never probe an unowned command
+// when starting from Setup's fixed installation directory.
+func canInstallCLI(home, bundled string) bool {
+	if !pathEqual(bundled, filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "akproxy", "akproxy-cli.exe")) {
+		return true
+	}
+	dest := cliCommandPath(home)
+	info, err := os.Lstat(dest)
+	if os.IsNotExist(err) {
+		return true
+	}
+	if err != nil || !info.Mode().IsRegular() || !hasCLIMarker(home) {
+		return false
+	}
+	metadata, err := buildinfo.ReadFile(dest)
+	return err == nil && metadata.Path == "akproxy/cmd/akproxy"
+}
+
+func hasCLIMarker(home string) bool {
+	marker, err := os.ReadFile(cliMarkerPath(home))
+	return err == nil && strings.TrimSpace(string(marker)) == cliCommandPath(home)
+}
+
+// A matching path marker alone cannot distinguish a user replacement or a
+// different installation. Under the PATH lock compare both regular files.
+func ownsBundledCLI(home, bundled string) bool {
+	if !hasCLIMarker(home) {
+		return false
+	}
+	digest := func(path string) (string, error) {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return "", errors.New("not a regular CLI file")
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		h := sha256.New()
+		_, err = io.Copy(h, f)
+		return string(h.Sum(nil)), err
+	}
+	installed, err := digest(cliCommandPath(home))
+	if err != nil {
+		return false
+	}
+	source, err := digest(bundled)
+	return err == nil && installed == source
+}
 
 func cliInstallBaseName(dest string) string {
 	base := filepath.Base(dest)
@@ -239,6 +292,14 @@ func updateUserPath(dir string, add bool) error {
 	if err != nil && err != registry.ErrNotExist {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法写入终端 PATH", "", map[string]string{"reason": "path"}, err)
 	}
+	// .local/bin is shared with other tools. Only undo a PATH entry we added.
+	marker := filepath.Join(dir, ".akproxy-path-added")
+	if !add {
+		body, err := os.ReadFile(marker)
+		if err != nil || string(body) != dir {
+			return nil
+		}
+	}
 	var next string
 	var changed bool
 	if add {
@@ -253,7 +314,10 @@ func updateUserPath(dir string, add bool) error {
 		return WrapAppError(ErrCodeCLIInstallFailed, "无法写入终端 PATH", "", map[string]string{"reason": "path"}, err)
 	}
 	notifyPathChange()
-	return nil
+	if add {
+		return os.WriteFile(marker, []byte(dir), 0600)
+	}
+	return os.Remove(marker)
 }
 
 func notifyPathChange() {

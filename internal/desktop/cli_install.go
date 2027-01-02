@@ -68,7 +68,7 @@ func applyCLIInstallAtHome(home string, enabled bool, version string, findBundle
 		recoverInstalledCLI(home)
 	}
 	bundled := ""
-	if enabled {
+	if enabled || runtime.GOOS == "windows" {
 		var err error
 		bundled, err = findBundled()
 		if err != nil {
@@ -142,7 +142,7 @@ func installedCLIVersion(path string) string {
 func syncCLIInstall(home, bundled string, enabled bool, version string) error {
 	unlockPath, err := acquireCLIPathLock(home)
 	if err != nil {
-		if enabled && version != "dev" && installedCLIVersion(cliCommandPath(home)) == version {
+		if enabled && version != "dev" && canInstallCLI(home, bundled) && installedCLIVersion(cliCommandPath(home)) == version {
 			return ensureUserPath(home)
 		}
 		reason := "install"
@@ -154,6 +154,16 @@ func syncCLIInstall(home, bundled string, enabled bool, version string) error {
 		return WrapAppError(ErrCodeCLIInstallFailed, msg, "", map[string]string{"reason": reason}, err)
 	}
 	defer unlockPath()
+
+	if runtime.GOOS == "windows" && bundled != "" {
+		if !enabled {
+			if !ownsBundledCLI(home, bundled) {
+				return nil
+			}
+		} else if version != "dev" && !canInstallCLI(home, bundled) {
+			return NewAppError(ErrCodeCLIInstallFailed, "已有未受管的 akproxy 命令，请先将其移走", "", map[string]string{"reason": "conflict"})
+		}
+	}
 
 	if enabled {
 		dest := cliCommandPath(home)

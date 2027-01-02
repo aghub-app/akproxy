@@ -5,7 +5,7 @@
 [`CI`](../.github/workflows/ci.yml) 在任意分支推送、目标为 `main` 的 PR 和手动触发时运行。相同工作流和 ref 的新运行会取消旧运行，`main` 上正在执行的任务除外。推送标签只触发 [`release`](../.github/workflows/macos-dmg.yml)。常规 CI 只读仓库，不使用发布凭据。
 
 - 前端和官网分别按各自锁文件安装并构建。前端运行 Node 单元测试、Taste、类型检查和 Vite 构建。Go 作业复用该次构建的 `frontend/dist`，Windows 另在原生检出目录运行 Taste，检查离线画布与样式的换行和字体。
-- macOS、Windows 和 Linux 分别运行 `go vet ./...`、`go test -race -count=1 ./...`，并编译桌面程序和 CLI。单个平台失败时其余平台继续。图形界面仍需单独验收。
+- macOS、Windows 和 Linux 分别运行 `go vet ./...`、`go test -race -count=1 ./...`，并编译桌面程序和 CLI。单个平台失败时其余平台继续。窗口交互和真实托盘显示仍需单独验收。
 - 插件检查在同一组原生平台编译锁定的 Rust 动态库，执行 Go 绑定契约、固定版本的社区样本和本地 CPA 测试。同时解包安装包与更新包，运行内置引擎检查。Windows 和 Linux 另测缓存目录冲突修复后的同进程并发加载，并用 Wails 3.2.0 无窗口测试程序从无库版本升级至 RC，再保持旧库加载并升级至正式版。构建和加载方法见 [插件后端](plugins.md)。
 - Linux 另跑 Server 竞态测试、无 CGO 的 `server,gtk3` 构建和 Docker 镜像构建。使用仓库固定版本的 Wails 运行 `wails3 task bindings`，新增、修改或删除的绑定都必须随代码提交。Go 模块文件也须保持原样。本地复现 Go 命令时设置 `GOFLAGS=-mod=readonly`，避免将设计工具子模块当作 Go 依赖。
 
@@ -14,8 +14,16 @@
 `wails3 task build VERSION=1.0.5-rc.1` 或正式版本号会按 `engine/Cargo.lock` 编译引擎，无需先构建开发库。预装 Rust 1.100.0；macOS 用 `rustup target add --toolchain 1.100.0 aarch64-apple-darwin x86_64-apple-darwin` 准备两个目标。三平台沿用 [Scarf 官方桥接测试](https://github.com/ekesti/scarf/blob/0df459596fca9360a19f6bde7568116eb3fbd398/.github/workflows/ci.yml) 的原生 Cargo 构建和 Go 加载验证。上游构建的是示例，实际交付的 cdylib 来自本仓库。
 
 - macOS 以 12.0 为目标合并两份 dylib。DMG 和更新 ZIP 共用一个应用。以同一 Developer ID 依次签引擎、CLI 和主包，再验证、公证、装订。
-- Windows 在 Git Bash 中使用 x86_64 MSVC 和静态 CRT，用 objdump 检查依赖、PowerShell 7 打包和解包。Linux 使用 x86_64 GNU 和系统 glibc。完整包和单文件更新包的桌面程序都内嵌本次构建的库，不要另外复制开发库。升级和缓存边界见 [引擎决策](adr/magpie-runtime.md)。
+- Windows 在 Git Bash 中使用 x86_64 MSVC 和静态 CRT，用 objdump 检查依赖、PowerShell 7 创建更新 ZIP。Linux 使用 x86_64 GNU 和系统 glibc。完整包和单文件更新包的桌面程序都内嵌本次构建的库，不要另外复制开发库。升级和缓存边界见 [引擎决策](adr/magpie-runtime.md)。
 - 验收时在空的用户缓存中直接运行解包后的桌面可执行文件并传入 `--check-plugin-engine`。该检查不启动窗口和代理，不读用户配置，实际加载引擎并执行固定 JS，失败返回非零。正式签名、公证和从已发布版本升级仍须在发行环境验收。
+
+## Windows 与 Linux 打包和验收
+
+用 Wails 3.2.0 的 `wails3 task build VERSION=1.0.5-rc.1` 生成二进制，再执行 `wails3 task package:desktop`。正式版换成三段数字。打包任务从同目录 CLI 读取版本。只在对应 amd64 原生系统运行，勿用开发产物。详见 [格式选择](adr/desktop-installers.md)。
+
+- Windows 需 NSIS 3、Git Bash 和 PowerShell 7。Wails 生成桌面与 CLI 的版本资源、图标及 WebView2 引导程序。安装器只写当前用户的 `%LOCALAPPDATA%\Programs\akproxy`、开始菜单和 HKCU。缺少运行时需联网。升级前从托盘退出。启动后打开新终端运行 `akproxy --version` 和 `akproxy status`。未配置 Authenticode，不能使用 Apple 密钥。程序、卸载项的数字版本和显示版本分别核对。
+- Linux 使用 Ubuntu 24.04、GTK 4、WebKitGTK 6.0、X11、desktop-file-utils。deb 依赖由 apt 解析，图标和桌面项属于系统包。安装后退出再用新版 deb 运行 `sudo apt install ./akproxy-linux-amd64.deb`。Wails 自更新只用于可写目录完整包。Ubuntu 上为固定程序加载 AppArmor userns 配置，宿主仍需允许 WebKit 沙箱，托盘需 StatusNotifier 宿主。
+- 普通 CI 在一次性 runner 安装 1.0.5-rc.1 并覆盖至 1.0.5，检查窗口、IPC、CLI、插件执行、卸载与用户文件。Ubuntu 用 Xvfb 和会话总线。另在干净的 Ubuntu 和 Debian 容器验证依赖和无窗口引擎。CI 的试装包及 SHA256SUMS 保存 14 天，macOS 为 ad-hoc 测试包。试装版本号只用于验证，勿当作正式发布。真正发版前复核 Windows 缺失 WebView2 的联网安装、系统提示、桌面托盘与手动退出。
 
 ## akproxy 独立签名材料
 
@@ -57,13 +65,15 @@
 4. 所有构建成功后汇总以下文件，生成 `SHA256SUMS`，创建同名 **草稿** Release（RC 自动标记为预发布）：
    - `akproxy.dmg`：macOS 首次安装。打开后把 `akproxy.app` 拖进 Applications。
    - `akproxy-darwin-universal.zip`：完整 `.app` 更新包。
-   - `akproxy-windows-amd64-full.zip`、`akproxy-linux-amd64-full.tar.gz`：Windows / Linux 完整安装包。解压时将桌面程序和随附的 `akproxy-cli` 放在同一目录。手动升级时一起替换两个文件。
+   - `akproxy-windows-amd64-setup.exe`：当前用户安装器，包含桌面、CLI 和 WebView2 引导程序。
+   - `akproxy-linux-amd64.deb`：Debian / Ubuntu 系统包，RC 版本写成 `X.Y.Z~rc.N`。
+   - `akproxy-linux-amd64-full.tar.gz`：其他 Linux 的完整包。把桌面和 CLI 放到同一可写目录，手动升级时一起替换。
    - `akproxy-windows-amd64.zip`、`akproxy-linux-amd64.tar.gz`：供 Wails 更新器使用，只含单个桌面可执行文件。应用内更新不会替换旁边的 CLI，需要同步 CLI 时下载完整安装包。
-   - `SHA256SUMS`：以上六个文件的 SHA-256 校验值。
+   - `SHA256SUMS`：以上七个文件的 SHA-256 校验值。
 5. 检查签名、公证、资产和校验文件，下载并做真实升级验收，再手动发布。两个通道都忽略草稿和不高于当前版本的 Release。仅预览通道接收 RC，正式版发布后可从同版本 RC 升级。
 6. 点击「Publish release」公开 Release 后，`docker-release` 工作流（`.github/workflows/docker-release.yml`）自动构建并推送 `linux/amd64` + `linux/arm64` 多架构镜像至 `ghcr.io/aghub-app/akproxy`：正式版写入 `X.Y.Z`、`vX.Y.Z`、`X.Y` 与 `latest`；RC 预览版仅写入 `X.Y.Z-rc.N`、`vX.Y.Z-rc.N` 与 `rc`（不移动 `latest`）。使用仓库默认 `GITHUB_TOKEN`（`packages: write`），无需额外 Secret。
 
-macOS 应用应复制到可写安装目录，不要直接从只读 DMG 运行更新。Wails 使用目标旁的 `.bak` 及 Windows 的 `.old.*` 后缀做替换和清理，避免用这些保留名称存放个人文件。Windows/Linux 的安装与重启仍需单独验收，Windows 未接入 Authenticode。开发版 `dev` 不执行更新。
+macOS 应用应复制到可写安装目录，不要直接从只读 DMG 运行更新。Wails 使用目标旁的 `.bak` 及 Windows 的 `.old.*` 后缀做替换和清理，避免用这些保留名称存放个人文件。实际公开包的升级与重启仍需单独验收。开发版 `dev` 不执行更新。
 
 ## 公证失败排查
 

@@ -77,7 +77,11 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
             <span className="caption soft">{isServer && "Server · "}{current.platform}</span>
           </div>
         </div>
-        {isServer ? null : current.readyVersion ? (
+        {isServer ? null : current.systemPackage ? (
+          <a className="focus-outline caption underline" href="https://github.com/aghub-app/akproxy/releases" onClick={openExternalLink}>
+            {t("下载新版 .deb 安装更新")}
+          </a>
+        ) : current.readyVersion ? (
           <Button size="sm" loading={updates.pending === "restart"} disabled={save.isPending} onClick={() => updates.run("restart")}>
             {t("重启以更新到 v{version}", { version: current.readyVersion })}
           </Button>
@@ -102,7 +106,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
           </Button>
         )}
       </div>
-      {!isServer && <div className="settings-section">
+      {!isServer && !current.systemPackage && <div className="settings-section">
         <Field className="setting-row">
           <div className="setting-row-copy">
             <FieldLabel>{t("自动更新")}</FieldLabel>

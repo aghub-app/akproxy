@@ -22,6 +22,7 @@ type UpdatePrefsStatus struct {
 	ReadyVersion    string            `json:"readyVersion"`
 	ReleaseNotes    string            `json:"releaseNotes"`
 	State           UpdateState       `json:"state"`
+	SystemPackage   bool              `json:"systemPackage"`
 	Platform        string            `json:"platform"`
 }
 
@@ -58,20 +59,21 @@ type updateScheduler struct {
 	updater    updateClient
 	setChannel func(string)
 
-	mu           sync.Mutex
-	checkMu      sync.Mutex
-	timer        *time.Timer
-	generation   uint64
-	channelEpoch uint64
-	stopped      bool
-	restarting   bool
-	prefs        desktop.AppPrefs
-	lastAt       time.Time
-	lastResult   string
-	lastErr      *desktop.AppError
-	state        UpdateState
-	pending      *updater.Release
-	ready        *updater.Release
+	mu            sync.Mutex
+	checkMu       sync.Mutex
+	timer         *time.Timer
+	generation    uint64
+	channelEpoch  uint64
+	systemPackage bool
+	stopped       bool
+	restarting    bool
+	prefs         desktop.AppPrefs
+	lastAt        time.Time
+	lastResult    string
+	lastErr       *desktop.AppError
+	state         UpdateState
+	pending       *updater.Release
+	ready         *updater.Release
 }
 
 func newUpdateScheduler(emit func(string, any), client updateClient, setChannel func(string)) *updateScheduler {
@@ -83,7 +85,7 @@ func newUpdateScheduler(emit func(string, any), client updateClient, setChannel 
 func (s *updateScheduler) Start() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.stopped = false
+	s.stopped = s.systemPackage
 	s.armLocked()
 }
 
@@ -318,6 +320,7 @@ func (s *updateScheduler) Status() UpdatePrefsStatus {
 		LastCheckResult: s.lastResult,
 		LastError:       s.lastErr,
 		Platform:        platformLabel(),
+		SystemPackage:   s.systemPackage,
 	}
 	if !s.lastAt.IsZero() {
 		status.LastCheckAt = s.lastAt.Format("2006-01-02 15:04")
@@ -342,6 +345,10 @@ func (s *updateScheduler) Save(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 	}
 	s.mu.Lock()
 	in = in.Merge(s.prefs)
+	if s.systemPackage {
+		in.AutoCheck, in.AutoUpdate = s.prefs.AutoCheck, s.prefs.AutoUpdate
+		in.UpdateChannel, in.CheckIntervalHours = s.prefs.UpdateChannel, s.prefs.CheckIntervalHours
+	}
 	in.SidebarPins = s.prefs.SidebarPins
 	in.CLIEnabled = s.prefs.CLIEnabled
 	in = desktop.NormalizeAppPrefs(in)
