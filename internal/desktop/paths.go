@@ -6,17 +6,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
-// The macOS build task sets this once at link time for the desktop and
-// its companion CLI. Release builds and the server keep their existing name.
+// appDirName can be overridden at link time via -X akproxy/internal/desktop.appDirName=akproxy-dev.
 var appDirName = "akproxy"
 
-func AppName() string { return appDirName }
+// AppName returns the active application profile/command name.
+func AppName() string {
+	if name := strings.TrimSpace(appDirName); name != "" {
+		return name
+	}
+	return "akproxy"
+}
 
-func initialPort() int {
-	if appDirName == "akproxy-dev" {
+// DefaultPort returns the default local proxy listen port for the active AppName.
+func DefaultPort() int {
+	if AppName() == "akproxy-dev" {
 		return 18317
 	}
 	return defaultPort
@@ -31,16 +38,32 @@ type Paths struct {
 
 // Resolve returns the user-config locations for this app.
 func Resolve() (Paths, error) {
+	if root := os.Getenv("AKPROXY_CONFIG_DIR"); root != "" {
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			return Paths{}, err
+		}
+		return ResolveDir(abs), nil
+	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return Paths{}, WrapAppError(ErrCodeConfigRead, "找不到用户配置目录", "", nil, err)
 	}
-	root := filepath.Join(base, appDirName)
+	return ResolveDir(filepath.Join(base, AppName())), nil
+}
+
+// ResolveDir builds the app-owned config and account locations under an explicit root
+// without consulting os.UserConfigDir().
+func ResolveDir(root string) Paths {
+	if strings.TrimSpace(root) == "" {
+		return Paths{}
+	}
+	root = filepath.Clean(root)
 	return Paths{
 		Root:   root,
 		Config: filepath.Join(root, "config.yaml"),
 		Auth:   filepath.Join(root, "auths"),
-	}, nil
+	}
 }
 
 // Ensure creates the data directories and the first config file.
@@ -96,5 +119,5 @@ remote-management:
   secret-key: ""
   disable-control-panel: true
 ws-auth: true
-`, host, initialPort(), authDir, clientKey)
+`, host, DefaultPort(), authDir, clientKey)
 }

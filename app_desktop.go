@@ -3,6 +3,8 @@
 package main
 
 import (
+	"context"
+
 	"akproxy/internal/desktop"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -13,8 +15,27 @@ type platformState struct {
 	tray        *trayController
 }
 
+// Shutdown drains management handlers on the UI thread. Handlers must never
+// wait for that thread to update the tray or present the login window.
+func desktopEvents(ctx context.Context, dispatch func(func()), deliver desktop.Emit) desktop.Emit {
+	return func(event string, data any) {
+		if ctx.Err() != nil {
+			return
+		}
+		if event != "server:status" && event != "login:done" {
+			deliver(event, data)
+			return
+		}
+		dispatch(func() {
+			if ctx.Err() == nil {
+				deliver(event, data)
+			}
+		})
+	}
+}
+
 func (a *App) prepareRuntime() error {
-	service, err := desktop.NewRuntime(func(event string, data any) {
+	emit := desktopEvents(a.ctx, application.InvokeAsync, func(event string, data any) {
 		if event == "login:done" {
 			presentMainWindow()
 		}
@@ -25,6 +46,7 @@ func (a *App) prepareRuntime() error {
 		}
 		application.Get().Event.Emit(event, data)
 	})
+	service, err := desktop.NewRuntime(emit)
 	if err != nil {
 		return err
 	}

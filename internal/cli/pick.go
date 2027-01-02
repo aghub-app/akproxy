@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -79,7 +80,7 @@ func pickWithGum(models []string, current string) (string, error) {
 	_ = reader.Close()
 	if runErr != nil {
 		if errors.Is(runErr, tea.ErrInterrupted) || strings.Contains(runErr.Error(), "nothing selected") {
-			return "", errors.New("已取消")
+			return "", context.Canceled
 		}
 		return "", fmt.Errorf("无法打开模型选择: %w", runErr)
 	}
@@ -88,7 +89,7 @@ func pickWithGum(models []string, current string) (string, error) {
 	}
 	chosen := strings.TrimSpace(string(body))
 	if chosen == "" {
-		return "", errors.New("已取消")
+		return "", context.Canceled
 	}
 	return chosen, nil
 }

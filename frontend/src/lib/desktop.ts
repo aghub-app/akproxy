@@ -42,7 +42,7 @@ export const api = {
     return { ...status, action: status.action };
   },
   service: async () => normalizeService(await app.ServiceSettings()),
-  saveService: (input: ServiceSettings) => app.SaveService(input),
+  saveService: (input: ServiceSettings & { baseKeys: ClientKeyEntry[] }) => app.SaveService(input),
   start: () => app.Start(),
   stop: () => app.Stop(),
   restart: () => app.Restart(),
@@ -89,7 +89,7 @@ export const api = {
   checkUpdates: () => app.CheckUpdates(),
   applyUpdate: () => app.ApplyUpdate(),
   updatePrefStatus: () => app.UpdatePrefStatus(),
-  saveUpdatePrefs: (input: AppPrefs) => app.SaveUpdatePrefs(input),
+  saveUpdatePrefs: (input: AppPrefs & { base: AppPrefs }) => app.SaveUpdatePrefs(input),
   cliStatus: () => app.CLIStatus(),
   setPresentation: (language: "zh-CN" | "en", dark: boolean) => app.SetPresentation(language, dark),
   downloadPendingUpdate: () => app.DownloadPendingUpdate(),

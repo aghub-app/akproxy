@@ -5,6 +5,7 @@ package main
 import (
 	"crypto/subtle"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"net"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"sync"
 
+	"akproxy/internal/cli"
+	"akproxy/internal/control"
 	"akproxy/internal/desktop"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -20,29 +23,63 @@ import (
 const buildMode = "server"
 
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == "--device-login" {
-		if err := desktop.RunDeviceWorker(os.Args[2]); err != nil {
-			os.Exit(1)
+	if handled, code := dispatchServerArgs(os.Args[1:], os.Stdout, os.Stderr, desktop.RunDeviceWorker); handled {
+		if code != 0 {
+			os.Exit(code)
 		}
 		return
 	}
-	opts, err := serverOptions()
-	if err != nil {
-		log.Fatal(err)
-	}
-	// Wails 3.2 constructs host:port with Sprintf, including env overrides.
-	if ip := net.ParseIP(os.Getenv("WAILS_SERVER_HOST")); ip != nil && strings.Contains(os.Getenv("WAILS_SERVER_HOST"), ":") {
-		if err := os.Setenv("WAILS_SERVER_HOST", "["+ip.String()+"]"); err != nil {
-			log.Fatal(err)
-		}
-	}
-	// Wails' server loop handles SIGINT/SIGTERM and runs ServiceShutdown.
-	if err := application.New(opts).Run(); err != nil {
+	if err := runServer(); err != nil {
 		log.Fatal(err)
 	}
 }
 
+func runServer() error {
+	service := NewApp()
+	opts, err := serverOptionsForApp(service)
+	if err != nil {
+		return err
+	}
+	// Wails 3.2 constructs host:port with Sprintf, including env overrides.
+	if ip := net.ParseIP(os.Getenv("WAILS_SERVER_HOST")); ip != nil && strings.Contains(os.Getenv("WAILS_SERVER_HOST"), ":") {
+		if err := os.Setenv("WAILS_SERVER_HOST", "["+ip.String()+"]"); err != nil {
+			return err
+		}
+	}
+	if err := service.acquireHostLock(); err != nil {
+		return err
+	}
+	defer service.host.Release()
+	// Wails' server loop handles SIGINT/SIGTERM and runs ServiceShutdown.
+	return application.New(opts).Run()
+}
+
+func dispatchServerArgs(args []string, stdout, stderr io.Writer, runDeviceWorker func(string) error) (bool, int) {
+	if len(args) == 2 && args[0] == "--device-login" {
+		if err := runDeviceWorker(args[1]); err != nil {
+			return true, 1
+		}
+		return true, 0
+	}
+	if len(args) > 0 {
+		if cli.Version == "dev" && version != "" {
+			cli.Version = version
+		}
+		if cli.BuildCommit == "" && buildRevision != "" {
+			cli.BuildCommit = buildRevision
+		}
+		cli.BuildMode = buildMode
+		err := cli.Execute(stdout, stderr, args)
+		return true, cli.ExitCode(err)
+	}
+	return false, 0
+}
+
 func serverOptions() (application.Options, error) {
+	return serverOptionsForApp(NewApp())
+}
+
+func serverOptionsForApp(service *App) (application.Options, error) {
 	host := os.Getenv("WAILS_SERVER_HOST")
 	token := os.Getenv("AKPROXY_WEB_TOKEN")
 	if strings.TrimSpace(token) == "" {
@@ -59,14 +96,26 @@ func serverOptions() (application.Options, error) {
 		}
 	}
 	opts := application.Options{
-		Name: "akproxy", Services: []application.Service{appService(NewApp())},
+		Name: "akproxy", Services: []application.Service{appService(service)},
 		Assets:       application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		Server:       application.ServerOptions{WebSocketOriginPatterns: origins},
 		MarshalError: desktop.MarshalAppError,
 		Logger:       slog.Default(), DisableDefaultSignalHandler: true,
 	}
-	if token != "" {
-		opts.Assets.Middleware = basicAuth(token)
+	opts.Assets.Middleware = func(next http.Handler) http.Handler {
+		if token != "" {
+			next = basicAuth(token)(next)
+		}
+		api := control.RemoteAPI(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			service.host.Guard(service.controller()).ServeHTTP(w, r)
+		}))
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1" || strings.HasPrefix(r.URL.Path, control.Prefix) {
+				api.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
 	}
 	return opts, nil
 }
@@ -113,6 +162,7 @@ func (a *App) SaveUpdatePrefs(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 	defer a.prefsMu.Unlock()
 	root := prefsRoot()
 	prefs := desktop.ReadAppPrefs(root)
+	in = in.Merge(prefs)
 	in.AutoCheck, in.AutoUpdate, in.UpdateChannel, in.CheckIntervalHours = prefs.AutoCheck, prefs.AutoUpdate, prefs.UpdateChannel, prefs.CheckIntervalHours
 	in.SidebarPins, in.CLIEnabled = prefs.SidebarPins, prefs.CLIEnabled
 	in = desktop.NormalizeAppPrefs(in)

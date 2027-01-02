@@ -3,8 +3,8 @@ package cli
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -16,7 +16,7 @@ func ReadModelID(path string) (string, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", errNoModel
 		}
-		return "", fmt.Errorf("无法读取模型选择: %w", err)
+		return "", err
 	}
 	var doc struct {
 		Model struct {
@@ -39,18 +39,18 @@ func WriteModelID(path, id string) error {
 	if id == "" {
 		return errNoModel
 	}
-	doc := struct {
-		Model struct {
-			ID string `json:"id"`
-		} `json:"model"`
-	}{}
-	doc.Model.ID = id
-	body, err := json.MarshalIndent(doc, "", "  ")
+	body, err := json.Marshal(map[string]any{"model": map[string]string{"id": id}})
 	if err != nil {
-		return fmt.Errorf("无法保存模型选择: %w", err)
+		return err
 	}
-	if err := os.WriteFile(path, append(body, '\n'), 0o600); err != nil {
-		return fmt.Errorf("无法保存模型选择: %w", err)
+	f, err := os.CreateTemp(filepath.Dir(path), ".cli-")
+	if err != nil {
+		return err
 	}
-	return nil
+	defer os.Remove(f.Name())
+	_, err = f.Write(append(body, '\n'))
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }

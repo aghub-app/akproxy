@@ -92,3 +92,32 @@ func TestFindBinaryFallsBackToUserInstallDirs(t *testing.T) {
 		t.Fatal("expected blank binary name to return false")
 	}
 }
+
+func TestScrubbedLoginShellEnv(t *testing.T) {
+	in := []string{
+		"PATH=/usr/bin:/bin",
+		"AKPROXY_WEB_TOKEN=secret-web",
+		"HOME=/Users/test",
+		"akproxy_web_token=lower-secret",
+		"AKPROXY_CONTROL_TOKEN=secret-ctrl",
+		"Akproxy_Control_Token=mixed-secret",
+		"akproxy_cli_key=old-client",
+		"Custom_Token=custom",
+		"AKPROXY_PORT=8317",
+		"AKPROXY_LANG=en",
+	}
+	snapshot := slices.Clone(in)
+	got := scrubbedLoginShellEnv(in, "CUSTOM_TOKEN")
+	want := []string{
+		"PATH=/usr/bin:/bin",
+		"HOME=/Users/test",
+		"AKPROXY_PORT=8317",
+		"AKPROXY_LANG=en",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("scrubbedLoginShellEnv = %v, want %v", got, want)
+	}
+	if !slices.Equal(in, snapshot) {
+		t.Fatalf("scrubbedLoginShellEnv mutated input slice: %v", in)
+	}
+}

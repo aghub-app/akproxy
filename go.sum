@@ -12,6 +12,8 @@ ekesti.dev/c0 v0.0.0-20261220115839-eb4bcded2cf6 h1:XJJX+Sh8+Q9Ms9ZvehYqsrl0ydoW
 ekesti.dev/c0 v0.0.0-20261220115839-eb4bcded2cf6/go.mod h1:DBPG11e0zIA0SZPTw+e0ZUhM9WT8Vviicv5unk1uJlY=
 ekesti.dev/scarf v0.2.1-0.20261221124135-0df459596fca h1:OSN9od2mloh8IAULQTg432WMW/4/C0XKyTRcYHx5yh4=
 ekesti.dev/scarf v0.2.1-0.20261221124135-0df459596fca/go.mod h1:iDDH13B27WXGAwFe0qXnCGaAGLlHFaRS3/u6sqPalb8=
+github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERoyfY=
+github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
 github.com/MoeForge/moego v0.1.0-alpha.6 h1:2LS6DA8BJCEyulGDmWO9JtoMJgogiLLI2jGL9ANBe0Y=
 github.com/MoeForge/moego v0.1.0-alpha.6/go.mod h1:SBNiQjCpWC3IEBMKFBOwOyhhQ3jywMrISqCwJTdr4aA=
 github.com/andybalholm/brotli v1.0.6 h1:Yf9fFpf49Zrxb9NlQaluyE92/+X7UVHlhMNJN2sxfOI=

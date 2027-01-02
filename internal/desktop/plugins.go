@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,20 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
+
+// PluginError maps plugin failures to the same public error on IPC and Wails.
+func PluginError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var code plugins.Code
+	if errors.Is(err, context.DeadlineExceeded) {
+		code = plugins.Timeout
+	} else if !errors.As(err, &code) {
+		code = plugins.Failed
+	}
+	return NewAppError(ErrCodePlugin, "Plugin operation failed", "", map[string]string{"reason": string(code)})
+}
 
 // Plugins is a trusted Go API only. It is intentionally not a Wails service.
 func (r *Runtime) Plugins() (*plugins.Service, error) {
@@ -38,8 +53,21 @@ func (r *Runtime) Plugins() (*plugins.Service, error) {
 				r.emit("plugins:status", e)
 			}
 		})
+		r.pluginReady.Store(true)
 	})
 	return r.plugins, r.pluginErr
+}
+
+// InstalledPlugins never starts the VM or materializes a package on a read.
+func (r *Runtime) InstalledPlugins() ([]plugins.Summary, error) {
+	if !r.pluginReady.Load() {
+		items, err := plugins.SavedSummaries(filepath.Join(r.paths.Root, "plugins"))
+		return items, PluginError(err)
+	}
+	if r.pluginErr != nil {
+		return nil, PluginError(r.pluginErr)
+	}
+	return r.plugins.Summaries(), nil
 }
 
 type pluginRoutes struct {

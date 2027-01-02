@@ -1,47 +1,28 @@
 # 命令行
 
-## 问题
+## 用户与目标
 
-编程工具要指向本机代理。桌面窗口能复制地址和密钥，但用户还要自己打开终端、自己导出变量。本机上应该有一条 `akproxy` 命令，选出模型后直接把 Claude Code 或 Codex 指到这个代理。
+桌面用户在终端查看额度、选择模型和启动编程工具。自部署用户在容器内执行同一条命令，或从自己的电脑管理 Server 并在本机运行编程工具。脚本与交互用户看到同一宿主的即时状态。代理停止时仍可管理宿主。
 
-## 用户
+## 连接与结果
 
-使用这台电脑的一个人。命令和窗口共用应用自己的数据目录。
+- 桌面包自动安装当前实例的独立命令，无需管理员权限。版本相同保留，开发版每次替换，失败时 toast 提示。Windows 支持占用时替换和失败回滚。
+- 默认发现当前用户、当前实例的宿主。可用 `--config-dir` 或 `AKPROXY_CONFIG_DIR` 指定根目录。未连接时只有帮助、版本和补全可用。命令不会创建宿主、初始化配置或直接管理本机文件中的服务数据。
+- `--server URL` 优先于 `AKPROXY_SERVER`。管理口令从 `AKPROXY_WEB_TOKEN`、`--token-env VAR` 或 `--token-stdin` 读取。管理与远程代理地址使用非回环 HTTP 时需显式指定 `--allow-insecure-http`。不要在参数或 URL 中传管理口令。
+- 结果写 stdout，错误和授权提示写 stderr。`--json` 提供机器可读结果。错误按 `--lang`、`AKPROXY_LANG` 或系统语言呈现。人类可读输出过滤控制字符。确认操作在非交互模式必须传 `-y` 或 `--yes`。
+- `-v`、`--version` 仅输出版本和换行。`version [--json]` 包含构建信息。支持 `-h`、`--help` 和 `completion bash|zsh|fish|powershell`。
 
-## 用户故事
+## 操作与验收
 
-- 我打开应用后，终端里就有 `akproxy`，不用自己拷贝二进制，也不用管理员权限，也不用在设置里手动开关。
-- 我直接运行 `akproxy claude`、`akproxy codex`、`akproxy opencode` 或 `akproxy pi`，无需先选模型；启动时自动从本机代理拉取全部可用模型注入对应工具原生的模型列表，我在工具内随时切换模型。我在命令后面写的参数原样传给对应的 CLI。
-- 我仍可按需运行 `akproxy model`，在终端查看可用模型 ID 或选一个作为默认启动模型。
-- 本机没有 akproxy 应用或代理没有可用模型时，命令报错，不自己把代理拉起来。
+1. `status` 查看宿主及实际监听。`start`、`stop`（需确认）、`restart`、`port-fix` 只操作代理。`log` / `logs` 支持 `--path` 和 `-n`。`doctor` 检查配置、监听、模型及终端工具，异常退出 1。
+2. `setting` / `settings` / `config` 支持 `list`、`get KEY`、`set KEY VALUE`、`set KEY=VALUE ...`、`reset KEY`、`validate`。写前校验整批输入，每个文件至多保存一次，监听改变时至多重启一次。地址中的凭据不回显。设置页与命令并发保存时，仅合并本次编辑的偏好与密钥，保留其他操作新增的密钥，已撤销的密钥不能因旧页面保存而恢复。
+3. `key` / `keys` 支持 `list [--reveal]`、`add [--label TEXT] [--value-stdin|--value-env VAR]`、`label REF TEXT`、`rotate REF` 和 `rm REF`。未提供值则生成。默认列表对少于 16 个字符的密钥完全遮蔽，仅显式 `--reveal` 返回明文。修改按唯一标签或至少六位 SHA-256 前缀定位，拒绝有效序号和歧义。纯数字标签与其他密钥的序号或摘要冲突时拒绝选择，可用 `sha256:` 前缀明确指定摘要。轮换和删除需确认，禁止删除最后一把。
+4. `source` / `sources` 只管理手动和模板来源。支持 `list`、`show ID`、`templates [--refresh]`、`add --base-url URL|--template ID`、`refresh ID`、`rm ID`（需确认）。详情不探测上游，损坏文件不得覆写。来源与订阅密钥通过 `--api-key-env VAR` 或 `--api-key-stdin` 提供。
+5. `login SERVICE` 或 `account login SERVICE` 使用对应订阅流程。Server 登录展示授权链接并接受完整回调地址（可用 `--callback-url`），或展示设备码和链接。`kimi.ai` 默认选择国际站 `kimi-ai`，显式 `--site` 优先。桌面宿主的 CLI 会话也会发布 Kimi 两站和 Grok 的设备码及链接，桌面界面继续使用原生登录。Key 计划直接提交。取消或超时释放登录槽。`account` / `accounts` 还支持 `list [SERVICE]`、`show ID`、`reauth ID`、`refresh ID`、`rm ID`（需确认）。重新授权只更新原站点同一账号，拒绝缺少稳定身份的旧 Kimi 时间戳文件。
+6. `usage [SERVICE]` 由宿主查询，保留额度显示偏好及 JSON 顶层数组。`models [--filter PATTERN]` 查询实时目录。`model` 在交互终端用 gum filter 选择，支持 `get`、`set ID` 和 `clear`。仅保存终端默认模型，取消、无模型或连接失败不改已有选择。
+7. `connect` 与 `env` 显示接入地址，只有 `--reveal` 输出密钥，未授权的环境导出省略密钥变量。`agent list` / `agents` 检测本机工具，`agent inspect NAME` 预览接入信息。
+8. `claude`、`codex`、`opencode`、`pi` 从所连宿主取得代理地址、选中密钥和全量模型。默认第一把，`--client-key` 可指定序号、标签或摘要。启动器后全部参数（含 `--help`）保持原样。保留显式模型、已保存有效模型、工具偏好依次选择的顺序。不得修改原生配置或把管理口令传给工具，Pi 继续继承会话、扩展与偏好。脚本可直接读取工具的退出码，工具退出时 CLI 不额外打印错误。找不到程序或启动失败时退出 1，并分别报告 `CLI_AGENT_MISSING` 或 `CLI_AGENT_FAILED`。细节见 [启动环境](../adr/cli-launch-env.md)。
 
-## 当前交付
+## 范围
 
-这一步只接通命令解析、启动环境的组装、以及命令的安装。
-
-- 安装包带有当前平台的 `akproxy` 命令行程序，和桌面程序分开。
-- 命令行是内置基础能力，设置页不再提供开关或独立「命令行」标签。应用每次启动自动自检：版本一致就保留已安装的命令，对不上就删掉再装；开发版本每次只覆盖自己的命令。macOS 本地开发包使用 `akproxy-dev`，首页显示和复制的命令也使用该名称。
-- 安装失败时 toast 报错。
-- `akproxy claude`、`akproxy codex`、`akproxy opencode`、`akproxy pi` 启动时实时从本机代理拉取 `/v1/models`，把全部可用模型注入各工具原生的模型列表（不修改用户原有的 Claude、Codex、OpenCode 或 Pi 配置文件），并使用第一把客户端密钥启动对应程序；后面的参数原样传过去。本机没有那个程序时失败，不自动安装。
-- 不再要求先运行 `akproxy model`。初始默认模型依次优先采用：用户传入的 `--model`/`-m`、`cli.json` 中已保存且仍在列表中的模型、按工具偏好自动选出的首项（Claude 优先 `claude-*`，Codex 优先 `codex`/`gpt-*`，其余取列表首项）。代理不可达或模型列表为空时报错。
-- `akproxy model` 保留为可选命令：从本机代理读取模型列表，用 gum filter 的实时模糊搜索界面查看或选定默认模型并写入 `cli.json`。取消不改已有选择。服务没在听时失败，不启动代理。
-- `akproxy usage [服务] [--json]`：直接读取应用目录中已保存的订阅凭据（不要求本机代理处于运行状态），并发查询全部十家订阅账号的实时套餐、进度条百分比、重置时间与额外积分（遵循 `app.json` 中的百分比与重置时间显示偏好）；支持按服务名筛选（如 `akproxy usage copilot`）与 `--json` 机器可读输出，不暴露明文 API Key 或令牌。
-
-## 之后再做
-
-- 创建并保管界面上看不到的客户端密钥。模型列表和启动出去的 CLI 都改用这把密钥。
-
-## 非目标
-
-- 命令自己启动代理。
-- 为 Grok、Gemini、Kimi、Devin、Meta 提供子命令。
-- 每个 CLI 各记一个模型。
-- 安装时弹出管理员密码。
-
-## 验收
-
-1. 应用每次启动自动自检并安装/同步对应版本的命令到用户 PATH（版本一致保留，对不上或开发版覆盖安装），设置页无命令行开关。旧版 `app.json` 中的 `cliEnabled` 为 false 时也执行自检，保存其他偏好不改变该旧值。
-2. 安装失败时出现错误 toast。
-3. `akproxy model` 在服务可用时用 gum filter 列出并支持模糊搜索模型。确认后 `cli.json` 只有所选 `model.id`，并在终端打出这个 id。取消、连接失败或没有模型时不改已有选择。
-4. `akproxy claude`、`codex`、`opencode`、`pi` 无需 `cli.json` 即可启动：实时拉取模型列表并注入各工具原生模型选择器，未保存默认模型时按工具智能选首项，已保存且仍在列表时优先用 `cli.json`，额外参数原样放在后面。代理不可达、模型为空或找不到程序时失败。
-5. Claude 通过临时 `--settings` 注入 `modelPicker` 全量模型（`replaceBuiltInOptions: true`）与本机代理环境；Codex 通过临时 `-c model_catalog_json=...` 叠加全量目录和 `-c` provider（密钥不进参数，不复制也不改动 `~/.codex`）；OpenCode 通过 `OPENCODE_CONFIG_CONTENT` 注入全量 `models`；Pi 通过临时 `PI_CODING_AGENT_DIR` 写入全量 `models.json` 并继承 `~/.pi/agent` 已有扩展/会话/非模型设置（优先软链，Windows 免开发者模式时目录建 NTFS Junction、文件优先硬链，极端无法链接时用 `--session-dir` 保住会话、其余内容防环复制），退出自动清理且不改动用户原文件。
+只有桌面与 Server 两种宿主。容器健康检查继续使用管理端的 `/health`。插件管理、导入和独立运行代理不在命令范围内。

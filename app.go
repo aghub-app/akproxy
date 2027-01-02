@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 
+	"akproxy/internal/control"
 	"akproxy/internal/desktop"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -12,6 +13,7 @@ import (
 type App struct {
 	ctx     context.Context
 	desktop *desktop.Runtime
+	host    *control.Host
 	platformState
 }
 
@@ -26,18 +28,43 @@ func appService(app *App) application.Service {
 	return application.NewServiceWithOptions(app, application.ServiceOptions{MarshalError: desktop.MarshalAppError})
 }
 
+func (a *App) acquireHostLock() error {
+	paths, err := desktop.Resolve()
+	if err != nil {
+		return err
+	}
+	a.host, err = control.Acquire(paths.Root, buildMode)
+	return err
+}
+
+func (a *App) controller() control.Handler {
+	return control.Handler{Runtime: a.desktop, Mode: buildMode, Version: version, SavePrefs: func(p desktop.AppPrefs) error {
+		_, err := a.SaveUpdatePrefs(p)
+		return err
+	}}
+}
+
 func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	a.ctx = ctx
 	if err := a.prepareRuntime(); err != nil {
 		return err
 	}
+	if err := a.host.Serve(a.controller()); err != nil {
+		a.desktop.Shutdown()
+		return err
+	}
+	_ = desktop.AppendLog(a.desktop.Paths(), buildMode+" started")
 	a.desktop.StartAuto(version)
 	return nil
 }
 
 func (a *App) ServiceShutdown() error {
+	if a.host != nil {
+		a.host.Close()
+	}
 	if a.desktop != nil {
 		a.desktop.Shutdown()
+		_ = desktop.AppendLog(a.desktop.Paths(), buildMode+" stopped")
 	}
 	return nil
 }

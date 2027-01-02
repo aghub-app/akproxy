@@ -42,11 +42,14 @@ func (r *Runtime) closeProjectionLocked(watcher *fsnotify.Watcher, path string) 
 }
 
 func (r *Runtime) reloadLocked() (*config.Config, error) {
-	data, cfg, err := r.projectLocked()
+	data, cfg, file, upgraded, err := r.projectWithSourcesLocked()
 	if err != nil {
 		return nil, err
 	}
-	return cfg, writeAtomic(r.effectivePath, data)
+	if !upgraded {
+		return cfg, writeAtomic(r.effectivePath, data)
+	}
+	return cfg, r.publishSourcesLocked(file, data)
 }
 
 // Watch the parent so an editor's rename does not detach the watch.

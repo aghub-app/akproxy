@@ -248,7 +248,7 @@ func TestProxyCatalogValidationAndQuotas(t *testing.T) {
 	if _, err := r.AddCatalogSource(pageOpenCodeGo, "fixture"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := FetchAllSubscriptionUsage(t.Context(), r.paths, pageOpenCodeGo)
+	got, err := r.SubscriptionUsage(t.Context(), pageOpenCodeGo)
 	if err != nil || len(got) != 1 || got[0].Usage.Plan != "proxy-fixture" {
 		t.Fatalf("CLI quota via proxy: %v %v", got, err)
 	}

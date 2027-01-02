@@ -341,6 +341,7 @@ func (s *updateScheduler) Save(in desktop.AppPrefs) (UpdatePrefsStatus, error) {
 		)
 	}
 	s.mu.Lock()
+	in = in.Merge(s.prefs)
 	in.SidebarPins = s.prefs.SidebarPins
 	in.CLIEnabled = s.prefs.CLIEnabled
 	in = desktop.NormalizeAppPrefs(in)

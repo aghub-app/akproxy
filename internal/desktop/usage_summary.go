@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -17,39 +16,24 @@ type SubscriptionUsageEntry struct {
 	Usage   AccountUsage `json:"usage"`
 }
 
-func ResolveSubscriptionFilter(raw string) (string, string, bool) {
-	service, ok := defaultRegistry.resolve(raw)
-	if service == nil {
-		return "", "", ok
-	}
-	return service.id, service.name, true
-}
-
 func (registry *Registry) resolve(raw string) (*subscription, bool) {
 	key := strings.ToLower(strings.TrimSpace(raw))
 	service := registry.aliases[key]
 	return service, key == "" || service != nil
 }
 
-// FetchAllSubscriptionUsage queries live session-limit usage across all saved
-// subscription accounts (or one service when filter is non-empty) concurrently.
-func FetchAllSubscriptionUsage(ctx context.Context, paths Paths, filter string) ([]SubscriptionUsageEntry, error) {
-	return fetchAllSubscriptionUsage(ctx, &Runtime{paths: paths}, filter)
+func (r *Runtime) SubscriptionUsage(ctx context.Context, filter string) ([]SubscriptionUsageEntry, error) {
+	target, ok := r.subscriptions().resolve(filter)
+	if !ok {
+		return nil, NewAppError(ErrCodeUnsupportedProvider, "不支持的订阅服务", "", nil)
+	}
+	return r.usage(ctx, target)
 }
 
 // AllSubscriptionUsage queries live session-limit usage across all saved
 // subscription accounts managed by this desktop runtime.
 func (r *Runtime) AllSubscriptionUsage(ctx context.Context) ([]SubscriptionUsageEntry, error) {
-	return fetchAllSubscriptionUsage(ctx, r, "")
-}
-
-func fetchAllSubscriptionUsage(ctx context.Context, rt *Runtime, filter string) ([]SubscriptionUsageEntry, error) {
-	target, ok := rt.subscriptions().resolve(filter)
-	if !ok {
-		provider := strings.TrimSpace(filter)
-		return nil, NewAppError(ErrCodeUnsupportedProvider, fmt.Sprintf("不支持的订阅服务: %s", provider), "", map[string]string{"provider": provider})
-	}
-	return rt.usage(ctx, target)
+	return r.SubscriptionUsage(ctx, "")
 }
 
 func (r *Runtime) AccountUsage(page string) ([]AccountUsage, error) {

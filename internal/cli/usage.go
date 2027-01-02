@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -11,62 +9,11 @@ import (
 	"unicode/utf8"
 
 	"akproxy/internal/desktop"
-	"github.com/spf13/cobra"
+	"akproxy/internal/i18n"
+	"akproxy/internal/termsafe"
 )
 
-var fetchSubscriptionUsage = desktop.FetchAllSubscriptionUsage
-var usageNow = time.Now
-
-func usageCommand(stdout io.Writer, paths desktop.Paths) *cobra.Command {
-	var asJSON bool
-	cmd := &cobra.Command{
-		Use:   "usage [服务]",
-		Short: "查看各订阅账号的实时额度",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			filter := ""
-			if len(args) > 0 {
-				filter = args[0]
-			}
-			return runUsage(cmd.Context(), stdout, paths, filter, asJSON)
-		},
-	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
-	return cmd
-}
-
-func runUsage(ctx context.Context, stdout io.Writer, paths desktop.Paths, filter string, asJSON bool) error {
-	if err := requireApp(paths.Config); err != nil {
-		return err
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	entries, err := fetchSubscriptionUsage(ctx, paths, filter)
-	if err != nil {
-		return err
-	}
-	if asJSON {
-		body, err := json.MarshalIndent(entries, "", "  ")
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(stdout, "%s\n", body)
-		return err
-	}
-	if len(entries) == 0 {
-		if _, name, ok := desktop.ResolveSubscriptionFilter(filter); ok && name != "" {
-			_, err = fmt.Fprintf(stdout, "还没有接入 %s 账号，请先在 akproxy 中添加订阅。\n", name)
-			return err
-		}
-		_, err = fmt.Fprintln(stdout, "还没有接入任何订阅账号，请先在 akproxy 中添加订阅。")
-		return err
-	}
-	prefs := desktop.ReadAppPrefs(paths.Root)
-	return renderUsageEntries(stdout, entries, prefs, usageNow())
-}
-
-func renderUsageEntries(w io.Writer, entries []desktop.SubscriptionUsageEntry, prefs desktop.AppPrefs, now time.Time) error {
+func renderUsageEntries(w io.Writer, entries []desktop.SubscriptionUsageEntry, prefs desktop.AppPrefs, now time.Time, lang bool) error {
 	percentMode := prefs.UsagePercentMode
 	if percentMode != "used" {
 		percentMode = "left"
@@ -75,6 +22,10 @@ func renderUsageEntries(w io.Writer, entries []desktop.SubscriptionUsageEntry, p
 	if resetMode != "exact" {
 		resetMode = "countdown"
 	}
+	labelWidth := 14
+	if lang {
+		labelWidth = 17
+	}
 
 	for i, entry := range entries {
 		if i > 0 {
@@ -82,32 +33,37 @@ func renderUsageEntries(w io.Writer, entries []desktop.SubscriptionUsageEntry, p
 				return err
 			}
 		}
-		header := []string{entry.Name}
-		if plan := strings.TrimSpace(entry.Usage.Plan); plan != "" {
+		header := []string{termsafe.Line(entry.Name)}
+		if plan := formatUsagePlan(entry.Usage.Plan, lang); plan != "" {
 			header = append(header, plan)
 		}
-		if label := strings.TrimSpace(entry.Label); label != "" {
+		if label := termsafe.Line(entry.Label); label != "" {
 			header = append(header, label)
 		}
 		if _, err := fmt.Fprintln(w, strings.Join(header, " · ")); err != nil {
 			return err
 		}
 
-		if entry.Usage.Error != "" && len(entry.Usage.Windows) == 0 && entry.Usage.Extra == nil && entry.Usage.ResetCredits == nil {
-			if _, err := fmt.Fprintf(w, "  读取失败: %s\n", entry.Usage.Error); err != nil {
+		showExtra := prefs.UsageShowExtra && entry.Usage.Extra != nil
+		showResets := prefs.UsageShowResets && entry.Usage.ResetCredits != nil
+		hasData := len(entry.Usage.Windows) > 0 || showExtra || showResets
+		entryErr := formatUsageEntryError(entry.Usage, lang)
+
+		if entryErr != "" && !hasData {
+			if _, err := fmt.Fprintf(w, "  %s: %s\n", tr(lang, "读取失败", "Error"), entryErr); err != nil {
 				return err
 			}
 			continue
 		}
-		if entry.Usage.Error != "" {
-			if _, err := fmt.Fprintf(w, "  提示: %s\n", entry.Usage.Error); err != nil {
+		if entryErr != "" {
+			if _, err := fmt.Fprintf(w, "  %s: %s\n", tr(lang, "提示", "Note"), entryErr); err != nil {
 				return err
 			}
 		}
-		if len(entry.Usage.Windows) == 0 && entry.Usage.Extra == nil && entry.Usage.ResetCredits == nil {
-			msg := "暂无额度窗口"
-			if entry.Usage.Plan == "免费版" {
-				msg = "没有 5 小时和每周额度"
+		if !hasData {
+			msg := tr(lang, "暂无额度窗口", "No quota windows available")
+			if strings.TrimSpace(entry.Usage.Plan) == "免费版" {
+				msg = tr(lang, "没有 5 小时和每周额度", "No 5-hour or weekly quota")
 			}
 			if _, err := fmt.Fprintf(w, "  %s\n", msg); err != nil {
 				return err
@@ -116,16 +72,16 @@ func renderUsageEntries(w io.Writer, entries []desktop.SubscriptionUsageEntry, p
 		}
 
 		for _, win := range entry.Usage.Windows {
-			label := usageWindowLabel(win)
+			label := usageWindowLabel(win, lang)
 			pct := 100 - win.Used
-			pctSuffix := "剩余"
+			pctSuffix := tr(lang, "剩余", "left")
 			if percentMode == "used" {
 				pct = win.Used
-				pctSuffix = "已用"
+				pctSuffix = tr(lang, "已用", "used")
 			}
 			bar := renderUsageBar(pct, 10)
-			reset := formatUsageReset(win.ResetsAt, resetMode, now)
-			line := fmt.Sprintf("  %s  %s  %3d%% %s", padDisplayWidth(label, 14), bar, int(math.Round(pct)), pctSuffix)
+			reset := formatUsageReset(win.ResetsAt, resetMode, now, lang)
+			line := fmt.Sprintf("  %s  %s  %3d%% %s", padDisplayWidth(label, labelWidth), bar, int(math.Round(pct)), pctSuffix)
 			if reset != "" {
 				line += "  " + reset
 			}
@@ -133,17 +89,21 @@ func renderUsageEntries(w io.Writer, entries []desktop.SubscriptionUsageEntry, p
 				return err
 			}
 		}
-		if entry.Usage.Extra != nil {
-			extraTitle := "额外额度"
+		if showExtra {
+			extraTitle := tr(lang, "额外额度", "Extra allowance")
 			if entry.Usage.Extra.Kind == "cap" || entry.Usage.Extra.Kind == "disabled" {
-				extraTitle = "按量付费"
+				extraTitle = tr(lang, "按量付费", "Pay as you go")
 			}
-			if _, err := fmt.Fprintf(w, "  %s  %s\n", padDisplayWidth(extraTitle, 14), formatUsageExtra(entry.Usage.Extra)); err != nil {
+			if _, err := fmt.Fprintf(w, "  %s  %s\n", padDisplayWidth(extraTitle, labelWidth), formatUsageExtra(entry.Usage.Extra, lang)); err != nil {
 				return err
 			}
 		}
-		if entry.Usage.ResetCredits != nil {
-			if _, err := fmt.Fprintf(w, "  %s  %d 次可用\n", padDisplayWidth("额度重置次数", 14), *entry.Usage.ResetCredits); err != nil {
+		if showResets {
+			resetText := tr(lang,
+				fmt.Sprintf("%d 次可用", *entry.Usage.ResetCredits),
+				fmt.Sprintf("%d available", *entry.Usage.ResetCredits),
+			)
+			if _, err := fmt.Fprintf(w, "  %s  %s\n", padDisplayWidth(tr(lang, "额度重置次数", "Reset credits"), labelWidth), resetText); err != nil {
 				return err
 			}
 		}
@@ -151,40 +111,60 @@ func renderUsageEntries(w io.Writer, entries []desktop.SubscriptionUsageEntry, p
 	return nil
 }
 
-func usageWindowLabel(win desktop.UsageWindow) string {
+func formatUsagePlan(plan string, lang bool) string {
+	clean := termsafe.Line(plan)
+	if clean == "" {
+		return ""
+	}
+	if clean == "免费版" {
+		return tr(lang, "免费版", "Free")
+	}
+	return clean
+}
+
+func formatUsageEntryError(u desktop.AccountUsage, lang bool) string {
+	if u.ErrorDetail != nil {
+		return termsafe.Line(i18n.Error(u.ErrorDetail, lang).Message)
+	}
+	return termsafe.Line(u.Error)
+}
+
+func usageWindowLabel(win desktop.UsageWindow, lang bool) string {
 	switch win.Kind {
 	case "5h", "gemini_5h":
-		return "5 小时"
+		return tr(lang, "5 小时", "5 hours")
 	case "daily":
-		return "每日"
+		return tr(lang, "每日", "Daily")
 	case "weekly", "gemini_weekly":
-		return "每周"
+		return tr(lang, "每周", "Weekly")
 	case "monthly":
-		return "每月"
+		return tr(lang, "每月", "Monthly")
 	case "weekly_opus":
-		return "每周 Opus"
+		return tr(lang, "每周 Opus", "Weekly Opus")
 	case "weekly_sonnet":
-		return "每周 Sonnet"
+		return tr(lang, "每周 Sonnet", "Weekly Sonnet")
 	case "claude_5h":
-		return "Claude 5 小时"
+		return tr(lang, "Claude 5 小时", "Claude 5 hours")
 	case "claude_weekly":
-		return "Claude 每周"
+		return tr(lang, "Claude 每周", "Claude weekly")
 	case "copilot_premium":
-		return "高级请求"
+		return tr(lang, "高级请求", "Premium requests")
 	case "copilot_chat":
 		return "Chat"
 	case "copilot_completions":
-		return "代码补全"
+		return tr(lang, "代码补全", "Completions")
 	case "rolling":
 		if win.DurationSeconds > 0 {
 			if win.DurationSeconds%3600 == 0 {
-				return fmt.Sprintf("%d 小时滚动", win.DurationSeconds/3600)
+				h := win.DurationSeconds / 3600
+				return tr(lang, fmt.Sprintf("%d 小时滚动", h), fmt.Sprintf("%d-hour rolling", h))
 			}
-			return fmt.Sprintf("%d 分钟滚动", int(math.Round(float64(win.DurationSeconds)/60)))
+			m := int(math.Round(float64(win.DurationSeconds) / 60))
+			return tr(lang, fmt.Sprintf("%d 分钟滚动", m), fmt.Sprintf("%d-minute rolling", m))
 		}
-		return "滚动窗口"
+		return tr(lang, "滚动窗口", "Rolling window")
 	default:
-		return win.Kind
+		return termsafe.Line(win.Kind)
 	}
 }
 
@@ -205,7 +185,7 @@ func renderUsageBar(percent float64, width int) string {
 	return strings.Repeat("█", filled) + strings.Repeat("░", width-filled)
 }
 
-func formatUsageReset(raw, mode string, now time.Time) string {
+func formatUsageReset(raw, mode string, now time.Time, lang bool) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
@@ -217,57 +197,61 @@ func formatUsageReset(raw, mode string, now time.Time) string {
 	if mode == "exact" {
 		local := target.In(now.Location())
 		if local.Year() == now.Year() && local.YearDay() == now.YearDay() {
-			return local.Format("15:04") + " 重置"
+			t := local.Format("15:04")
+			return tr(lang, t+" 重置", "Resets at "+t)
 		}
-		return local.Format("1/2 15:04") + " 重置"
+		dt := local.Format("1/2 15:04")
+		return tr(lang, dt+" 重置", "Resets on "+dt)
 	}
 	diff := target.Sub(now)
 	minutes := int(math.Ceil(diff.Minutes()))
 	if minutes <= 0 {
-		return "即将重置"
+		return tr(lang, "即将重置", "Resets soon")
 	}
 	days := minutes / 1440
 	hours := (minutes % 1440) / 60
 	rest := minutes % 60
 	var parts []string
 	if days > 0 {
-		parts = append(parts, fmt.Sprintf("%d 天", days))
+		parts = append(parts, tr(lang, fmt.Sprintf("%d 天", days), fmt.Sprintf("%dd", days)))
 	}
 	if hours > 0 {
-		parts = append(parts, fmt.Sprintf("%d 小时", hours))
+		parts = append(parts, tr(lang, fmt.Sprintf("%d 小时", hours), fmt.Sprintf("%dh", hours)))
 	}
 	if days == 0 && rest > 0 {
-		parts = append(parts, fmt.Sprintf("%d 分钟", rest))
+		parts = append(parts, tr(lang, fmt.Sprintf("%d 分钟", rest), fmt.Sprintf("%dm", rest)))
 	}
-	return "约 " + strings.Join(parts, " ") + "后重置"
+	joined := strings.Join(parts, " ")
+	return tr(lang, "约 "+joined+"后重置", "Resets in ~"+joined)
 }
 
-func formatUsageExtra(extra *desktop.UsageExtra) string {
+func formatUsageExtra(extra *desktop.UsageExtra, lang bool) string {
 	if extra == nil {
 		return ""
 	}
 	if extra.Kind == "disabled" {
-		return "未启用"
+		return tr(lang, "未启用", "Disabled")
 	}
 	var amount string
-	if extra.Currency == "credits" {
+	currency := termsafe.Line(extra.Currency)
+	if currency == "credits" {
 		if math.Mod(extra.Amount, 1) == 0 {
-			amount = fmt.Sprintf("%.0f 积分", extra.Amount)
+			amount = tr(lang, fmt.Sprintf("%.0f 积分", extra.Amount), fmt.Sprintf("%.0f credits", extra.Amount))
 		} else {
-			amount = fmt.Sprintf("%.1f 积分", extra.Amount)
+			amount = tr(lang, fmt.Sprintf("%.1f 积分", extra.Amount), fmt.Sprintf("%.1f credits", extra.Amount))
 		}
-	} else if extra.Currency == "USD" {
+	} else if currency == "USD" {
 		amount = fmt.Sprintf("$%.2f", extra.Amount)
 	} else {
-		amount = fmt.Sprintf("%s %.2f", extra.Currency, extra.Amount)
+		amount = fmt.Sprintf("%s %.2f", currency, extra.Amount)
 	}
 	switch extra.Kind {
 	case "cap":
-		return amount + " 上限"
+		return tr(lang, amount+" 上限", amount+" limit")
 	case "used":
-		return amount + " 已用"
+		return tr(lang, amount+" 已用", amount+" used")
 	default:
-		return amount + " 余额"
+		return tr(lang, amount+" 余额", amount+" balance")
 	}
 }
 

@@ -4,7 +4,7 @@
 
 ## 背景与决定
 
-继续使用锁定的 Wails v3.2.0、同一份 React 渲染器、生成绑定和进程内代理。用 `server` 构建标签分离启动和原生操作，默认桌面发版不变。构建信息声明运行模式。Server 不初始化窗口、托盘、更新器和 CLI，通用偏好仍写 app.json。Wails 接收 SIGINT/SIGTERM、关闭 HTTP 并调用服务关闭钩子，钩子取消登录和代理。另建 REST 管理面会复制绑定、错误和生命周期契约。
+继续使用锁定的 Wails v3.2.0、同一份 React 渲染器、生成绑定和进程内代理。用 `server` 构建标签分离启动和原生操作，默认桌面发版不变。构建信息声明运行模式。Server 不初始化窗口、托盘、更新器和 CLI 安装器，通用偏好仍写 app.json。Wails 接收 SIGINT/SIGTERM、关闭 HTTP 并调用服务关闭钩子，钩子取消登录和代理。有参数时分发 CLI。远程命令在同一管理端口复用宿主控制面与登录流程，见 [CLI 架构](cli-architecture.md)。
 
 单独使用 `CGO_ENABLED=0 go build -mod=readonly -tags server .` 能关闭 CGO，但 Wails 3.2.0 的 Linux WebKit 探测仍经 purego 引用动态加载器。镜像和构建任务使用 `CGO_ENABLED=0` 与 `-tags server,gtk3` 同时排除此探测和 CGO 路径，无需安装 GTK。升级 Wails 后须用 `file` 检查 Linux ELF 并在精简镜像启动验证。构建复用仓库内的 TS 绑定，生成绑定时仍使用默认桌面标签，涵盖桌面和远程登录两种调用。
 

@@ -33,7 +33,7 @@ type Launch struct {
 }
 
 // BuildLaunch assembles the process for one CLI with the full live model catalog.
-// baseURL is the proxy origin, without a path.
+// baseURL is the proxy root, including any reverse-proxy path prefix.
 func BuildLaunch(name, baseURL, apiKey, model string, models, extra []string) (Launch, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	apiKey = strings.TrimSpace(apiKey)

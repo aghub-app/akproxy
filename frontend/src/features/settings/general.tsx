@@ -14,8 +14,8 @@ export const GeneralSettings: FC = () => {
   const client = useQueryClient();
   const status = useQuery({ queryKey: ["update-prefs"], queryFn: api.updatePrefStatus });
   const save = useMutation({
-    mutationFn: (prefs: AppPrefs) => api.saveUpdatePrefs(prefs),
-    onMutate: async (prefs) => {
+    mutationFn: api.saveUpdatePrefs,
+    onMutate: async ({ base: _base, ...prefs }) => {
       await client.cancelQueries({ queryKey: ["update-prefs"] });
       const previous = client.getQueryData<UpdatePrefsStatus>(["update-prefs"]);
       if (previous) {
@@ -39,6 +39,7 @@ export const GeneralSettings: FC = () => {
   }
   if (!status.data) return <ReadStatus>{t("正在读取设置…")}</ReadStatus>;
   const prefs = status.data.prefs;
+  const edit = (patch: Partial<AppPrefs>) => save.mutate({ ...prefs, ...patch, base: prefs });
   return (
     <div className="flex flex-col gap-5">
       <div className="settings-section">
@@ -48,7 +49,7 @@ export const GeneralSettings: FC = () => {
           </div>
           <div className="setting-row-control">
             <Select value={prefs.language} onValueChange={(language) => {
-              if (language === "system" || language === "zh-CN" || language === "en") save.mutate({ ...prefs, language });
+              if (language === "system" || language === "zh-CN" || language === "en") edit({ language });
             }}>
               <SelectTrigger className="setting-control-select"><SelectValue>{(value) => value === "zh-CN" ? t("简体中文") : value === "en" ? "English" : t("跟随系统")}</SelectValue></SelectTrigger>
               <SelectPopup>
@@ -69,7 +70,7 @@ export const GeneralSettings: FC = () => {
               aria-label={t("明暗模式")}
               value={prefs.theme}
               onValueChange={(theme) => {
-                if (theme === "system" || theme === "light" || theme === "dark") save.mutate({ ...prefs, theme });
+                if (theme === "system" || theme === "light" || theme === "dark") edit({ theme });
               }}
             >
               <SegmentedControlItem value="system">{t("跟随系统")}</SegmentedControlItem>
@@ -86,7 +87,7 @@ export const GeneralSettings: FC = () => {
           <div className="setting-row-control">
             <Switch
               checked={prefs.livestream}
-              onCheckedChange={(checked) => save.mutate({ ...prefs, livestream: checked })}
+              onCheckedChange={(checked) => edit({ livestream: checked })}
             />
           </div>
         </Field>
@@ -99,7 +100,7 @@ export const GeneralSettings: FC = () => {
               checked={prefs.soundEnabled}
               onCheckedChange={(checked) => {
                 setUiSoundsEnabled(checked);
-                save.mutate({ ...prefs, soundEnabled: checked });
+                edit({ soundEnabled: checked });
               }}
             />
           </div>
@@ -113,7 +114,7 @@ export const GeneralSettings: FC = () => {
           <div className="setting-row-control">
             <Switch
               checked={prefs.usageEnabled}
-              onCheckedChange={(checked) => save.mutate({ ...prefs, usageEnabled: checked })}
+              onCheckedChange={(checked) => edit({ usageEnabled: checked })}
             />
           </div>
         </Field>
@@ -129,7 +130,7 @@ export const GeneralSettings: FC = () => {
                 disabled={!prefs.usageEnabled}
                 value={prefs.usagePercentMode}
                 onValueChange={(value) => {
-                  if (value === "left" || value === "used") save.mutate({ ...prefs, usagePercentMode: value });
+                  if (value === "left" || value === "used") edit({ usagePercentMode: value });
                 }}
               >
                 <SegmentedControlItem value="left">{t("剩余")}</SegmentedControlItem>
@@ -148,7 +149,7 @@ export const GeneralSettings: FC = () => {
                 disabled={!prefs.usageEnabled}
                 value={prefs.usageResetMode}
                 onValueChange={(value) => {
-                  if (value === "countdown" || value === "exact") save.mutate({ ...prefs, usageResetMode: value });
+                  if (value === "countdown" || value === "exact") edit({ usageResetMode: value });
                 }}
               >
                 <SegmentedControlItem value="countdown">{t("倒计时")}</SegmentedControlItem>

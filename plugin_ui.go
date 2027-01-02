@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -25,25 +24,12 @@ func pluginCall[T any](a *App, fn func(context.Context, *plugins.Service) (T, er
 	}
 	s, err := a.desktop.Plugins()
 	if err != nil {
-		return zero, pluginError(err)
+		return zero, desktop.PluginError(err)
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 45*time.Second)
 	defer cancel()
 	v, err := fn(ctx, s)
-	return v, pluginError(err)
-}
-
-func pluginError(err error) error {
-	if err == nil {
-		return nil
-	}
-	var code plugins.Code
-	if errors.Is(err, context.DeadlineExceeded) {
-		code = plugins.Timeout
-	} else if !errors.As(err, &code) {
-		code = plugins.Failed
-	}
-	return desktop.NewAppError(desktop.ErrCodePlugin, "Plugin operation failed", "", map[string]string{"reason": string(code)})
+	return v, desktop.PluginError(err)
 }
 
 func (a *App) PluginDirectory(refresh bool) ([]plugins.Listing, error) {
@@ -192,11 +178,11 @@ func (a *App) BeginPluginLogin(token, name, id string, method int, key string, i
 	}
 	s, err := a.desktop.Plugins()
 	if err != nil {
-		return zero, pluginError(err)
+		return zero, desktop.PluginError(err)
 	}
 	p, ok := s.Snapshot().Provider(id)
 	if token == "" || !ok || p.Package != name || method < 0 || method >= len(p.Methods) {
-		return zero, pluginError(plugins.Unavailable)
+		return zero, desktop.PluginError(plugins.Unavailable)
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Minute)
 	attempt := &pluginAttempt{id: token, cancel: cancel}
@@ -217,20 +203,20 @@ func (a *App) BeginPluginLogin(token, name, id string, method int, key string, i
 	auth, finish, err := p.Login(ctx, method, key, inputs)
 	if err != nil || finish == nil {
 		cancel()
-		return zero, pluginError(err)
+		return zero, desktop.PluginError(err)
 	}
 	if auth.URL != "" {
 		u, e := url.Parse(auth.URL)
 		if e != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil {
 			cancel()
-			return zero, pluginError(plugins.Denied)
+			return zero, desktop.PluginError(plugins.Denied)
 		}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.active != attempt || ctx.Err() != nil {
 		cancel()
-		return zero, pluginError(plugins.Unavailable)
+		return zero, desktop.PluginError(plugins.Unavailable)
 	}
 	attempt.finish = finish
 	return auth, nil
@@ -241,12 +227,12 @@ func (a *App) CompletePluginLogin(token, code string) error {
 	current := l.active
 	if current == nil || current.id != token || current.finish == nil {
 		l.mu.Unlock()
-		return pluginError(plugins.Unavailable)
+		return desktop.PluginError(plugins.Unavailable)
 	}
 	finish := current.finish
 	current.finish = nil
 	l.mu.Unlock()
 	defer current.cancel()
 	_, err := finish(code)
-	return pluginError(err)
+	return desktop.PluginError(err)
 }

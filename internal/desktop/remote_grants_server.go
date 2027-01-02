@@ -18,8 +18,6 @@ import (
 func (claudeSubscription) remoteLogin() remoteLoginFunc { return browserGrant }
 func (geminiSubscription) remoteLogin() remoteLoginFunc { return browserGrant }
 func (devinSubscription) remoteLogin() remoteLoginFunc  { return browserGrant }
-func (kimiSubscription) remoteLogin() remoteLoginFunc   { return kimiGrant }
-func (grokSubscription) remoteLogin() remoteLoginFunc   { return workerGrant }
 func (codexSubscription) remoteLogin() remoteLoginFunc {
 	return func(ctx context.Context, cfg *config.Config, provider string, s *remoteSession) (*coreauth.Auth, error) {
 		record, err := workerGrant(ctx, cfg, provider, s)
@@ -68,21 +66,4 @@ func browserGrantWithClient(ctx context.Context, cfg *config.Config, provider st
 	case code := <-s.callback:
 		return auth.CompleteBrowserLogin(ctx, cfg, grant.SessionProvider, state, code, grant.SessionData, client)
 	}
-}
-
-func kimiGrant(ctx context.Context, cfg *config.Config, provider string, s *remoteSession) (*coreauth.Auth, error) {
-	domain := auth.KimiCredentialDomain(provider, nil, nil)
-	svc := auth.NewKimiLogin(cfg, domain)
-	grant, err := svc.StartDeviceFlow(ctx)
-	if err != nil {
-		return nil, err
-	}
-	link := grant.VerificationURIComplete
-	if link == "" {
-		link = grant.VerificationURI
-	}
-	if !s.showDevice(grant.UserCode, link) {
-		return nil, errDeviceUnavailable
-	}
-	return auth.CompleteKimiDeviceLogin(ctx, svc, grant, provider, domain)
 }

@@ -9,7 +9,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import { Switch } from "@/components/ui/switch";
 import appIcon from "@/assets/images/appicon.png";
 import { useUpdateActions } from "@/features/updates";
-import { api, UpdateState, type AppPrefs, type BuildInfo, type UpdatePrefsStatus } from "@/lib/desktop";
+import { api, UpdateState, type BuildInfo, type UpdatePrefsStatus } from "@/lib/desktop";
 import { notifyAppError } from "@/lib/error-toast";
 import { usePresentation } from "@/presentation";
 
@@ -24,8 +24,8 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
   const status = useQuery({ queryKey: ["update-prefs"], queryFn: api.updatePrefStatus });
   const updates = useUpdateActions();
   const save = useMutation({
-    mutationFn: (prefs: AppPrefs) => api.saveUpdatePrefs(prefs),
-    onMutate: async (prefs) => {
+    mutationFn: api.saveUpdatePrefs,
+    onMutate: async ({ base: _base, ...prefs }) => {
       await client.cancelQueries({ queryKey: ["update-prefs"] });
       const previous = client.getQueryData<UpdatePrefsStatus>(["update-prefs"]);
       if (previous) {
@@ -115,6 +115,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
               onCheckedChange={(enabled) =>
                 save.mutate({
                   ...current.prefs,
+                  base: current.prefs,
                   autoUpdate: enabled,
                   autoCheck: enabled,
                   checkIntervalHours: 24,
@@ -136,7 +137,7 @@ export const AboutTab: FC<{ build: BuildInfo | undefined }> = ({ build }) => {
               disabled={save.isPending || updates.pending === "restart"}
               onValueChange={(updateChannel) => {
                 if (updateChannel === "stable" || updateChannel === "rc") {
-                  save.mutate({ ...current.prefs, updateChannel });
+                  save.mutate({ ...current.prefs, base: current.prefs, updateChannel });
                 }
               }}
             >

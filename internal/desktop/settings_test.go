@@ -222,3 +222,27 @@ func TestServiceProxyModeRoundTrip(t *testing.T) {
 		t.Fatalf("return to system: %v", err)
 	}
 }
+
+func TestSettingsUseDefaultPort(t *testing.T) {
+	orig := appDirName
+	t.Cleanup(func() { appDirName = orig })
+
+	t.Setenv(EnvPortKey, "")
+	appDirName = "akproxy-dev"
+
+	if got := ReadService(nil); got.Port != 18317 {
+		t.Fatalf("ReadService(nil).Port = %d, want 18317", got.Port)
+	}
+	if got := ReadService(&config.Config{}); got.Port != 18317 {
+		t.Fatalf("ReadService(zero port).Port = %d, want 18317", got.Port)
+	}
+	if got := SavedListen(nil); got.Port != 18317 {
+		t.Fatalf("SavedListen(nil).Port = %d, want 18317", got.Port)
+	}
+
+	// AKPROXY_PORT still overrides DefaultPort() when set.
+	t.Setenv(EnvPortKey, "19421")
+	if got := SavedListen(nil); got.Port != 19421 {
+		t.Fatalf("SavedListen(nil) with AKPROXY_PORT = %d, want 19421", got.Port)
+	}
+}

@@ -27,6 +27,11 @@ const agentsCacheTTL = 5 * time.Second
 // DetectInstalledAgents returns the subset of supported coding agent CLIs
 // (claude, codex, opencode, pi) currently installed on the machine, in canonical order.
 func DetectInstalledAgents() []string {
+	return DetectInstalledAgentsExcludingEnv()
+}
+
+// DetectInstalledAgentsExcludingEnv omits additional secrets from the login shell.
+func DetectInstalledAgentsExcludingEnv(clear ...string) []string {
 	agentsCacheMu.Lock()
 	if !agentsCacheAt.IsZero() && time.Since(agentsCacheAt) < agentsCacheTTL {
 		out := append([]string{}, agentsCacheList...)
@@ -35,7 +40,7 @@ func DetectInstalledAgents() []string {
 	}
 	agentsCacheMu.Unlock()
 
-	dirs := agentSearchDirs()
+	dirs := agentSearchDirs(clear...)
 	found := detectAgentsInDirs(supportedCodingAgents, dirs)
 
 	agentsCacheMu.Lock()
@@ -49,6 +54,11 @@ func DetectInstalledAgents() []string {
 // Windows PATHEXT via exec.LookPath), login-shell PATH, and common user/system
 // installation directories.
 func FindBinary(name string) (string, bool) {
+	return FindBinaryExcludingEnv(name)
+}
+
+// FindBinaryExcludingEnv omits additional secrets from the login shell.
+func FindBinaryExcludingEnv(name string, clear ...string) (string, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", false
@@ -56,7 +66,7 @@ func FindBinary(name string) (string, bool) {
 	if path, err := exec.LookPath(name); err == nil {
 		return path, true
 	}
-	return findExecutableInDirs(name, agentSearchDirs())
+	return findExecutableInDirs(name, agentSearchDirs(clear...))
 }
 
 func detectAgentsInDirs(names, dirs []string) []string {
@@ -132,7 +142,7 @@ func windowsPathExts(pathExt string) []string {
 	return exts
 }
 
-func agentSearchDirs() []string {
+func agentSearchDirs(clear ...string) []string {
 	seen := make(map[string]struct{})
 	var dirs []string
 	add := func(dir string) {
@@ -156,7 +166,7 @@ func agentSearchDirs() []string {
 	}
 
 	if runtime.GOOS != "windows" {
-		for _, dir := range readLoginShellPath() {
+		for _, dir := range readLoginShellPath(clear...) {
 			add(dir)
 		}
 	}
@@ -225,7 +235,23 @@ func agentSearchDirs() []string {
 	return dirs
 }
 
-func readLoginShellPath() []string {
+func scrubbedLoginShellEnv(env []string, clear ...string) []string {
+	drop := map[string]bool{"AKPROXY_WEB_TOKEN": true, "AKPROXY_CONTROL_TOKEN": true, "AKPROXY_CLI_KEY": true}
+	for _, key := range clear {
+		drop[strings.ToUpper(key)] = true
+	}
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && drop[strings.ToUpper(key)] {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func readLoginShellPath(clear ...string) []string {
 	loginShellPathOnce.Do(func() {
 		shell := strings.TrimSpace(os.Getenv("SHELL"))
 		if shell == "" {
@@ -233,7 +259,9 @@ func readLoginShellPath() []string {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, shell, "-lc", `printf '%s' "$PATH"`).Output()
+		cmd := exec.CommandContext(ctx, shell, "-lc", `printf '%s' "$PATH"`)
+		cmd.Env = scrubbedLoginShellEnv(os.Environ(), clear...)
+		out, err := cmd.Output()
 		if err != nil {
 			return
 		}

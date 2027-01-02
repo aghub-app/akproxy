@@ -11,6 +11,7 @@ import (
 	"akproxy/internal/plugins"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 const buildMode = "desktop"
@@ -26,13 +27,33 @@ func windowBackground(dark bool) application.RGBA {
 }
 
 func main() {
+	// The parent keeps the profile lock until the updater signals readiness.
+	updater.HandleHelperMode()
+	// The Grok device helper must run before acquiring the parent's host lock.
+	if len(os.Args) == 3 && os.Args[1] == "--device-login" {
+		if os.Args[2] != "xai" || desktop.RunDeviceWorker(os.Args[2]) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--check-plugin-engine" {
 		if err := plugins.CheckEngine(); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
+	if err := runDesktop(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func runDesktop() error {
 	service := NewApp()
+	if err := service.acquireHostLock(); err != nil {
+		return err
+	}
+	defer service.host.Release()
+
 	app := application.New(application.Options{
 		Name:         desktop.AppName(),
 		Services:     []application.Service{appService(service)},
@@ -41,7 +62,7 @@ func main() {
 		Mac:          application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
 	})
 	if err := configureUpdates(app); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	prefs := scheduler.Status().Prefs
 	dark := darkForTheme(prefs.Theme, app.Env.IsDarkMode())
@@ -98,9 +119,7 @@ func main() {
 			}()
 		}
 	})
-	if err := app.Run(); err != nil {
-		log.Fatal(err)
-	}
+	return app.Run()
 }
 
 func darkForTheme(theme string, systemDark bool) bool {

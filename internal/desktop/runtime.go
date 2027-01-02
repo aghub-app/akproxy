@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"akproxy/internal/plugins"
@@ -22,6 +23,7 @@ import (
 // Runtime owns the saved config and the embedded proxy process.
 type Runtime struct {
 	pluginOnce   sync.Once
+	pluginReady  atomic.Bool
 	plugins      *plugins.Service
 	pluginErr    error
 	pluginClient *http.Client
@@ -46,6 +48,7 @@ type Runtime struct {
 	loginCancel context.CancelFunc
 	remote      *remoteSession
 
+	legacySources *cachedLegacySources
 	effectivePath string // guarded by editMu
 	catalog       *ModelsCatalog
 	modelsSync    *modelsDevSync
@@ -316,9 +319,9 @@ func (r *Runtime) SwitchToAvailablePort() (int, error) {
 	if err != nil {
 		return 0, ClassifyError(err)
 	}
-	svc.Port = port
 	if err := r.edit(func(c *config.Config) error {
-		return ApplyService(c, svc, r.paths.Auth)
+		c.Port = port
+		return nil
 	}); err != nil {
 		return 0, ClassifyError(err)
 	}
@@ -339,6 +342,9 @@ func (r *Runtime) SwitchToAvailablePort() (int, error) {
 
 func findAvailablePort(host string, currentPort int) (int, error) {
 	bindHost := host
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") && net.ParseIP(host[1:len(host)-1]) != nil {
+		bindHost = host[1 : len(host)-1]
+	}
 	if bindHost == "" || bindHost == "0.0.0.0" {
 		bindHost = "127.0.0.1"
 	}

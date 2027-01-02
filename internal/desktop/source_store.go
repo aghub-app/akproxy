@@ -8,11 +8,42 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	"gopkg.in/yaml.v3"
 )
+
+type cachedLegacySources struct {
+	raw  []byte
+	file apiSourcesFile
+}
+
+func cloneSourcesFile(file apiSourcesFile) apiSourcesFile {
+	file.Legacy = slices.Clone(file.Legacy)
+	file.Sources = slices.Clone(file.Sources)
+	for i := range file.Sources {
+		rec := &file.Sources[i]
+		rec.Endpoints = slices.Clone(rec.Endpoints)
+		for j := range rec.Endpoints {
+			ep := &rec.Endpoints[j]
+			ep.Models = slices.Clone(ep.Models)
+			for k := range ep.Models {
+				m := &ep.Models[k]
+				m.InputModalities = slices.Clone(m.InputModalities)
+			}
+		}
+		if b := rec.Bindings; b != nil {
+			rec.Bindings = &managedConfigBinding{
+				OpenAINames: slices.Clone(b.OpenAINames),
+				ClaudeURLs:  slices.Clone(b.ClaudeURLs),
+				GeminiURLs:  slices.Clone(b.GeminiURLs),
+			}
+		}
+	}
+	return file
+}
 
 type apiSourcesFile struct {
 	Version int               `json:"version"`
@@ -36,26 +67,36 @@ func (r *Runtime) sourceRecords() ([]apiSourceRecord, error) {
 	return file.Sources, err
 }
 
-func (r *Runtime) loadSourcesLocked() (apiSourcesFile, error) {
+func (r *Runtime) decodeSourcesLocked() (apiSourcesFile, bool, error) {
 	var file apiSourcesFile
 	raw, err := os.ReadFile(r.sourcesPath())
 	if os.IsNotExist(err) {
-		return apiSourcesFile{Version: 2, Sources: []apiSourceRecord{}}, nil
+		r.legacySources = nil
+		return apiSourcesFile{Version: 2, Sources: []apiSourceRecord{}}, false, nil
 	}
 	if err != nil {
-		return file, WrapAppError(ErrCodeConfigRead, "读取 API 上游列表失败", "", map[string]string{"resource": "sources"}, err)
+		return file, false, WrapAppError(ErrCodeConfigRead, "读取 API 上游列表失败", "", map[string]string{"resource": "sources"}, err)
+	}
+	if r.legacySources != nil {
+		if bytes.Equal(r.legacySources.raw, raw) {
+			if _, err := loadConfig(r.paths.Config); err != nil {
+				return file, false, err
+			}
+			return cloneSourcesFile(r.legacySources.file), true, nil
+		}
+		r.legacySources = nil
 	}
 	if err := json.Unmarshal(raw, &file); err != nil || file.Sources == nil || file.Version < 0 || file.Version > 2 {
-		return file, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，文件损坏或版本不支持", "", map[string]string{"resource": "sources"})
+		return file, false, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，文件损坏或版本不支持", "", map[string]string{"resource": "sources"})
 	}
 	seen := map[string]bool{}
 	for _, rec := range file.Sources {
 		if rec.ID == "" || seen[rec.ID] || strings.TrimSpace(rec.APIKey) == "" || (file.Version == 2 && rec.Endpoints == nil) {
-			return file, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，来源记录无效", "", map[string]string{"resource": "sources"})
+			return file, false, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，来源记录无效", "", map[string]string{"resource": "sources"})
 		}
 		for _, e := range rec.Endpoints {
 			if !e.valid() {
-				return file, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，来源端点无效", "", map[string]string{"resource": "sources"})
+				return file, false, NewAppError(ErrCodeConfigRead, "解析 API 上游列表失败，来源端点无效", "", map[string]string{"resource": "sources"})
 			}
 		}
 		seen[rec.ID] = true
@@ -63,17 +104,29 @@ func (r *Runtime) loadSourcesLocked() (apiSourcesFile, error) {
 	if file.Version < 2 {
 		base, err := os.ReadFile(r.paths.Config)
 		if err != nil {
-			return file, err
+			return file, false, err
 		}
 		if _, err := config.ParseConfigBytes(base); err != nil {
-			return file, WrapAppError(ErrCodeConfigRead, "配置无法读取", "", nil, err)
+			return file, false, NewAppError(ErrCodeConfigRead, "配置无法读取", "", nil)
 		}
 		if err := file.upgrade(base); err != nil {
-			return file, err
+			return file, false, err
 		}
-		return file, r.saveSourcesLocked(file)
+		r.legacySources = &cachedLegacySources{
+			raw:  bytes.Clone(raw),
+			file: cloneSourcesFile(file),
+		}
+		return file, true, nil
 	}
-	return file, nil
+	return file, false, nil
+}
+
+// loadSourcesLocked decodes sources.json into its v2 in-memory view without
+// writing to disk. Mutating callers persist via commitSourcesLocked, and
+// reloadLocked persists a legacy v1 upgrade only after projection succeeds.
+func (r *Runtime) loadSourcesLocked() (apiSourcesFile, error) {
+	file, _, err := r.decodeSourcesLocked()
+	return file, err
 }
 
 func (r *Runtime) saveSourcesLocked(file apiSourcesFile) error {
@@ -84,6 +137,7 @@ func (r *Runtime) saveSourcesLocked(file apiSourcesFile) error {
 	if err := writeAtomic(r.sourcesPath(), data); err != nil {
 		return WrapAppError(ErrCodeConfigWrite, "保存 API 上游列表失败", "", nil, err)
 	}
+	r.legacySources = nil
 	return nil
 }
 
@@ -94,15 +148,22 @@ func (r *Runtime) commitSourcesLocked(file apiSourcesFile) error {
 	if err != nil {
 		return err
 	}
+	return r.publishSourcesLocked(file, data)
+}
+
+// Mutations and the first successful legacy projection share the same rollback.
+func (r *Runtime) publishSourcesLocked(file apiSourcesFile, data []byte) error {
 	previous, err := os.ReadFile(r.sourcesPath())
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	prevCache := r.legacySources
 	if err := r.saveSourcesLocked(file); err != nil {
 		return err
 	}
 	if r.effectivePath != "" {
 		if err := writeAtomic(r.effectivePath, data); err != nil {
+			r.legacySources = prevCache
 			if previous == nil {
 				return errors.Join(err, os.Remove(r.sourcesPath()))
 			}

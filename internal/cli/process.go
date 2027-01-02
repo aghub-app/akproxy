@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -16,7 +14,7 @@ func startProcess(launch Launch) error {
 	if launch.Dir != "" {
 		defer os.RemoveAll(launch.Dir)
 	}
-	bin, err := findBinary(launch.Argv[0])
+	bin, err := findBinary(launch.Argv[0], launch.Clear...)
 	if err != nil {
 		return err
 	}
@@ -29,17 +27,17 @@ func startProcess(launch Launch) error {
 }
 
 func mergeEnv(base []string, launch Launch) []string {
-	drop := map[string]bool{}
+	drop := map[string]bool{"AKPROXY_WEB_TOKEN": true, "AKPROXY_CONTROL_TOKEN": true, CodexKeyEnv: true}
 	for _, key := range launch.Clear {
-		drop[key] = true
+		drop[strings.ToUpper(key)] = true
 	}
 	for key := range launch.Env {
-		drop[key] = true
+		drop[strings.ToUpper(key)] = true
 	}
 	out := make([]string, 0, len(base)+len(launch.Env))
 	for _, item := range base {
 		key, _, ok := strings.Cut(item, "=")
-		if ok && drop[key] {
+		if ok && drop[strings.ToUpper(key)] {
 			continue
 		}
 		out = append(out, item)
@@ -50,18 +48,9 @@ func mergeEnv(base []string, launch Launch) []string {
 	return out
 }
 
-func findBinary(name string) (string, error) {
-	if path, ok := desktop.FindBinary(name); ok {
+func findBinary(name string, clear ...string) (string, error) {
+	if path, ok := desktop.FindBinaryExcludingEnv(name, clear...); ok {
 		return path, nil
 	}
-	return "", fmt.Errorf("找不到 %s", name)
-}
-
-// ExitCode reports a launched program's own status.
-func ExitCode(err error) (int, bool) {
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return exitErr.ExitCode(), true
-	}
-	return 0, false
+	return "", desktop.NewAppError("CLI_AGENT_MISSING", "", "", map[string]string{"agent": name})
 }

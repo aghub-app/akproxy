@@ -160,7 +160,7 @@ func TestRegistrySnapshotsRoutesAndSkipsUnmeteredServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, filter := range []string{"test-web", "extra.old", ""} {
-		if entries, err := fetchAllSubscriptionUsage(t.Context(), runtime, filter); err != nil || len(entries) != 0 {
+		if entries, err := runtime.SubscriptionUsage(t.Context(), filter); err != nil || len(entries) != 0 {
 			t.Fatalf("unmetered service for %q: %+v, %v", filter, entries, err)
 		}
 	}
@@ -336,7 +336,7 @@ func TestExtraSubscriptionsAcrossRuntimeAndCLI(t *testing.T) {
 		{"test-key", "extra-key", key.ID, "api-key", 1, 456},
 	}
 	for _, check := range checks {
-		filtered, err := fetchAllSubscriptionUsage(t.Context(), runtime, check.alias)
+		filtered, err := runtime.SubscriptionUsage(t.Context(), check.alias)
 		if err != nil || len(filtered) != check.count || filtered[0].Service != check.page || filtered[check.count-1].Usage.ID != check.id {
 			t.Fatalf("filter %s: %+v, %v", check.alias, filtered, err)
 		}
