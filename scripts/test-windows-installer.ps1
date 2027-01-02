@@ -13,6 +13,7 @@ function Read-UserPath {
     return (((Get-ItemProperty HKCU:\Environment).Path -split ';') | Where-Object { $_ }) -join ';'
 }
 $pathBefore = Read-UserPath
+$rc = 'build\rc\akproxy-windows-amd64-setup.exe'
 $setup = 'build\bin\akproxy-windows-amd64-setup.exe'
 $profileRoot = Join-Path $env:RUNNER_TEMP 'akproxy test profile'
 $env:AKPROXY_CONFIG_DIR = $profileRoot
@@ -63,13 +64,43 @@ function Test-Installation([string]$Version) {
     }
 }
 
+function Assert-Backups {
+    foreach ($name in $backups.Keys) {
+        if ((Get-FileHash $name).Hash -ne $backups[$name]) { throw "Changed user backup $name" }
+    }
+}
+
+function Assert-Removed {
+    foreach ($item in @($reg, $link, $exe, $cli, $marker, $userCLI, "$dir\uninstall.exe", $pathMarker)) {
+        if (Test-Path $item) { throw "Uninstall left $item" }
+    }
+    if ((Read-UserPath) -ne $pathBefore) { throw 'User PATH was not restored' }
+    Assert-Backups
+}
+
+$bin = Split-Path $userCLI
+$pathMarker = "$bin\.akproxy-path-added"
+$backups = @{}
+New-Item -ItemType Directory -Force -Path $bin | Out-Null
+foreach ($name in @("$userCLI.old", "$userCLI.old-23-0")) {
+    if (Test-Path $name) { throw "Unexpected existing backup $name" }
+    Set-Content $name 'user backup'
+    $backups[$name] = (Get-FileHash $name).Hash
+}
+
 New-Item -ItemType Directory -Path $dir | Out-Null
 Set-Content $exe 'unrelated'
-Run-Installer 'build\rc\akproxy-windows-amd64-setup.exe' '/S' $true
+Run-Installer $rc '/S' $true
 if ((Get-Content $exe) -ne 'unrelated') { throw 'Setup overwrote an unrelated program' }
 Remove-Item $exe
-Run-Installer 'build\rc\akproxy-windows-amd64-setup.exe' '/S'
+Run-Installer $rc '/S'
 Test-Installation '1.0.5-rc.1'
+Assert-Backups
+# Even an exact user copy of a managed binary is not our rollback file.
+$copy = "$userCLI.old-42-1"
+if (Test-Path $copy) { throw "Unexpected existing backup $copy" }
+Copy-Item $userCLI $copy
+$backups[$copy] = (Get-FileHash $copy).Hash
 # An old uninstall registration must not authorize overwriting foreign files.
 foreach ($item in @($link, "$dir\uninstall.exe")) {
     Move-Item $item "$item.saved"
@@ -99,16 +130,71 @@ $before = (Get-FileHash $config).Hash
 if ((Get-Item $setup).VersionInfo.ProductVersion -ne '1.0.5') { throw 'Setup version resource missing' }
 Run-Installer $setup '/S'
 Test-Installation '1.0.5'
+Assert-Backups
 foreach ($name in @('akproxy.exe','akproxy-cli.exe')) {
     if ((Get-FileHash "$dir\$name").Hash -ne (Get-FileHash "build\bin\$name").Hash) { throw "Changed $name" }
 }
 Run-Installer "$dir\uninstall.exe" '/S'
-foreach ($item in @($reg, $link, $exe, $cli, $marker, $userCLI, "$dir\uninstall.exe")) {
-    if (Test-Path $item) { throw "Uninstall left $item" }
-}
+Assert-Removed
 foreach ($path in $sentinels) {
     if ((Get-Content $path) -ne 'preserve') { throw 'User file was modified' }
 }
 if ((Get-FileHash $config).Hash -ne $before) { throw 'Config changed' }
-if ((Read-UserPath) -ne $pathBefore) { throw 'User PATH was not restored' }
 Write-Host 'RC to stable upgrade, running-app refusal, cleanup and user data preservation passed'
+Write-Host 'First launch, upgrade and uninstall preserved user .old, numbered backup and copied CLI'
+
+# No launch between the new Setup and uninstall: PATH still points at A.
+Run-Installer $rc '/S'
+Test-Installation '1.0.5-rc.1'
+Run-Installer $setup '/S'
+if ((& $cli --version) -ne '1.0.5' -or (& $userCLI --version) -ne '1.0.5-rc.1') {
+    throw 'Expected B in the install folder and A in the user PATH'
+}
+Run-Installer "$dir\uninstall.exe" '/S'
+Assert-Removed
+Write-Host 'Upgrade without launching B removed A, marker and added PATH'
+
+# A real sharing violation must stop uninstall even when the bundle is damaged.
+Run-Installer $setup '/S'
+Test-Installation '1.0.5'
+Remove-Item $cli
+$held = [IO.File]::Open($userCLI, 'Open', 'Read', 'Read')
+try {
+    # The NSIS launcher need not propagate its temporary child's exit code.
+    Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
+    foreach ($item in @($reg, $exe, $userCLI, $marker, "$dir\uninstall.exe")) {
+        if (!(Test-Path $item)) { throw "Uninstall ignored a locked user command and removed $item" }
+    }
+} finally { $held.Dispose() }
+Run-Installer "$dir\uninstall.exe" '/S'
+Assert-Removed
+Write-Host 'Missing bundled CLI: blocked locked removal, then uninstalled cleanly after unlock'
+
+# Exercise an existing PATH entry independently of akproxy's PATH marker.
+$original = (Get-ItemProperty HKCU:\Environment).Path
+try {
+    if ($original.Split(';') -notcontains $bin) {
+        Set-ItemProperty HKCU:\Environment -Name Path -Value "$bin;$original"
+    }
+    $pathBefore = Read-UserPath
+    Run-Installer $setup '/S'
+    Test-Installation '1.0.5'
+    Run-Installer "$dir\uninstall.exe" '/S'
+    Assert-Removed
+    Write-Host 'Uninstall preserved a pre-existing PATH entry'
+
+    Run-Installer $setup '/S'
+    Test-Installation '1.0.5'
+    Set-Content $userCLI 'replacement'
+    $replacement = (Get-FileHash $userCLI).Hash
+    Remove-Item $cli
+    Run-Installer "$dir\uninstall.exe" '/S'
+    if ((Test-Path $reg) -or (Test-Path $exe) -or (Test-Path "$dir\uninstall.exe") -or
+        (Get-FileHash $userCLI).Hash -ne $replacement -or (Read-UserPath) -ne $pathBefore) {
+        throw 'Damaged install did not uninstall safely alongside an unrelated command'
+    }
+    Assert-Backups
+    Write-Host 'Missing bundled CLI: removed application and preserved user replacement'
+} finally {
+    Set-ItemProperty HKCU:\Environment -Name Path -Value $original
+}

@@ -23,7 +23,7 @@
 
 - Windows 需 NSIS 3、Git Bash 和 PowerShell 7。Wails 生成桌面与 CLI 的版本资源、图标及 WebView2 引导程序。安装器只写当前用户的 `%LOCALAPPDATA%\Programs\akproxy`、开始菜单和 HKCU。缺少运行时需联网。升级前从托盘退出。启动后打开新终端运行 `akproxy --version` 和 `akproxy status`。未配置 Authenticode，不能使用 Apple 密钥。程序、卸载项的数字版本和显示版本分别核对。
 - Linux 使用 Ubuntu 24.04、GTK 4、WebKitGTK 6.0、X11、desktop-file-utils。deb 依赖由 apt 解析，图标和桌面项属于系统包。安装后退出再用新版 deb 运行 `sudo apt install ./akproxy-linux-amd64.deb`。Wails 自更新只用于可写目录完整包。Ubuntu 上为固定程序加载 AppArmor userns 配置，宿主仍需允许 WebKit 沙箱，托盘需 StatusNotifier 宿主。
-- 普通 CI 在一次性 runner 安装 1.0.5-rc.1 并覆盖至 1.0.5，检查窗口、IPC、CLI、插件执行、卸载与用户文件。Ubuntu 用 Xvfb 和会话总线。另在干净的 Ubuntu 和 Debian 容器验证依赖和无窗口引擎。CI 的试装包及 SHA256SUMS 保存 14 天，macOS 为 ad-hoc 测试包。试装版本号只用于验证，勿当作正式发布。真正发版前复核 Windows 缺失 WebView2 的联网安装、系统提示、桌面托盘与手动退出。
+- 普通 CI 在一次性 runner 安装 1.0.5-rc.1 并覆盖至 1.0.5，检查窗口、IPC、CLI、插件执行、卸载与用户文件。Windows 另测新版首次启动前卸载、缺失随附 CLI、用户命令占用重试、保留自存备份与原有 PATH。Ubuntu 用 Xvfb 和会话总线。另在干净的 Ubuntu 和 Debian 容器验证依赖和无窗口引擎。CI 的试装包及 SHA256SUMS 保存 14 天，macOS 为 ad-hoc 测试包。试装版本号只用于验证，勿当作正式发布。真正发版前复核 Windows 缺失 WebView2 的联网安装、系统提示、桌面托盘与手动退出。
 
 ## akproxy 独立签名材料
 

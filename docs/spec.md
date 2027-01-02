@@ -109,7 +109,7 @@ Out of scope until explicitly specified: anything not yet accepted in a PRD.
 
 ### 桌面安装
 
-- Windows amd64 的首装入口是当前用户安装器 `akproxy-windows-amd64-setup.exe`。应用运行时先退出再覆盖或卸载。仅清理已确认归属的文件，保留配置、账号、插件和用户文件。安装版遇到未受管的同名用户命令时保留并提示。
+- Windows amd64 的首装入口是当前用户安装器 `akproxy-windows-amd64-setup.exe`。应用运行时先退出再覆盖或卸载。仅清理已确认归属的文件，保留配置、账号、插件和用户文件。安装版遇到未受管的同名用户命令时保留并提示。仅凭备份名称或路径标记不得恢复、替换或删除文件。覆盖后未启动新版或缺少随附 CLI 时，系统卸载仍清理本安装可确认的旧命令，保留用户替换的文件及其他实例所需的 PATH。
 - Linux amd64 提供 `akproxy-linux-amd64.deb` 及其他发行版可用的 `akproxy-linux-amd64-full.tar.gz`。deb 由系统管理桌面程序和 `/usr/bin/akproxy`，不执行用户级命令安装或应用内更新。关于页显示系统升级方式和发布页入口，保留已存偏好。包版本的 `~rc.N` 对应应用的 `-rc.N`。
 - `akproxy-windows-amd64.zip` 与 `akproxy-linux-amd64.tar.gz` 只含一个桌面可执行文件。两通道的安装包与更新包均列入 SHA256SUMS。官网在新安装包尚未上线时提供有效的稳定版入口。见 [桌面安装](prd/desktop-installers.md)。
 

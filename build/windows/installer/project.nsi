@@ -60,12 +60,14 @@ Section "uninstall"
         ExecWait '"$INSTDIR\akproxy.exe" --uninstall-bundled-cli' $0
         ${If} ${Errors}
         ${OrIf} $0 != 0
-            !insertmacro Fail "Close the akproxy CLI and try uninstalling again."
+            !insertmacro Fail "Could not remove the user command. Close the CLI, check file permissions and retry."
         ${EndIf}
     ${EndIf}
     ClearErrors
     Delete "$INSTDIR\akproxy.exe"
-    Delete "$INSTDIR\akproxy-cli.exe"
+    ${If} ${FileExists} "$INSTDIR\akproxy-cli.exe"
+        Delete "$INSTDIR\akproxy-cli.exe"
+    ${EndIf}
     Delete "${SHORTCUT}"
     ${If} ${Errors}
         !insertmacro Fail "Close akproxy and try uninstalling again."

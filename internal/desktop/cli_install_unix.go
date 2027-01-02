@@ -9,8 +9,8 @@ import (
 	"syscall"
 )
 
-func canInstallCLI(home, bundled string) bool  { return true }
-func ownsBundledCLI(home, bundled string) bool { return false }
+func canInstallCLI(home, bundled string) bool          { return true }
+func ownsInstalledCLI(path, dest string) (bool, error) { return true, nil }
 
 func acquireCLIPathLock(home string) (func(), error) {
 	lockPath := cliPathLockPath(home)
