@@ -27,6 +27,18 @@ function Run-Installer([string]$Path, [string]$Arguments, [bool]$ExpectFailure =
     if (($process.ExitCode -ne 0) -ne $ExpectFailure) { throw "$Path returned $($process.ExitCode)" }
 }
 
+function Run-Uninstaller([bool]$ExpectFailure = $false) {
+    # NSIS normally spawns a temporary copy and exits before that copy.
+    # Use the documented _?= form on our own copy to observe its real exit code.
+    $worker = Join-Path $env:RUNNER_TEMP 'akproxy-uninstall-test.exe'
+    Copy-Item "$dir\uninstall.exe" $worker
+    try {
+        Run-Installer $worker "/S _?=$dir" $ExpectFailure
+    } finally {
+        Remove-Item $worker
+    }
+}
+
 function Test-Installation([string]$Version) {
     $info = Get-ItemProperty $reg
     if ($info.DisplayVersion -ne $Version -or $info.InstallLocation -ne $dir -or
@@ -160,13 +172,12 @@ Test-Installation '1.0.5'
 Remove-Item $cli
 $held = [IO.File]::Open($userCLI, 'Open', 'Read', 'Read')
 try {
-    # The NSIS launcher need not propagate its temporary child's exit code.
-    Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
+    Run-Uninstaller $true
     foreach ($item in @($reg, $exe, $userCLI, $marker, "$dir\uninstall.exe")) {
         if (!(Test-Path $item)) { throw "Uninstall ignored a locked user command and removed $item" }
     }
 } finally { $held.Dispose() }
-Run-Installer "$dir\uninstall.exe" '/S'
+Run-Uninstaller
 Assert-Removed
 Write-Host 'Missing bundled CLI: blocked locked removal, then uninstalled cleanly after unlock'
 
@@ -179,7 +190,7 @@ try {
     $pathBefore = Read-UserPath
     Run-Installer $setup '/S'
     Test-Installation '1.0.5'
-    Run-Installer "$dir\uninstall.exe" '/S'
+    Run-Uninstaller
     Assert-Removed
     Write-Host 'Uninstall preserved a pre-existing PATH entry'
 
@@ -188,7 +199,7 @@ try {
     Set-Content $userCLI 'replacement'
     $replacement = (Get-FileHash $userCLI).Hash
     Remove-Item $cli
-    Run-Installer "$dir\uninstall.exe" '/S'
+    Run-Uninstaller
     if ((Test-Path $reg) -or (Test-Path $exe) -or (Test-Path "$dir\uninstall.exe") -or
         (Get-FileHash $userCLI).Hash -ne $replacement -or (Read-UserPath) -ne $pathBefore) {
         throw 'Damaged install did not uninstall safely alongside an unrelated command'

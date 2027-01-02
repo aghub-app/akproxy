@@ -56,10 +56,20 @@ RequestExecutionLevel user
         ${If} $7 != "akproxy"
             !insertmacro Fail "A different program occupies the akproxy installation folder."
         ${EndIf}
-        System::Call 'kernel32::CreateFileW(w r1, i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r2'
-        ${If} $2 == -1
-            !insertmacro Fail "Quit akproxy from the system tray and close the CLI, then try again."
-        ${EndIf}
+        # The desktop or NSIS launcher may still be releasing its image.
+        # Retry only the non-mutating probe, never a partially run uninstall.
+        StrCpy $8 10
+        ${Do}
+            System::Call 'kernel32::CreateFileW(w r1, i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r2'
+            ${If} $2 != -1
+                ${ExitDo}
+            ${EndIf}
+            ${If} $8 == 0
+                !insertmacro Fail "Quit akproxy from the system tray and close the CLI, then try again."
+            ${EndIf}
+            IntOp $8 $8 - 1
+            Sleep 100
+        ${Loop}
         System::Call 'kernel32::CloseHandle(p r2)'
     ${EndIf}
 !macroend
